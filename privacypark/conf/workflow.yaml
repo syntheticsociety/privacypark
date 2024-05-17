@@ -1,0 +1,40 @@
+settings:
+  nprocs: 16
+  seed: 12345678
+  imports:
+    - .generators.rap
+
+dataset:
+  filename: test_datasets/acs.csv
+  secret_attr: SEX
+  secret_val: 1
+  domain: test_datasets/acs-domain.json
+
+generators:
+  nonprivate:
+    model: builtin:resample
+    gen_params:
+      replace: true
+  rapsoftmax:
+    model: rap:RAPSoftmax
+    fit_params:
+      domain: ${dataset.domain}
+      epsilon: 0.001
+
+privacy:
+  attribute_inference:
+    reps: 1
+    orig_count: 3000
+    synth_count: 5000
+    queries:
+      k: 3
+      count: 2000
+      output: ${workdir:}/queries.p
+    adversaries:
+      infer:
+        adversary: infer
+      dcr:
+        adversary: dcr
+        params:
+          user: ${workdir:}/{rep}/user.txt
+
