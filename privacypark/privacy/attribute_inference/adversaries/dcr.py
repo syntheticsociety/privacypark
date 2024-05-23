@@ -1,5 +1,5 @@
-import numpy
-import pandas
+import numpy as np
+import pandas as pd
 
 
 def attack_user(synth_df, secret_attr, user_record):
@@ -12,8 +12,8 @@ def attack_user(synth_df, secret_attr, user_record):
     user_1 = user_record_1.to_numpy()
 
     synth = synth_df.to_numpy()
-    dist_0 = numpy.square(user_0 - synth).sum(axis=1).min()
-    dist_1 = numpy.square(user_1 - synth).sum(axis=1).min()
+    dist_0 = np.square(user_0 - synth).sum(axis=1).min()
+    dist_1 = np.square(user_1 - synth).sum(axis=1).min()
 
     if dist_0 or dist_1:
         score = dist_0 / (dist_0 + dist_1)
@@ -22,27 +22,14 @@ def attack_user(synth_df, secret_attr, user_record):
     # Special case: dist_0 = dist_1 = 0
     # Both user_record_0 and user_record_1 occurs verbatim in synth_df
     # Compare the number of occurences
-    count_0 = len(pandas.merge(user_record_0, synth_df, how="inner"))
-    count_1 = len(pandas.merge(user_record_1, synth_df, how="inner"))
+    count_0 = len(pd.merge(user_record_0, synth_df, how="inner"))
+    count_1 = len(pd.merge(user_record_1, synth_df, how="inner"))
     score = count_0 / (count_0 + count_1)
     return (score >= 0.5), score
 
 
-def attack(synth_df, orig_df, secret_attr, user=None):
-    bits = numpy.zeros(len(orig_df))
-    scores = numpy.zeros(len(orig_df))
+def attack(orig_df: pd.DataFrame, synth_df: pd.DataFrame, user_id: int, secret_attr: str):
+    user_record = orig_df.iloc[user_id, :]
+    user_bit, user_score = attack_user(synth_df, secret_attr, user_record)
 
-    if isinstance(user, str):
-        with open(user, "r") as userfile:
-            user = int(userfile.read())
-
-    if user is None:
-        # Attack every user one by one
-        for u in len(orig_df):
-            record = orig_df.iloc[[u]]
-            bits[u], scores[u] = attack_user(synth_df, secret_attr, record)
-    else:
-        record = orig_df.iloc[[user]]
-        bits[user], scores[user] = attack_user(synth_df, secret_attr, record)
-
-    return bits, scores
+    return int(user_bit), float(user_score)

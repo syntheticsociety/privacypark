@@ -1,5 +1,6 @@
-from .base import Provider
 import sdv.tabular
+
+from .base import Provider
 
 
 class SDVModelAdaptor:
@@ -18,5 +19,5 @@ def sdv_provider(model, **kwargs):
     try:
         m = getattr(sdv.tabular, model)
         return SDVModelAdaptor(m(**kwargs))
-    except AttributeError:
-        raise KeyError(f"Model not found: {model}")
+    except AttributeError as exc:
+        raise KeyError(f"Model not found: {model}") from exc

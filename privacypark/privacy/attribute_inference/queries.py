@@ -1,8 +1,17 @@
-from itertools import combinations, product
-import numpy
+import os
+
+from itertools import combinations
+from itertools import product
+
+import numpy as np
+import pandas as pd
+import ray
+
+from privacypark.utils import to_iterator
+from tqdm import tqdm
 
 
-def generate_all(k, df, secret_attr=None, secret_val=None):
+def generate_all(k: int, df: pd.DataFrame, secret_attr=None, secret_val=None):
     if secret_attr is None:
         k += 1
     elif secret_attr in df:
@@ -29,7 +38,7 @@ def generate_all(k, df, secret_attr=None, secret_val=None):
     return queries
 
 
-def generate(k, count, df, secret_attr=None, secret_val=None):
+def generate(k: int, count: int, df: pd.DataFrame, secret_attr=None, secret_val=None):
     if count == -1:
         return generate_all(k, df, secret_attr, secret_val)
     if secret_attr is None:
@@ -41,8 +50,8 @@ def generate(k, count, df, secret_attr=None, secret_val=None):
 
     seen = set()
     while len(queries) < count:
-        attrs = tuple(sorted(numpy.random.permutation(df.columns)[:k - 1]))
-        vals = tuple(numpy.random.choice(uniq_vals[attr]) for attr in attrs)
+        attrs = tuple(sorted(np.random.permutation(df.columns)[:k - 1]))
+        vals = tuple(np.random.choice(uniq_vals[attr]) for attr in attrs)
         if secret_attr is None:
             if (attrs, vals) in seen:
                 # Drop duplicates
@@ -52,7 +61,7 @@ def generate(k, count, df, secret_attr=None, secret_val=None):
         else:
             secret = secret_val
             if secret is None:
-                secret = numpy.random.randint(2)
+                secret = np.random.randint(2)
             if (attrs, vals, secret) in seen:
                 # Drop duplicates
                 continue
@@ -63,11 +72,36 @@ def generate(k, count, df, secret_attr=None, secret_val=None):
     return queries
 
 
-def run(k, count, df, output, secret_attr=None, secret_val=None):
-    import pickle
-    if isinstance(df, str):
-        import pandas
-        df = pandas.read_csv(df)
-    queries = generate(k, count, df, secret_attr, secret_val)
-    with open(output, "wb") as outfile:
-        pickle.dump(queries, outfile)
+@ray.remote
+def rep_queries(orig_sample_path, queries_output_path, k, count, secret_attr, secret_val):
+    orig_df = pd.read_csv(orig_sample_path)
+    queries = generate(k, count, orig_df, secret_attr, secret_val)
+
+    # Make sure parent folder exist
+    os.makedirs(os.path.dirname(queries_output_path), exist_ok=True)
+    np.save(queries_output_path, queries)
+
+
+def run(cfg):
+    # Parse configuration
+    k = cfg.privacy.attribute_inference.queries.k
+    count = cfg.privacy.attribute_inference.queries.count
+    reps = cfg.privacy.attribute_inference.reps
+    orig_sample_path = cfg.privacy.attribute_inference.prepare.orig_sample_path
+    queries_output_path = cfg.privacy.attribute_inference.queries.output
+    secret_attr = cfg.dataset.get("secret_attr")
+    secret_val = cfg.dataset.get("secret_val")
+    
+    # Generate queries for all reps
+    futures = []
+    for i in range(reps):
+        futures.append(rep_queries.remote(
+            orig_sample_path.replace("{rep}", str(i)),
+            queries_output_path.replace("{rep}", str(i)),
+            k, count, secret_attr, secret_val
+        ))
+
+    # Use tqdm to display progress
+    tqdm_desc = "privacy.attribute_inference: generate queries for 'recon' adversary"
+    for _ in tqdm(to_iterator(futures), total=reps, desc=tqdm_desc):
+        pass

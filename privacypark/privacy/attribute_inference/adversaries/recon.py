@@ -1,8 +1,10 @@
 """
 Utility function to solve L1 minimization problem using Gurobi solver
 """
-import numpy
 import gurobipy
+import pandas as pd
+import numpy as np
+
 from gurobipy import GRB
 
 
@@ -28,8 +30,6 @@ def l1_solve(A, noisy_result, nprocs=1):
         n length {0, 1} vector of estimated
     sol: numpy.ndarray
         n length [0, 1] vector of "scores"
-    success: bool
-        whether Gurobi successfully solved the LP
     """
     m, n = A.shape
 
@@ -44,8 +44,8 @@ def l1_solve(A, noisy_result, nprocs=1):
             e1 = model.addMVar(shape=m, vtype=GRB.CONTINUOUS, lb=0, ub=GRB.INFINITY, name="e1")
             e2 = model.addMVar(shape=m, vtype=GRB.CONTINUOUS, lb=-GRB.INFINITY, ub=0, name="e2")
 
-            c1 = numpy.ones(m)
-            c2 = numpy.ones(m)
+            c1 = np.ones(m)
+            c2 = np.ones(m)
             model.setObjective(c1 @ e1 - c2 @ e2, GRB.MINIMIZE)
 
             A_x = A.copy()
@@ -53,14 +53,14 @@ def l1_solve(A, noisy_result, nprocs=1):
 
             # solve linear program
             model.optimize()
-            if model.status == 2:
+            if model.status == 2:  # noqa: SIM108
                 # success
-                sol = numpy.array(model.X)[:n]
+                sol = np.array(model.X)[:n]
             else:
                 # failure, solution is random
-                sol = numpy.random.randint(0, 2, size=n)
-            est_secret_bits = numpy.where(sol >= 0.5, 1, 0)
+                sol = np.random.randint(0, 2, size=n)
 
+            est_secret_bits = np.where(sol >= 0.5, 1, 0)
             return est_secret_bits, sol
 
 
@@ -71,22 +71,22 @@ def queries_to_subset(queries, df, secret_attr=None):
 
     If secret_attr is not None, it is excluded from the query.
     """
-    subset = numpy.ones(shape=(len(queries), len(df)))
+    subset = np.ones(shape=(len(queries), len(df)), dtype=bool)
     for i, query in enumerate(queries):
         for attr, val in query.items():
             if attr != secret_attr:
-                subset[i] &= (df[attr] == val).to_numpy()
+                subset[i] &= (df[attr] == int(val)).to_numpy().astype(bool)
     return subset
 
+    
 
-def attack(orig_df, synth_df, secret_attr, queries, query_count=-1, nprocs=1, cond=False):
+
+def attack(orig_df: pd.DataFrame, synth_df: pd.DataFrame, user_id: int, secret_attr: str, queries, query_count=-1, nprocs=1, cond=True):
     if secret_attr in orig_df:
         orig_df = orig_df.drop(secret_attr, axis=1)
 
     if isinstance(queries, str):
-        import pickle
-        with open(queries, "rb") as queryfile:
-            queries = pickle.load(queryfile)
+        queries = np.load(queries, allow_pickle=True)
 
     # Only use queries where secret_attr = 1
     queries = [q for q in queries if q.get(secret_attr) == 1]
@@ -97,7 +97,7 @@ def attack(orig_df, synth_df, secret_attr, queries, query_count=-1, nprocs=1, co
 
     subset = queries_to_subset(queries, orig_df, secret_attr)
     synth_result = queries_to_subset(queries, synth_df).sum(axis=1)
-    scale = len(orig_df.columns) / len(synth_df.columns)
+    scale = orig_df.shape[0] / synth_df.shape[0]
     if cond:
         # Scale the result by the number of users in the orig vs synth dataset
         # that matches the query except possibly at secret_attr.
@@ -105,6 +105,10 @@ def attack(orig_df, synth_df, secret_attr, queries, query_count=-1, nprocs=1, co
         # of Pr(secret_attr, other attrs in the query)
         users = queries_to_subset(queries, synth_df, secret_attr).sum(axis=1)
         orig_users = subset.sum(axis=1)
-        scale = numpy.where(users > 0, orig_users / users, scale)
+        scale = np.divide(orig_users.astype(float),
+                          users.astype(float),
+                          out=np.full_like(orig_users, scale, dtype=float),
+                          where=users > 0, dtype=float)
 
-    return l1_solve(subset, synth_result * scale, nprocs=nprocs)
+    est_secret_bits, sol = l1_solve(subset, synth_result * scale, nprocs=nprocs)
+    return int(est_secret_bits[user_id]), float(sol[user_id])

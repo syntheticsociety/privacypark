@@ -1,26 +1,21 @@
-import os
 import importlib
 import logging
-import concurrent.futures
+import os
+
 import hydra
-import omegaconf
+
+from omegaconf import OmegaConf
 
 
-MODULES = ["privacy.attribute_inference"]
-CURRENT_MODULE = None
-
-
-def workdir(modpath=None):
-    if modpath is None:
-        modpath = CURRENT_MODULE or ""
+def workdir():
     output_dir = hydra.core.hydra_config.HydraConfig.get().runtime.output_dir
-    return f"{output_dir}/{modpath.replace('.', '/')}"
+    return f"{output_dir}"
 
-
-omegaconf.OmegaConf.register_new_resolver("workdir", workdir)
-
+OmegaConf.register_new_resolver("workdir", workdir)
 
 log = logging.getLogger(__name__)
+
+MODULES = ["privacy.attribute_inference"]
 
 
 def initialize_environment(import_list, seed):
@@ -42,20 +37,11 @@ def run_workflow(cfg):
         log.info(f"Random seed: {seed}")
 
     initialize_environment(import_list, seed)
-    with concurrent.futures.ProcessPoolExecutor(
-            max_workers=cfg.settings.nprocs,
-            initializer=initialize_environment,
-            initargs=(import_list, seed)) as executor:
-        for modpath in MODULES:
-            modcfg = cfg
-            for part in modpath.split("."):
-                modcfg = modcfg and modcfg.get(part)
-            if modcfg:
-                log.info(f"Starting module {modpath}")
-                global CURRENT_MODULE
-                CURRENT_MODULE = modpath
-                os.makedirs(workdir(), exist_ok=True)
-                mod = importlib.import_module(
-                    f".{modpath}", package=__package__)
-                mod.run(workdir(), executor, modcfg, cfg)
-                log.info(f"Finished module {modpath}")
+    os.makedirs(workdir(), exist_ok=True)
+
+    for modpath in MODULES:
+        log.info(f"Starting module {modpath}")   
+        mod = importlib.import_module(
+            f".{modpath}", package=__package__)
+        mod.run(cfg)
+        log.info(f"Finished module {modpath}")

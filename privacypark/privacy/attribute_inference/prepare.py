@@ -1,53 +1,68 @@
+import os
+
 import numpy
+import pandas as pd
+import ray
+
+from privacypark.utils import to_iterator
+from tqdm import tqdm
 
 
-def randomize_secret_bit(df, secret_attr, inplace=False):
+def randomize_secret_bit(df: pd.DataFrame, secret_attr: str, inplace=False):
     quasi_id = df.columns.drop(secret_attr)
     unambiguous = df.drop_duplicates(subset=quasi_id, keep=False)
     if len(unambiguous):
         new_df = df
         if not inplace:
             new_df = df.copy(deep=True)
-        user = unambiguous.sample(1).index
+        user = numpy.random.choice(unambiguous.index)
         new_df.loc[user, secret_attr] = numpy.random.randint(2)
-        return df, list(user)[0]
+        return df, user
     # Failure: no user has unique quasi-id
     return None
 
 
-def prepare(orig_df, secret_attr, count):
-    while True:
-        sample = orig_df
-        if count != -1:
-            sample = sample.sample(count, ignore_index=True)
-        return randomize_secret_bit(sample, secret_attr, inplace=True)
+def prepare(orig_df: pd.DataFrame, secret_attr, count):
+    if count != -1:
+        sample = orig_df.sample(count, ignore_index=True)
+    return randomize_secret_bit(sample, secret_attr, inplace=True)
 
 
-def rep(orig_df, secret_attr, count, output_df, output_user):
-    if isinstance(orig_df, str):
-        import pandas
-        orig_df = pandas.read_csv(orig_df)
+@ray.remote
+def rep_prepare(orig_df, secret_attr, count, output_df, output_user):
     df, user = prepare(orig_df, secret_attr, count)
+
+    # Make sure parent folders exist
+    os.makedirs(os.path.dirname(output_df), exist_ok=True)
+    os.makedirs(os.path.dirname(output_user), exist_ok=True)
+
     df.to_csv(output_df, index=False)
     with open(output_user, "w", encoding="utf-8") as userfile:
         userfile.write(str(user))
 
 
-def run(orig_df, secret_attr, count, output_dir, reps, executor, desc=None):
-    import concurrent.futures
-    import os
-    import tqdm
-    with tqdm.tqdm(total=reps, desc=(desc or "Prepare")) as pbar:
-        futures = []
-        for i in range(reps):
-            output_dir_rep = f"{output_dir}/{i}"
-            os.makedirs(output_dir_rep, exist_ok=True)
-            futures.append(executor.submit(
-                rep, orig_df, secret_attr, count,
-                f"{output_dir_rep}/orig_df.csv",
-                f"{output_dir_rep}/user.txt"))
-        for i in concurrent.futures.as_completed(futures):
-            exc = i.exception()
-            if exc is not None:
-                print(f"Error: {exc}")
-            pbar.update(1)
+def run(cfg: str):
+    # Parse configuration
+    orig_df_path = cfg.dataset.filename
+    secret_attr = cfg.dataset.secret_attr
+    count = cfg.privacy.attribute_inference.orig_count
+    reps = cfg.privacy.attribute_inference.reps
+    orig_sample_path = cfg.privacy.attribute_inference.prepare.orig_sample_path
+    user_path = cfg.privacy.attribute_inference.prepare.user_path
+    
+    # Load the original data into the Ray object store
+    orig_df = pd.read_csv(orig_df_path)
+    orig_df = ray.put(orig_df)
+
+    futures = []
+    for i in range(reps):
+        futures.append(rep_prepare.remote(
+            orig_df, secret_attr, count,
+            orig_sample_path.replace("{rep}", str(i)),
+            user_path.replace("{rep}", str(i))
+        ))
+
+    # Use tqdm to display progress
+    tqdm_desc = "privacy.attribute_inference: Prepare dataset for experiments"
+    for _ in tqdm(to_iterator(futures), total=reps, desc=tqdm_desc):
+        pass

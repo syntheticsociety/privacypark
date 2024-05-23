@@ -23,18 +23,25 @@ generators:
 
 privacy:
   attribute_inference:
-    reps: 1
+    reps: 100
     orig_count: 3000
-    synth_count: 5000
+    synth_count: 3000
+
+    prepare:
+      orig_sample_path: ${workdir:}/reps/{rep}/orig_sample_df.csv
+      user_path: ${workdir:}/reps/{rep}/user.txt
     queries:
       k: 3
-      count: 2000
-      output: ${workdir:}/queries.p
+      count: -1
+      output: ${workdir:}/reps/{rep}/queries.npy
+    generators:
+      synth_sample_path: ${workdir:}/reps/{rep}/synth_sample_df.csv
     adversaries:
-      infer:
-        adversary: infer
-      dcr:
-        adversary: dcr
-        params:
-          user: ${workdir:}/{rep}/user.txt
-
+      bit_score_path: ${workdir:}/reps/{rep}/bit_score_{model}.json
+      results_path: ${workdir:}/bits_scores_{model}.csv
+      models:
+        - model: recon
+          params:
+            queries: ${workdir:}/reps/{rep}/queries.npy
+        - model: infer
+        - model: dcr

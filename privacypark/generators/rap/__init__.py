@@ -77,7 +77,7 @@ class RAP(RAPBase):
 
 @_rap_model
 class RAPSoftmax(RAPBase):
-    def fit(self, df, epsilon, delta=1e-6, T=2000, domain=None, device="cpu"):
+    def fit(self, df, epsilon, delta=1e-6, T=2000, domain=None, device="mps"):
         if isinstance(domain, str):
             import json
             with open(domain, "r") as domainfile:
@@ -97,7 +97,7 @@ class RAPSoftmax(RAPBase):
             samples_per_round=self.samples_per_round,
             lr=model["lr"],
             max_iters=1,
-            max_idxs=self.max_idxs)
+            max_idxs=self.max_idxs, verbose=True)
 
         algo.fit(qm.get_answers(data).to(device))
 

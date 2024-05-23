@@ -1,4 +1,12 @@
-from .base import Provider
+import os
+
+import pandas as pd
+import ray
+
+from tqdm import tqdm
+
+from privacypark.generators.base import Provider
+from privacypark.utils import to_iterator
 
 
 def generate(
@@ -10,37 +18,51 @@ def generate(
     return synth_df
 
 
-def rep(
-        model, count, orig_df, output,
+@ray.remote(num_cpus=1)
+def rep_generate(
+        model, count, orig_df: pd.DataFrame, output,
         model_params=None, fit_params=None, gen_params=None):
-    if isinstance(orig_df, str):
-        import pandas
-        orig_df = pandas.read_csv(orig_df)
     synth_df = generate(
         model, count, orig_df,
         model_params, fit_params, gen_params)
     synth_df.to_csv(output, index=False)
 
 
-def run(
-        model, count, orig_df, output, reps, executor, desc=None,
+def run_each(
+        model, count, orig_df_path, synth_df_path, reps, desc=None,
         model_params=None, fit_params=None, gen_params=None):
-    import concurrent.futures
-    import os
-    import tqdm
-    with tqdm.tqdm(total=reps, desc=(desc or "Generate")) as pbar:
-        futures = []
-        for i in range(reps):
-            output_rep = output.format(rep=i)
-            os.makedirs(os.path.dirname(output_rep), exist_ok=True)
-            orig_df_rep = orig_df
-            if isinstance(orig_df, str):
-                orig_df_rep = orig_df.format(rep=i)
-            futures.append(executor.submit(
-                rep, model, count, orig_df_rep, output_rep,
-                model_params, fit_params, gen_params))
-        for i in concurrent.futures.as_completed(futures):
-            exc = i.exception()
-            if exc is not None:
-                print(f"Error: {exc}")
-            pbar.update(1)
+
+    futures = []
+    for i in range(reps):        
+        # Load the original data into the Ray object store
+        orig_df_rep_path = orig_df_path.format(rep=i)
+        orig_df_rep = pd.read_csv(orig_df_rep_path)
+        orig_df_rep = ray.put(orig_df_rep)
+        
+        # Format output path and ensure parent folder exists
+        output_rep = synth_df_path.format(rep=i)
+        os.makedirs(os.path.dirname(output_rep), exist_ok=True)
+
+        futures.append(rep_generate.remote(model, count, orig_df_rep, output_rep,
+            model_params, fit_params, gen_params))
+
+    # Use tqdm to display progress
+    for _ in tqdm(to_iterator(futures), total=reps, desc=(desc or "Generate")):
+        pass
+
+
+def run(cfg):
+    orig_sample_path = cfg.privacy.attribute_inference.prepare.orig_sample_path
+    synth_sample_path = cfg.privacy.attribute_inference.generators.synth_sample_path
+
+    for (name, generator) in cfg.generators.items():
+        run_each(
+            generator.model,
+            cfg.privacy.attribute_inference.synth_count,
+            orig_sample_path,
+            synth_sample_path,
+            cfg.privacy.attribute_inference.reps,
+            f"privacy.attribute_inference: Generate synthetic dataset ({name})",
+            generator.get("model_params"),
+            generator.get("fit_params"),
+            generator.get("gen_params"))
