@@ -1,8 +1,18 @@
+defaults:
+  - override hydra/job_logging: colorlog
+  - override hydra/hydra_logging: colorlog
+
+hydra:
+  run:
+    dir: ./example-workflow
+
+workdir: ${hydra:run.dir}
+
 settings:
   nprocs: 16
   seed: 12345678
-  imports:
-    - .generators.rap
+  # imports:
+  #   - .generators.rap
 
 dataset:
   filename: test_datasets/acs.csv
@@ -15,33 +25,32 @@ generators:
     model: builtin:resample
     gen_params:
       replace: true
-  rapsoftmax:
-    model: rap:RAPSoftmax
-    fit_params:
-      domain: ${dataset.domain}
-      epsilon: 0.001
+  # rapsoftmax:
+  #   model: rap:RAPSoftmax
+  #   fit_params:
+  #     domain: ${dataset.domain}
+  #     epsilon: 0.001
 
 privacy:
   attribute_inference:
-    reps: 100
+    reps: 10
     orig_count: 3000
     synth_count: 3000
-
     prepare:
-      orig_sample_path: ${workdir:}/reps/{rep}/orig_sample_df.csv
-      user_path: ${workdir:}/reps/{rep}/user.txt
+      orig_sample_path: ${workdir}/reps/{rep}/orig_sample_df.csv
+      user_path: ${workdir}/reps/{rep}/user.txt
     queries:
       k: 3
       count: -1
-      output: ${workdir:}/reps/{rep}/queries.npy
+      output: ${workdir}/reps/{rep}/queries.npy
     generators:
-      synth_sample_path: ${workdir:}/reps/{rep}/synth_sample_df.csv
+      synth_sample_path: ${workdir}/reps/{rep}/synth_sample_df.csv
     adversaries:
-      bit_score_path: ${workdir:}/reps/{rep}/bit_score_{model}.json
-      results_path: ${workdir:}/bits_scores_{model}.csv
+      bit_score_path: ${workdir}/reps/{rep}/bit_score_{model}.json
+      results_path: ${workdir}/bits_scores_{model}.csv
       models:
         - model: recon
           params:
-            queries: ${workdir:}/reps/{rep}/queries.npy
+            queries: ${workdir}/reps/{rep}/queries.npy
         - model: infer
         - model: dcr

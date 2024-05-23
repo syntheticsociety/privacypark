@@ -1,3 +1,4 @@
+import logging
 import os
 
 import numpy
@@ -6,6 +7,9 @@ import ray
 
 from privacypark.utils import to_iterator
 from tqdm import tqdm
+
+
+log = logging.getLogger(__name__)
 
 
 def randomize_secret_bit(df: pd.DataFrame, secret_attr: str, inplace=False):
@@ -30,6 +34,7 @@ def prepare(orig_df: pd.DataFrame, secret_attr, count):
 
 @ray.remote
 def rep_prepare(orig_df, secret_attr, count, output_df, output_user):
+
     df, user = prepare(orig_df, secret_attr, count)
 
     # Make sure parent folders exist
@@ -56,11 +61,21 @@ def run(cfg: str):
 
     futures = []
     for i in range(reps):
+        orig_sample_path_rep = orig_sample_path.format(rep=i)
+        user_path_rep = user_path.format(rep=i)
+        if os.path.exists(orig_sample_path_rep) and os.path.exists(user_path_rep):
+            continue
+        
         futures.append(rep_prepare.remote(
             orig_df, secret_attr, count,
-            orig_sample_path.replace("{rep}", str(i)),
-            user_path.replace("{rep}", str(i))
+            orig_sample_path_rep,
+            user_path_rep
         ))
+
+    # Use tqdm to display progress
+    if len(futures) == 0:
+        log.info("Skipping preparation for attribute inference experiments")
+        return
 
     # Use tqdm to display progress
     tqdm_desc = "privacy.attribute_inference: Prepare dataset for experiments"

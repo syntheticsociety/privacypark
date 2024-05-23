@@ -1,3 +1,4 @@
+import logging
 import os
 
 from itertools import combinations
@@ -9,6 +10,9 @@ import ray
 
 from privacypark.utils import to_iterator
 from tqdm import tqdm
+
+
+log = logging.getLogger(__name__)
 
 
 def generate_all(k: int, df: pd.DataFrame, secret_attr=None, secret_val=None):
@@ -95,11 +99,21 @@ def run(cfg):
     # Generate queries for all reps
     futures = []
     for i in range(reps):
+        orig_sample_path = orig_sample_path.format(rep=i)
+        queries_output_path_rep = queries_output_path.format(rep=i)
+        if os.path.exists(queries_output_path_rep):
+            continue
+
         futures.append(rep_queries.remote(
-            orig_sample_path.replace("{rep}", str(i)),
-            queries_output_path.replace("{rep}", str(i)),
+            orig_sample_path,
+            queries_output_path_rep,
             k, count, secret_attr, secret_val
         ))
+
+    # Use tqdm to display progress
+    if len(futures) == 0:
+        log.info("Skipping query generation for 'recon' adversary")
+        return
 
     # Use tqdm to display progress
     tqdm_desc = "privacy.attribute_inference: generate queries for 'recon' adversary"

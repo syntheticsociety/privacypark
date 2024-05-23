@@ -1,3 +1,4 @@
+import logging
 import os
 
 import pandas as pd
@@ -7,6 +8,9 @@ from tqdm import tqdm
 
 from privacypark.generators.base import Provider
 from privacypark.utils import to_iterator
+
+
+log = logging.getLogger(__name__)
 
 
 def generate(
@@ -41,10 +45,16 @@ def run_each(
         
         # Format output path and ensure parent folder exists
         output_rep = synth_df_path.format(rep=i)
+        if os.path.exists(output_rep):
+            continue
         os.makedirs(os.path.dirname(output_rep), exist_ok=True)
 
         futures.append(rep_generate.remote(model, count, orig_df_rep, output_rep,
             model_params, fit_params, gen_params))
+
+    if len(futures) == 0:
+        log.info("Skipping synthetic data generation")
+        return
 
     # Use tqdm to display progress
     for _ in tqdm(to_iterator(futures), total=reps, desc=(desc or "Generate")):

@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 
 import pandas as pd
@@ -6,6 +7,9 @@ import ray
 
 from privacypark.utils import to_iterator
 from tqdm import tqdm
+
+
+log = logging.getLogger(__name__)
 
 
 def get_adversary(adversary):
@@ -51,6 +55,13 @@ def run_each(
 
     futures = []
     for i in range(reps):
+        # Skip if the bit score already exists
+        bit_score_path_rep_model = bit_score_path.format(rep=i, model=adversary)
+        if os.path.exists(bit_score_path_rep_model):
+            continue
+        # Otherwise, create the parent folder
+        os.makedirs(os.path.dirname(bit_score_path_rep_model), exist_ok=True)
+
         # Load the original data into the Ray object store
         orig_sample_rep = pd.read_csv(orig_sample_path.format(rep=i))
         orig_sample_rep = ray.put(orig_sample_rep)
@@ -66,14 +77,15 @@ def run_each(
         params_rep = params and {
             key: val.format(rep=i) if isinstance(val, str) else val
             for (key, val) in params.items()}
-        
-        bit_score_path_rep_model = bit_score_path.format(rep=i, model=adversary)
-        os.makedirs(os.path.dirname(bit_score_path_rep_model), exist_ok=True)
 
         futures.append(rep_attack.remote(adversary, orig_sample_rep, synth_sample_rep, bit_score_path_rep_model, user_id,
             secret_attr, params_rep))
 
     # Use tqdm to display progress
+    if len(futures) == 0:
+        log.info(f"Skipping {adversary} attack")
+        return
+    
     ds = list(tqdm(to_iterator(futures), total=reps, desc=(desc or "Attack")))
 
     # Save the results

@@ -1,20 +1,11 @@
 import importlib
 import logging
-import os
-
-import hydra
-
-from omegaconf import OmegaConf
 
 
-def workdir():
-    output_dir = hydra.core.hydra_config.HydraConfig.get().runtime.output_dir
-    return f"{output_dir}"
-
-OmegaConf.register_new_resolver("workdir", workdir)
-
+# Configure logging
 log = logging.getLogger(__name__)
 
+# List of modules to be processed
 MODULES = ["privacy.attribute_inference"]
 
 
@@ -37,7 +28,6 @@ def run_workflow(cfg):
         log.info(f"Random seed: {seed}")
 
     initialize_environment(import_list, seed)
-    os.makedirs(workdir(), exist_ok=True)
 
     for modpath in MODULES:
         log.info(f"Starting module {modpath}")   
