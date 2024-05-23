@@ -1,9 +1,10 @@
 """
 Utility function to solve L1 minimization problem using Gurobi solver
 """
+
 import gurobipy
-import pandas as pd
 import numpy as np
+import pandas as pd
 
 from gurobipy import GRB
 
@@ -35,8 +36,8 @@ def l1_solve(A, noisy_result, nprocs=1):
 
     # prepare linear program
     with gurobipy.Env(empty=True) as env:
-        env.setParam('OutputFlag', 0)
-        env.setParam('Threads', nprocs)
+        env.setParam("OutputFlag", 0)
+        env.setParam("Threads", nprocs)
         env.start()
         with gurobipy.Model(env=env) as model:
             # create vars
@@ -78,10 +79,17 @@ def queries_to_subset(queries, df, secret_attr=None):
                 subset[i] &= (df[attr] == int(val)).to_numpy().astype(bool)
     return subset
 
-    
 
-
-def attack(orig_df: pd.DataFrame, synth_df: pd.DataFrame, user_id: int, secret_attr: str, queries, query_count=-1, nprocs=1, cond=True):
+def attack(
+    orig_df: pd.DataFrame,
+    synth_df: pd.DataFrame,
+    user_id: int,
+    secret_attr: str,
+    queries,
+    query_count=-1,
+    nprocs=1,
+    cond=True,
+):
     if secret_attr in orig_df:
         orig_df = orig_df.drop(secret_attr, axis=1)
 
@@ -105,10 +113,13 @@ def attack(orig_df: pd.DataFrame, synth_df: pd.DataFrame, user_id: int, secret_a
         # of Pr(secret_attr, other attrs in the query)
         users = queries_to_subset(queries, synth_df, secret_attr).sum(axis=1)
         orig_users = subset.sum(axis=1)
-        scale = np.divide(orig_users.astype(float),
-                          users.astype(float),
-                          out=np.full_like(orig_users, scale, dtype=float),
-                          where=users > 0, dtype=float)
+        scale = np.divide(
+            orig_users.astype(float),
+            users.astype(float),
+            out=np.full_like(orig_users, scale, dtype=float),
+            where=users > 0,
+            dtype=float,
+        )
 
     est_secret_bits, sol = l1_solve(subset, synth_result * scale, nprocs=nprocs)
     return int(est_secret_bits[user_id]), float(sol[user_id])

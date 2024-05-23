@@ -15,7 +15,7 @@ from tqdm import tqdm
 log = logging.getLogger(__name__)
 
 
-def generate_all(k: int, df: pd.DataFrame, secret_attr=None, secret_val=None):
+def generate_all(k: int, df: pd.DataFrame, secret_attr):
     if secret_attr is None:
         k += 1
     elif secret_attr in df:
@@ -29,9 +29,6 @@ def generate_all(k: int, df: pd.DataFrame, secret_attr=None, secret_val=None):
             query = dict(zip(attrs, vals))
             if secret_attr is None:
                 queries.append(query)
-            elif secret_val is not None:
-                query[secret_attr] = secret_val
-                queries.append(query)
             else:
                 # secret_val is None, generate both secret_attr = 0 and 1
                 query[secret_attr] = 0
@@ -42,9 +39,9 @@ def generate_all(k: int, df: pd.DataFrame, secret_attr=None, secret_val=None):
     return queries
 
 
-def generate(k: int, count: int, df: pd.DataFrame, secret_attr=None, secret_val=None):
+def generate(k: int, count: int, df: pd.DataFrame, secret_attr):
     if count == -1:
-        return generate_all(k, df, secret_attr, secret_val)
+        return generate_all(k, df, secret_attr)
     if secret_attr is None:
         k += 1
     elif secret_attr in df:
@@ -54,7 +51,7 @@ def generate(k: int, count: int, df: pd.DataFrame, secret_attr=None, secret_val=
 
     seen = set()
     while len(queries) < count:
-        attrs = tuple(sorted(np.random.permutation(df.columns)[:k - 1]))
+        attrs = tuple(sorted(np.random.permutation(df.columns)[: k - 1]))
         vals = tuple(np.random.choice(uniq_vals[attr]) for attr in attrs)
         if secret_attr is None:
             if (attrs, vals) in seen:
@@ -63,9 +60,8 @@ def generate(k: int, count: int, df: pd.DataFrame, secret_attr=None, secret_val=
             seen.add((attrs, vals))
             queries.append(dict(zip(attrs, vals)))
         else:
-            secret = secret_val
-            if secret is None:
-                secret = np.random.randint(2)
+            secret = np.random.randint(2)
+
             if (attrs, vals, secret) in seen:
                 # Drop duplicates
                 continue
@@ -77,9 +73,9 @@ def generate(k: int, count: int, df: pd.DataFrame, secret_attr=None, secret_val=
 
 
 @ray.remote
-def rep_queries(orig_sample_path, queries_output_path, k, count, secret_attr, secret_val):
+def rep_queries(orig_sample_path, queries_output_path, k, count, secret_attr):
     orig_df = pd.read_csv(orig_sample_path)
-    queries = generate(k, count, orig_df, secret_attr, secret_val)
+    queries = generate(k, count, orig_df, secret_attr)
 
     # Make sure parent folder exist
     os.makedirs(os.path.dirname(queries_output_path), exist_ok=True)
@@ -88,27 +84,27 @@ def rep_queries(orig_sample_path, queries_output_path, k, count, secret_attr, se
 
 def run(cfg):
     # Parse configuration
-    k = cfg.privacy.attribute_inference.queries.k
-    count = cfg.privacy.attribute_inference.queries.count
-    reps = cfg.privacy.attribute_inference.reps
-    orig_sample_path = cfg.privacy.attribute_inference.prepare.orig_sample_path
-    queries_output_path = cfg.privacy.attribute_inference.queries.output
     secret_attr = cfg.dataset.get("secret_attr")
-    secret_val = cfg.dataset.get("secret_val")
-    
+    cfg_ai = cfg.privacy.attribute_inference
+    k = cfg_ai.queries.k
+    count = cfg_ai.queries.count
+    reps = cfg_ai.reps
+    sample_path = cfg_ai.prepare.orig_sample_path
+    queries_path = cfg_ai.queries.output
+
     # Generate queries for all reps
     futures = []
     for i in range(reps):
-        orig_sample_path = orig_sample_path.format(rep=i)
-        queries_output_path_rep = queries_output_path.format(rep=i)
-        if os.path.exists(queries_output_path_rep):
+        sample_path = sample_path.format(rep=i)
+        queries_path_rep = queries_path.format(rep=i)
+        if os.path.exists(queries_path_rep):
             continue
 
-        futures.append(rep_queries.remote(
-            orig_sample_path,
-            queries_output_path_rep,
-            k, count, secret_attr, secret_val
-        ))
+        futures.append(
+            rep_queries.remote(
+                sample_path, queries_path_rep, k, count, secret_attr
+            )
+        )
 
     # Use tqdm to display progress
     if len(futures) == 0:

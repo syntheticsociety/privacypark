@@ -30,8 +30,7 @@ def run_workflow(cfg):
     initialize_environment(import_list, seed)
 
     for modpath in MODULES:
-        log.info(f"Starting module {modpath}")   
-        mod = importlib.import_module(
-            f".{modpath}", package=__package__)
+        log.info(f"Starting module {modpath}")
+        mod = importlib.import_module(f".{modpath}", package=__package__)
         mod.run(cfg)
         log.info(f"Finished module {modpath}")

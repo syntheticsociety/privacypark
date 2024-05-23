@@ -34,7 +34,6 @@ def prepare(orig_df: pd.DataFrame, secret_attr, count):
 
 @ray.remote
 def rep_prepare(orig_df, secret_attr, count, output_df, output_user):
-
     df, user = prepare(orig_df, secret_attr, count)
 
     # Make sure parent folders exist
@@ -52,25 +51,21 @@ def run(cfg: str):
     secret_attr = cfg.dataset.secret_attr
     count = cfg.privacy.attribute_inference.orig_count
     reps = cfg.privacy.attribute_inference.reps
-    orig_sample_path = cfg.privacy.attribute_inference.prepare.orig_sample_path
+    sample_path = cfg.privacy.attribute_inference.prepare.orig_sample_path
     user_path = cfg.privacy.attribute_inference.prepare.user_path
-    
+
     # Load the original data into the Ray object store
     orig_df = pd.read_csv(orig_df_path)
     orig_df = ray.put(orig_df)
 
     futures = []
     for i in range(reps):
-        orig_sample_path_rep = orig_sample_path.format(rep=i)
+        sample_path_rep = sample_path.format(rep=i)
         user_path_rep = user_path.format(rep=i)
-        if os.path.exists(orig_sample_path_rep) and os.path.exists(user_path_rep):
+        if os.path.exists(sample_path_rep) and os.path.exists(user_path_rep):
             continue
-        
-        futures.append(rep_prepare.remote(
-            orig_df, secret_attr, count,
-            orig_sample_path_rep,
-            user_path_rep
-        ))
+
+        futures.append(rep_prepare.remote(orig_df, secret_attr, count, sample_path_rep, user_path_rep))
 
     # Use tqdm to display progress
     if len(futures) == 0:
