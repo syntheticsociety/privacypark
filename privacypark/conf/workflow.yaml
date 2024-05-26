@@ -30,6 +30,9 @@ generators:
   #   fit_params:
   #     domain: ${dataset.domain}
   #     epsilon: 0.001
+  synthcitytest:
+    model: synthcity:adsgan
+    runtime_env: {"conda": "env-synthcity"}
 
 privacy:
   attribute_inference:
