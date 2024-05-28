@@ -9,6 +9,7 @@ from abc import ABC, abstractmethod
 
 from ..utils.general import get_errors
 
+
 class IterativeAlgorithm(ABC):
     """
     Arguments:
@@ -25,8 +26,10 @@ class IterativeAlgorithm(ABC):
     Attributes:
         errors: TODO: perhaps we should write a separate class for logging/keeping track of errors?
     """
-    def __init__(self, G, T, eps0,
-                 alpha=0.5, default_dir=None, verbose=False, seed=None):
+
+    def __init__(
+        self, G, T, eps0, alpha=0.5, default_dir=None, verbose=False, seed=None
+    ):
         assert 0 <= alpha <= 1, "alpha must be between 0 and 1"
 
         self.G = G
@@ -45,18 +48,22 @@ class IterativeAlgorithm(ABC):
         self.true_mean_errors = []
         self.true_mean_squared_errors = []
 
-        self.past_workload_idxs = [] # only used for sensitivity trick implementations
+        self.past_workload_idxs = []  # only used for sensitivity trick implementations
         self.past_query_idxs = []
         self.past_measurements = []
 
         # validate QueryManager is correct
-        assert isinstance(self.qm, self._valid_qm()), \
-            "QueryManager must be chosen from the following classes: {}".format(
-                ", ".join([x.__name__ for x in self._valid_qm()]))
+        assert isinstance(
+            self.qm, self._valid_qm()
+        ), "QueryManager must be chosen from the following classes: {}".format(
+            ", ".join([x.__name__ for x in self._valid_qm()])
+        )
 
         # create directory for saving algo files
         if self.default_dir is None:
-            self.default_dir = "./save/{}/{}".format(self.__class__.__name__, hash(time.time()))
+            self.default_dir = "./save/{}/{}".format(
+                self.__class__.__name__, hash(time.time())
+            )
         if not os.path.exists(self.default_dir):
             os.makedirs(self.default_dir)
         if self.verbose:
@@ -74,6 +81,7 @@ class IterativeAlgorithm(ABC):
     Input:
         path (string): file path to save to
     """
+
     def save(self, filename, directory=None):
         if directory is None:
             directory = self.default_dir
@@ -85,6 +93,7 @@ class IterativeAlgorithm(ABC):
     Input:
         path (string): file path to load from
     """
+
     def load(self, filename, directory=None):
         if directory is None:
             directory = self.default_dir
@@ -94,13 +103,14 @@ class IterativeAlgorithm(ABC):
 
     def record_errors(self, true_answers, fake_answers):
         errors_dict = get_errors(true_answers, fake_answers)
-        self.true_max_errors.append(errors_dict['error_max'])
-        self.true_mean_errors.append(errors_dict['error_mean'])
-        self.true_mean_squared_errors.append(errors_dict['error_mean_squared'])
+        self.true_max_errors.append(errors_dict["error_max"])
+        self.true_mean_errors.append(errors_dict["error_mean"])
+        self.true_mean_squared_errors.append(errors_dict["error_mean_squared"])
 
     """
     Returns tuple of valid QueryManager classes
     """
+
     @abstractmethod
     def _valid_qm(self):
         pass
@@ -110,6 +120,7 @@ class IterativeAlgorithm(ABC):
     Input:
         true_answers (np.array): true answers the algorithm is fitting to
     """
+
     @abstractmethod
     def fit(self, true_answers):
         pass
@@ -119,6 +130,7 @@ class IterativeAlgorithm(ABC):
     Input:
         scores (np.array): score function applied to each query
     """
+
     @abstractmethod
     def _sample(self, scores):
         pass
@@ -128,19 +140,25 @@ class IterativeAlgorithm(ABC):
     Input:
         answers (np.array): true answers that the noisy measurements are approximating
     """
+
     @abstractmethod
     def _measure(self, answers):
         pass
 
+
 class IterativeAlgorithmTorch(IterativeAlgorithm):
-    def __init__(self, G, T, eps0,
-                 alpha=0.5, default_dir=None, verbose=False, seed=None):
-        super().__init__(G, T, eps0,
-                         alpha=alpha, default_dir=default_dir, verbose=verbose, seed=seed)
+    def __init__(
+        self, G, T, eps0, alpha=0.5, default_dir=None, verbose=False, seed=None
+    ):
+        super().__init__(
+            G, T, eps0, alpha=alpha, default_dir=default_dir, verbose=verbose, seed=seed
+        )
         self.device = self.G.device
 
         # convert these lists into tensors for Pytorch code
-        self.past_workload_idxs = torch.tensor([], device=self.device).long() # only used for sensitivity trick implementations
+        self.past_workload_idxs = torch.tensor(
+            [], device=self.device
+        ).long()  # only used for sensitivity trick implementations
         self.past_query_idxs = torch.tensor([], device=self.device).long()
         self.past_measurements = torch.tensor([], device=self.device)
 

@@ -5,11 +5,22 @@ from ..qm import KWayMarginalSupportQM, KWayMarginalSupportQMPublic
 from .base import IterativeAlgorithm
 from ..utils.mechanisms import exponential_mech, gaussian_mech
 
+
 class PEPBase(IterativeAlgorithm):
-    def __init__(self, G, T, eps0,
-                 alpha=0.5, max_iters=100,
-                 default_dir=None, verbose=False, seed=None):
-        super().__init__(G, T, eps0, alpha=alpha, default_dir=default_dir, verbose=verbose, seed=seed)
+    def __init__(
+        self,
+        G,
+        T,
+        eps0,
+        alpha=0.5,
+        max_iters=100,
+        default_dir=None,
+        verbose=False,
+        seed=None,
+    ):
+        super().__init__(
+            G, T, eps0, alpha=alpha, default_dir=default_dir, verbose=verbose, seed=seed
+        )
         self.max_iters = max_iters
         self.measurements_dict = {}
 
@@ -61,12 +72,15 @@ class PEPBase(IterativeAlgorithm):
 
         self.G.A_avg /= self.T
 
+
 class PEP(PEPBase):
     def _sample(self, scores):
         scores[self.past_query_idxs] = -np.infty
-        scores = list(scores[x[0]:x[1]] for x in list(self.qm.workload_idxs))
+        scores = list(scores[x[0] : x[1]] for x in list(self.qm.workload_idxs))
         scores = np.array([x.max().item() for x in scores])
-        max_workload_idx = exponential_mech(scores, self.alpha * self.eps0, self.qm.sensitivity)
+        max_workload_idx = exponential_mech(
+            scores, self.alpha * self.eps0, self.qm.sensitivity
+        )
         max_query_idxs = list(np.arange(*self.qm.workload_idxs[max_workload_idx]))
 
         self.past_workload_idxs.append(max_workload_idx)
@@ -74,20 +88,27 @@ class PEP(PEPBase):
         return max_query_idxs
 
     def _measure(self, answers):
-        noisy_answers = gaussian_mech(answers, (1 - self.alpha) * self.eps0, 2 ** 0.5 * self.qm.sensitivity)
+        noisy_answers = gaussian_mech(
+            answers, (1 - self.alpha) * self.eps0, 2**0.5 * self.qm.sensitivity
+        )
         noisy_answers = list(np.clip(noisy_answers, 0, 1))
         self.past_measurements += noisy_answers
         return noisy_answers
 
+
 class PEPSingle(PEPBase):
     def _sample(self, scores):
         scores[self.past_query_idxs] = -np.infty
-        max_query_idx = exponential_mech(scores, self.alpha * self.eps0, self.qm.sensitivity)
+        max_query_idx = exponential_mech(
+            scores, self.alpha * self.eps0, self.qm.sensitivity
+        )
         self.past_query_idxs.append(max_query_idx)
         return max_query_idx
 
     def _measure(self, answers):
-        noisy_answer = gaussian_mech(answers, (1 - self.alpha) * self.eps0, self.qm.sensitivity)
+        noisy_answer = gaussian_mech(
+            answers, (1 - self.alpha) * self.eps0, self.qm.sensitivity
+        )
         noisy_answer = np.clip(noisy_answer, 0, 1)
         self.past_measurements.append(noisy_answer)
         return noisy_answer

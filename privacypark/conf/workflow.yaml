@@ -3,6 +3,9 @@ settings:
   seed: 12345678
   imports:
     - .generators.rap
+  modules:
+    - privacy.attribute_inference
+    - privacy.membership_inference
 
 dataset:
   filename: test_datasets/acs.csv
@@ -23,18 +26,37 @@ generators:
 
 privacy:
   attribute_inference:
-    reps: 1
+    reps: 10
     orig_count: 3000
     synth_count: 5000
+    output: ${workdir:}/results.csv
     queries:
-      k: 3
-      count: 2000
-      output: ${workdir:}/queries.p
+      - k: 3
+        count: 2000
+        output: ${workdir:}/queries.p
     adversaries:
       infer:
         adversary: infer
+        params:
+          classifier:
+            name: sklearn.ensemble.RandomForestClassifier
       dcr:
         adversary: dcr
+      recon:
+        adversary: recon
         params:
-          user: ${workdir:}/{rep}/user.txt
+          queries: ${....queries.0.output}
+          cond: true
+  membership_inference:
+    reps: 5
+    orig_count: 1000
+    ref_count: 500
+    disjoint_ref: true
+    synth_count: 2000
+    sample_count: 100
+    output: ${workdir:}/results.csv
+    classifier:
+      name: sklearn.ensemble.RandomForestClassifier
+      params:
+        n_estimators: 100
 

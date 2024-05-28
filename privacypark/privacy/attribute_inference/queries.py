@@ -1,3 +1,5 @@
+from ... import utils
+
 from itertools import combinations, product
 import numpy
 
@@ -41,7 +43,7 @@ def generate(k, count, df, secret_attr=None, secret_val=None):
 
     seen = set()
     while len(queries) < count:
-        attrs = tuple(sorted(numpy.random.permutation(df.columns)[:k - 1]))
+        attrs = tuple(sorted(numpy.random.permutation(df.columns)[: k - 1]))
         vals = tuple(numpy.random.choice(uniq_vals[attr]) for attr in attrs)
         if secret_attr is None:
             if (attrs, vals) in seen:
@@ -63,11 +65,15 @@ def generate(k, count, df, secret_attr=None, secret_val=None):
     return queries
 
 
-def run(k, count, df, output, secret_attr=None, secret_val=None):
+@utils.checkpoint
+@utils.deterministic
+def rep(k, count, df, output, secret_attr=None, secret_val=None):
     import pickle
-    if isinstance(df, str):
-        import pandas
-        df = pandas.read_csv(df)
-    queries = generate(k, count, df, secret_attr, secret_val)
+
+    queries = generate(k, count, utils.load_df(df), secret_attr, secret_val)
     with open(output, "wb") as outfile:
         pickle.dump(queries, outfile)
+
+
+def run(k, count, df, output, secret_attr=None, secret_val=None):
+    rep(k, count, df, output, secret_attr, secret_val, _checkpoint=f"{output}.chk")

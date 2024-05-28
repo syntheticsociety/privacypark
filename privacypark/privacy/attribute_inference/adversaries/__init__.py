@@ -1,4 +1,5 @@
-import numpy
+from .... import utils
+import pandas
 
 
 def get_adversary(adversary):
@@ -13,53 +14,57 @@ def get_adversary(adversary):
     return attack
 
 
-def attack(adversary, orig_df, synth_df, secret_attr, params=None):
+def attack(adversary, orig_df, synth_df, secret_attr, user, params=None):
     attack = get_adversary(adversary)
-    return attack(orig_df, synth_df, secret_attr, **(params or {}))
+    return attack(orig_df, synth_df, secret_attr, user, **(params or {}))
 
 
-def rep(adversary, orig_df, synth_df, secret_attr, output_base, params=None):
-    if isinstance(orig_df, str):
-        import pandas
-        orig_df = pandas.read_csv(orig_df)
-    if isinstance(synth_df, str):
-        import pandas
-        synth_df = pandas.read_csv(synth_df)
-    bits, scores = attack(adversary, orig_df, synth_df, secret_attr, params)
-    numpy.save(f"{output_base}_bits.npy", bits)
-    numpy.save(f"{output_base}_scores.npy", scores)
+@utils.checkpoint
+@utils.deterministic
+def rep(adversary, orig_df, synth_df, secret_attr, user, output, params=None):
+    bit, score = attack(
+        adversary,
+        utils.load_df(orig_df),
+        utils.load_df(synth_df),
+        secret_attr,
+        utils.load_df(user),
+        params,
+    )
+    pandas.DataFrame({"bit": [bit], "score": [score]}).to_csv(output, index=False)
 
 
 def run(
-        adversary, orig_df, synth_df, secret_attr, output_base,
-        reps, executor, desc=None, params=None):
-    import concurrent.futures
+    adversary,
+    orig_df,
+    synth_df,
+    secret_attr,
+    user,
+    output,
+    reps,
+    executor,
+    desc=None,
+    params=None,
+):
     import os
     import tqdm
+
     with tqdm.tqdm(total=reps, desc=(desc or "Attack")) as pbar:
         futures = []
         for i in range(reps):
-            output_base_rep = output_base.format(rep=i)
-            os.makedirs(os.path.dirname(output_base_rep), exist_ok=True)
-
-            orig_df_rep = orig_df
-            if isinstance(orig_df, str):
-                orig_df_rep = orig_df.format(rep=i)
-
-            synth_df_rep = synth_df
-            if isinstance(synth_df, str):
-                synth_df_rep = synth_df.format(rep=i)
-
-            params_rep = params and {
-                key: val.format(rep=i) if isinstance(val, str) else val
-                for (key, val) in params.items()}
-
-            futures.append(executor.submit(
-                rep, adversary, orig_df_rep, synth_df_rep,
-                secret_attr, output_base_rep, params_rep))
-
-        for i in concurrent.futures.as_completed(futures):
-            exc = i.exception()
-            if exc is not None:
-                print(f"Error: {exc}")
-            pbar.update(1)
+            output_rep = utils.format_rep(output, i)
+            os.makedirs(os.path.dirname(output_rep), exist_ok=True)
+            futures.append(
+                executor.submit(
+                    rep,
+                    adversary,
+                    utils.format_rep(orig_df, i),
+                    utils.format_rep(synth_df, i),
+                    secret_attr,
+                    utils.format_rep(user, i),
+                    output_rep,
+                    params,
+                    _random_seed_offset=i,
+                    _checkpoint=f"{output_rep}.chk",
+                )
+            )
+        utils.display_progress_bar(pbar, futures, __name__)

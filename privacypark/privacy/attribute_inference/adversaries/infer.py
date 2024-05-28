@@ -1,12 +1,12 @@
-from sklearn.ensemble import RandomForestClassifier
+import importlib
 
 
-def attack(synth_df, orig_df, secret_attr):
-    clf = RandomForestClassifier()
+def attack(synth_df, orig_df, secret_attr, user, classifier):
+    clf_pkg, clf_name = classifier.name.rsplit(".", 1)
+    clf_mod = importlib.import_module(clf_pkg, __package__)
+    clf = getattr(clf_mod, clf_name)(**classifier.get("params", {}))
     clf.fit(
-        synth_df.drop(secret_attr, axis=1).to_numpy(),
-        synth_df[secret_attr].to_numpy())
-    if secret_attr in orig_df:
-        orig_df = orig_df.drop(secret_attr, axis=1)
-    dataset = orig_df.to_numpy()
-    return clf.predict(dataset), clf.predict_proba(dataset)
+        synth_df.drop(secret_attr, axis=1).to_numpy(), synth_df[secret_attr].to_numpy()
+    )
+    user_record = user.drop(secret_attr, axis=1, errors="ignore").to_numpy()
+    return clf.predict(user_record)[0], clf.predict_proba(user_record)[0, 1]

@@ -18,6 +18,8 @@ Note that the optimal alpha is at least (1+eps/rho)/2. Thus we only hit this con
 when eps<=rho or close to it. This is not an interesting parameter regime, as you will
 inherently get large delta in this regime.
 """
+
+
 def cdp_delta(rho, eps, iterations=1000):
     assert rho >= 0
     assert eps >= 0
@@ -36,7 +38,9 @@ def cdp_delta(rho, eps, iterations=1000):
         else:
             amax = alpha
 
-    delta = math.exp((alpha - 1) * (alpha * rho - eps) + alpha * math.log1p(-1 / alpha)) / (alpha - 1.0)
+    delta = math.exp(
+        (alpha - 1) * (alpha * rho - eps) + alpha * math.log1p(-1 / alpha)
+    ) / (alpha - 1.0)
     delta = min(delta, 1.0)  # delta <= 1
     return delta
 
@@ -50,6 +54,8 @@ Input:
 Returns:
     epsmax (float): Epsilon
 """
+
+
 def cdp_eps(rho, delta, iterations=1000):
     assert rho >= 0
     assert delta > 0
@@ -58,7 +64,9 @@ def cdp_eps(rho, delta, iterations=1000):
         return 0.0
 
     epsmin = 0.0  # maintain cdp_delta(rho,eps) >= delta
-    epsmax = rho + 2 * math.sqrt(rho * math.log(1 / delta))  # maintain cdp_delta(rho,eps) <= delta
+    epsmax = rho + 2 * math.sqrt(
+        rho * math.log(1 / delta)
+    )  # maintain cdp_delta(rho,eps) <= delta
     for i in range(iterations):
         eps = (epsmin + epsmax) / 2
         if cdp_delta(rho, eps) <= delta:
@@ -78,6 +86,8 @@ Input:
 Returns:
     rhomin (float): Rho
 """
+
+
 def cdp_rho(eps, delta, iterations=1000):
     assert eps >= 0
     assert delta > 0
@@ -96,11 +106,12 @@ def cdp_rho(eps, delta, iterations=1000):
 
     return rhomin
 
+
 def get_per_round_budget_zCDP(epsilon, delta, T, alpha=None):
     rho = cdp_rho(epsilon, delta)
     if alpha is None:
         eps0 = 2 * rho / T
     else:
-        eps0 = (2 * rho) / (T * (alpha ** 2 + (1 - alpha) ** 2))
-    eps0 = eps0 ** 0.5
+        eps0 = (2 * rho) / (T * (alpha**2 + (1 - alpha) ** 2))
+    eps0 = eps0**0.5
     return eps0, rho

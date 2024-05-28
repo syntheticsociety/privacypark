@@ -35,14 +35,18 @@ def l1_solve(A, noisy_result, nprocs=1):
 
     # prepare linear program
     with gurobipy.Env(empty=True) as env:
-        env.setParam('OutputFlag', 0)
-        env.setParam('Threads', nprocs)
+        env.setParam("OutputFlag", 0)
+        env.setParam("Threads", nprocs)
         env.start()
         with gurobipy.Model(env=env) as model:
             # create vars
             x = model.addMVar(shape=n, vtype=GRB.CONTINUOUS, lb=0, ub=1, name="x")
-            e1 = model.addMVar(shape=m, vtype=GRB.CONTINUOUS, lb=0, ub=GRB.INFINITY, name="e1")
-            e2 = model.addMVar(shape=m, vtype=GRB.CONTINUOUS, lb=-GRB.INFINITY, ub=0, name="e2")
+            e1 = model.addMVar(
+                shape=m, vtype=GRB.CONTINUOUS, lb=0, ub=GRB.INFINITY, name="e1"
+            )
+            e2 = model.addMVar(
+                shape=m, vtype=GRB.CONTINUOUS, lb=-GRB.INFINITY, ub=0, name="e2"
+            )
 
             c1 = numpy.ones(m)
             c2 = numpy.ones(m)
@@ -71,7 +75,7 @@ def queries_to_subset(queries, df, secret_attr=None):
 
     If secret_attr is not None, it is excluded from the query.
     """
-    subset = numpy.ones(shape=(len(queries), len(df)))
+    subset = numpy.ones(shape=(len(queries), len(df)), dtype=int)
     for i, query in enumerate(queries):
         for attr, val in query.items():
             if attr != secret_attr:
@@ -79,12 +83,15 @@ def queries_to_subset(queries, df, secret_attr=None):
     return subset
 
 
-def attack(orig_df, synth_df, secret_attr, queries, query_count=-1, nprocs=1, cond=False):
+def attack(
+    orig_df, synth_df, secret_attr, user, queries, query_count=-1, nprocs=1, cond=False
+):
     if secret_attr in orig_df:
         orig_df = orig_df.drop(secret_attr, axis=1)
 
     if isinstance(queries, str):
         import pickle
+
         with open(queries, "rb") as queryfile:
             queries = pickle.load(queryfile)
 
@@ -107,4 +114,5 @@ def attack(orig_df, synth_df, secret_attr, queries, query_count=-1, nprocs=1, co
         orig_users = subset.sum(axis=1)
         scale = numpy.where(users > 0, orig_users / users, scale)
 
-    return l1_solve(subset, synth_result * scale, nprocs=nprocs)
+    bits, scores = l1_solve(subset, synth_result * scale, nprocs=nprocs)
+    return bits[user], scores[user]

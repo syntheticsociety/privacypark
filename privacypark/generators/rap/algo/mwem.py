@@ -6,26 +6,38 @@ from ..qm import KWayMarginalSupportQM, KWayMarginalSupportQMPublic
 from .base import IterativeAlgorithm
 from ..utils.mechanisms import exponential_mech, gaussian_mech
 
+
 class MWEMBase(IterativeAlgorithm):
     """
-        Constructors that initializes parameters
-        Input:
-        G (ApproxDistr): maintains approximating distribution A
-        T (int): Number of rounds to run algorithm
-        eps0 (float): Privacy budget per round (zCDP)
-        N (int): shape of DataFrame/dataset
-        data(pd.DataFrame):
-        alpha (float, optional): Changes the allocation of the per-round privacy budget
-            Selection mechanism uses ``alpha * eps0`` and Measurement mechanism uses ``(1-alpha) * eps0``.
-            If given, it must be between 0 and 1.
-        save_path (string, optional): Path for saving the class state
-        recycle_queries (QueryManager?): past queries
-        seed (int): seed set to reproduce results (if needed)
+    Constructors that initializes parameters
+    Input:
+    G (ApproxDistr): maintains approximating distribution A
+    T (int): Number of rounds to run algorithm
+    eps0 (float): Privacy budget per round (zCDP)
+    N (int): shape of DataFrame/dataset
+    data(pd.DataFrame):
+    alpha (float, optional): Changes the allocation of the per-round privacy budget
+        Selection mechanism uses ``alpha * eps0`` and Measurement mechanism uses ``(1-alpha) * eps0``.
+        If given, it must be between 0 and 1.
+    save_path (string, optional): Path for saving the class state
+    recycle_queries (QueryManager?): past queries
+    seed (int): seed set to reproduce results (if needed)
     """
-    def __init__(self, G, T, eps0,
-                 alpha=0.5, recycle_queries=False,
-                 default_dir=None, verbose=False, seed=None):
-        super().__init__(G, T, eps0, alpha=alpha, default_dir=default_dir, verbose=verbose, seed=seed)
+
+    def __init__(
+        self,
+        G,
+        T,
+        eps0,
+        alpha=0.5,
+        recycle_queries=False,
+        default_dir=None,
+        verbose=False,
+        seed=None,
+    ):
+        super().__init__(
+            G, T, eps0, alpha=alpha, default_dir=default_dir, verbose=verbose, seed=seed
+        )
         self.recycle_queries = recycle_queries
         self.measurements_dict = {}
 
@@ -45,7 +57,9 @@ class MWEMBase(IterativeAlgorithm):
         q_t_x = self.qm.get_support_answers(q_t_ind)
         self.measurements_dict[q_t_ind] = (q_t_x, m_t)
 
-        idx = np.abs(syn_answers[self.past_query_idxs] - self.past_measurements).argmax()
+        idx = np.abs(
+            syn_answers[self.past_query_idxs] - self.past_measurements
+        ).argmax()
         q_t_ind = self.past_query_idxs[idx]
         self._multiplicative_weights(syn_answers, q_t_ind)
 
@@ -82,19 +96,25 @@ class MWEMBase(IterativeAlgorithm):
 
         self.G.A_avg /= self.T
 
+
 # Not implemented
 class MWEM(MWEMBase):
     pass
 
+
 class MWEMSingle(MWEMBase):
     def _sample(self, scores):
         scores[self.past_query_idxs] = -np.infty
-        max_query_idx = exponential_mech(scores, self.alpha * self.eps0, self.qm.sensitivity)
+        max_query_idx = exponential_mech(
+            scores, self.alpha * self.eps0, self.qm.sensitivity
+        )
         self.past_query_idxs.append(max_query_idx)
         return max_query_idx
 
     def _measure(self, answers):
-        noisy_answer = gaussian_mech(answers, (1 - self.alpha) * self.eps0, self.qm.sensitivity)
+        noisy_answer = gaussian_mech(
+            answers, (1 - self.alpha) * self.eps0, self.qm.sensitivity
+        )
         noisy_answer = np.clip(noisy_answer, 0, 1)
         self.past_measurements.append(noisy_answer)
         return noisy_answer

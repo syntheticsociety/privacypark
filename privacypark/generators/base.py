@@ -89,10 +89,8 @@ class BuiltinIndHist:
     def generate(self, count):
         return pandas.DataFrame(
             {
-                attr: self._df[attr].sample(
-                    count,
-                    replace=True,
-                    ignore_index=True)
+                attr: self._df[attr].sample(count, replace=True, ignore_index=True)
                 for attr in self._df.columns
             },
-            columns=self._df.columns)
+            columns=self._df.columns,
+        )

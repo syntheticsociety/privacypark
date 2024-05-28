@@ -1,48 +1,28 @@
+from .... import utils
 import numpy
 import pandas
 
 
-def attack_user(synth_df, secret_attr, user_record):
-    user_record_0 = user_record.copy(deep=True)
-    user_record_0[secret_attr] = 0
-    user_0 = user_record_0.to_numpy()
+def attack(synth_df, orig_df, secret_attr, user):
+    user = utils.load_df(user)
 
-    user_record_1 = user_record.copy(deep=True)
-    user_record_1[secret_attr] = 1
-    user_1 = user_record_1.to_numpy()
+    rows = pandas.concat([user, user], ignore_index=True).copy(deep=True)
+    rows.loc[0, secret_attr] = 0
+    rows.loc[1, secret_attr] = 1
+    user_record_0 = rows.iloc[[0]][synth_df.columns].to_numpy()
+    user_record_1 = rows.iloc[[1]][synth_df.columns].to_numpy()
 
-    synth = synth_df.to_numpy()
-    dist_0 = numpy.square(user_0 - synth).sum(axis=1).min()
-    dist_1 = numpy.square(user_1 - synth).sum(axis=1).min()
-
+    synth_records = synth_df.to_numpy()
+    dist_0 = numpy.square(synth_records - user_record_0).sum(axis=1).min()
+    dist_1 = numpy.square(synth_records - user_record_1).sum(axis=1).min()
     if dist_0 or dist_1:
         score = dist_0 / (dist_0 + dist_1)
-        return (score >= 0.5), score
+        return int(score >= 0.5), score
 
     # Special case: dist_0 = dist_1 = 0
     # Both user_record_0 and user_record_1 occurs verbatim in synth_df
     # Compare the number of occurences
-    count_0 = len(pandas.merge(user_record_0, synth_df, how="inner"))
-    count_1 = len(pandas.merge(user_record_1, synth_df, how="inner"))
+    count_0 = numpy.all(synth_records == user_record_0, axis=1).sum()
+    count_1 = numpy.all(synth_records == user_record_1, axis=1).sum()
     score = count_0 / (count_0 + count_1)
-    return (score >= 0.5), score
-
-
-def attack(synth_df, orig_df, secret_attr, user=None):
-    bits = numpy.zeros(len(orig_df))
-    scores = numpy.zeros(len(orig_df))
-
-    if isinstance(user, str):
-        with open(user, "r") as userfile:
-            user = int(userfile.read())
-
-    if user is None:
-        # Attack every user one by one
-        for u in len(orig_df):
-            record = orig_df.iloc[[u]]
-            bits[u], scores[u] = attack_user(synth_df, secret_attr, record)
-    else:
-        record = orig_df.iloc[[user]]
-        bits[user], scores[user] = attack_user(synth_df, secret_attr, record)
-
-    return bits, scores
+    return int(score >= 0.5), score
