@@ -1,6 +1,7 @@
 """
 Base class for iterative algorithms
 """
+
 import os
 import time
 import torch
