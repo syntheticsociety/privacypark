@@ -1,5 +1,5 @@
 import logging
-import os
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -37,9 +37,9 @@ def rep_prepare(orig_df, secret_attr, count, output_df, output_user, output_ans,
     df, user_id, ans = prepare(orig_df, secret_attr, count)
 
     # Make sure parent folders exist
-    os.makedirs(os.path.dirname(output_df), exist_ok=True)
-    os.makedirs(os.path.dirname(output_user), exist_ok=True)
-    os.makedirs(os.path.dirname(output_ans), exist_ok=True)
+    Path(output_df).parent.mkdir(parents=True, exist_ok=True)
+    Path(output_user).parent.mkdir(parents=True, exist_ok=True)
+    Path(output_ans).parent.mkdir(parents=True, exist_ok=True)
 
     df.to_csv(output_df, index=False)
     save_int(output_user, user_id)
@@ -52,7 +52,7 @@ def run(cfg: str):
     secret_attr = cfg.dataset.secret_attr
     count = cfg.privacy.attribute_inference.orig_count
     reps = cfg.privacy.attribute_inference.reps
-    output_path = cfg.privacy.attribute_inference.output_path
+    output_path = Path(cfg.privacy.attribute_inference.output_path)
 
     # Load the original data into the Ray object store
     orig_df = pd.read_csv(orig_df_path)
@@ -60,13 +60,13 @@ def run(cfg: str):
 
     futures = []
     for i in range(reps):
-        output_path_rep = os.path.join(output_path, "rep", str(i))
-        os.makedirs(output_path_rep, exist_ok=True)
+        output_path_rep = output_path / f"rep/{i}"
+        output_path_rep.mkdir(parents=True, exist_ok=True)
 
-        sample_path_rep = os.path.join(output_path_rep, "orig_df.csv")
-        user_path_rep = os.path.join(output_path_rep, "user.txt")
-        answer_path_rep = os.path.join(output_path_rep, "answer.txt")
-        checkpoint_path_rep = os.path.join(output_path_rep, "prepare.chk")
+        sample_path_rep = output_path_rep / "orig_df.csv"
+        user_path_rep = output_path_rep / "user.txt"
+        answer_path_rep = output_path_rep / "answer.txt"
+        checkpoint_path_rep = output_path_rep / "prepare.chk"
 
         futures.append(
             rep_prepare.remote(

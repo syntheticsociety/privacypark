@@ -1,7 +1,6 @@
 import importlib
 import json
 import logging
-import os
 from pathlib import Path
 
 import numpy as np
@@ -47,7 +46,7 @@ def rep_attack(
     result = {"secret": user_secret, "bit": int(bit), "score": float(score)}
 
     # Create parent directory if it does not exist and save result
-    os.makedirs(os.path.dirname(results_path), exist_ok=True)
+    Path(results_path).parent.mkdir(parents=True, exist_ok=True)
     with open(results_path, "w") as f:
         json.dump(result, f)
     return result
@@ -62,16 +61,16 @@ def run_each(name, adversary, use_queries, cfg, desc=None, params=None):
     secret_attr = cfg.dataset.secret_attr
     cfg_ai = cfg.privacy.attribute_inference
     reps = cfg_ai.reps
-    output_path = cfg.privacy.attribute_inference.output_path
+    output_path = Path(cfg.privacy.attribute_inference.output_path)
 
     futures = []
     for i in range(reps):
-        output_path_rep = os.path.join(output_path, "rep", str(i))
-        orig_sample_path = os.path.join(output_path_rep, "orig_df.csv")
-        synth_sample_path = os.path.join(output_path_rep, f"synth_df_{name}.csv")
-        user_path = os.path.join(output_path_rep, "user.txt")
-        results_path = os.path.join(output_path_rep, f"result_{adversary}.json")
-        queries_path = os.path.join(output_path_rep, "queries.npy")
+        output_path_rep = output_path / f"rep/{i}"
+        orig_sample_path = output_path_rep / "orig_df.csv"
+        synth_sample_path = output_path_rep / f"synth_df_{name}.csv"
+        user_path = output_path_rep / "user.txt"
+        results_path = output_path_rep / f"result_{adversary}.json"
+        queries_path = output_path_rep / "queries.npy"
 
         # Load the original data into the Ray object store
         orig_sample_rep = pd.read_csv(orig_sample_path)
@@ -82,7 +81,7 @@ def run_each(name, adversary, use_queries, cfg, desc=None, params=None):
         synth_sample_rep = ray.put(synth_sample_rep)
 
         # Get the user id
-        user_id = load_int(user_path.format(rep=i))
+        user_id = load_int(str(user_path).format(rep=i))
 
         # Lazy load queries if they are required
         if use_queries:
@@ -111,9 +110,9 @@ def run_each(name, adversary, use_queries, cfg, desc=None, params=None):
 
     collect_reps(
         reps,
-        os.path.join(output_path, f"rep/{{rep}}/result_{adversary}.json"),
-        os.path.join(output_path, "rep/{rep}/answer.txt"),
-        os.path.join(output_path, f"{name}_{adversary}.csv"),
+        output_path / "rep/{rep}" / f"result_{adversary}.json",
+        output_path / "rep/{rep}" / "answer.txt",
+        output_path / f"{name}_{adversary}.csv",
         _checkpoint=f"{output_path}/{name}_{adversary}.csv.chk",
     )
 
@@ -124,12 +123,12 @@ def run(cfg):
             tqdm_desc = f"privacy.attribute_inference: Attack ({name}, {attack_name})"
             run_each(name, attack_name, attack.get('use_queries', False), cfg, tqdm_desc, attack.get("params"))
 
-    output_path = cfg.privacy.attribute_inference.output_path
-    results_path = os.path.join(output_path, "results.csv")
+    output_path = Path(cfg.privacy.attribute_inference.output_path)
+    results_path = output_path / "results.csv"
     collect_all(
-        os.path.join(output_path, "{generator}_{adversary}.csv"),
+        output_path / "{generator}_{adversary}.csv",
         results_path,
         generator=cfg.generators.keys(),
         adversary=cfg.privacy.attribute_inference.adversaries.keys(),
-        _checkpoint=Path(results_path).with_suffix(".chk"),
+        _checkpoint=results_path.with_suffix(".chk"),
     )

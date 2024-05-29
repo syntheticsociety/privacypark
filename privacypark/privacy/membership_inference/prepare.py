@@ -1,5 +1,7 @@
 import logging
 
+from pathlib import Path
+
 import numpy
 import ray
 
@@ -62,12 +64,10 @@ def rep(
 def run(
     orig_df, count, ref_count, output_dir, reps, desc=None, disjoint_ref=False
 ):
-    import os
-
     futures = []
     for i in range(reps):
-        output_dir_rep = f"{output_dir}/rep/{i}"
-        os.makedirs(output_dir_rep, exist_ok=True)
+        output_dir_rep = Path(output_dir) / f"rep/{i}"
+        output_dir_rep.mkdir(parents=True, exist_ok=True)
 
         futures.append(
             rep.remote(

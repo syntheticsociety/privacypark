@@ -1,6 +1,8 @@
 import ray
 import json
 
+from pathlib import Path
+
 
 def to_iterator(obj_ids):
     while obj_ids:
@@ -28,11 +30,13 @@ def display_progress_bar(pbar, futures, logger_name):
 def format_rep(s, rep):
     if isinstance(s, str):
         return s.format(rep=rep)
+    if isinstance(s, Path):
+        return Path(str(s).format(rep=rep))
     return s
 
 
 def load_df(df):
-    if isinstance(df, str):
+    if isinstance(df, (str, Path)):
         import pandas
 
         return pandas.read_csv(df)
@@ -40,7 +44,7 @@ def load_df(df):
 
 
 def load_int(i):
-    if isinstance(i, str):
+    if isinstance(i, (str, Path)):
         with open(i, "r") as valuefile:
             return int(valuefile.read())
     return i
@@ -137,7 +141,7 @@ def collect_all(result, output, **kwargs):
     results = []
     for args in itertools.product(*kwargs.values()):
         mapping = dict(zip(kwargs.keys(), args))
-        df = pandas.read_csv(result.format(**mapping))
+        df = pandas.read_csv(str(result).format(**mapping))
         for key, val in mapping.items():
             df[key] = val
         results.append(df)

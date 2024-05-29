@@ -1,6 +1,6 @@
 import json
 import logging
-import os
+from pathlib import Path
 
 import numpy
 import pandas
@@ -147,7 +147,8 @@ def run(
     futures = []
     for i in range(reps):
         output_rep = utils.format_rep(output, i)
-        os.makedirs(os.path.dirname(output_rep), exist_ok=True)
+        Path(output_rep).parent.mkdir(parents=True, exist_ok=True)
+
         futures.append(
             rep.remote(
                 utils.format_rep(ref, i),

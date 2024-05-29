@@ -1,5 +1,4 @@
 import logging
-import os
 from pathlib import Path
 
 from itertools import combinations
@@ -81,7 +80,8 @@ def rep_queries(orig_sample_path, queries_output_path, k, count, secret_attr, _c
     queries = generate(k, count, orig_df, secret_attr)
 
     # Make sure parent folder exist
-    os.makedirs(os.path.dirname(queries_output_path), exist_ok=True)
+    queries_output_path = Path(queries_output_path)
+    queries_output_path.parent.mkdir(parents=True, exist_ok=True)
     np.save(queries_output_path, queries)
 
 
@@ -92,15 +92,14 @@ def run(cfg):
     k = cfg_ai.queries.k
     count = cfg_ai.queries.count
     reps = cfg_ai.reps
-    output_path = cfg.privacy.attribute_inference.output_path
+    output_path = Path(cfg.privacy.attribute_inference.output_path)
 
     # Generate queries for all reps
     futures = []
     for i in range(reps):
-        output_path_rep = os.path.join(output_path, "rep", str(i))
-        sample_path = os.path.join(output_path_rep, "orig_df.csv")
-        queries_path = os.path.join(output_path_rep, "queries.npy")
-        checkpoint_path = Path(queries_path).with_suffix(".chk")
+        sample_path = output_path / f"rep/{i}/orig_df.csv"
+        queries_path = output_path / f"rep/{i}/queries.npy"
+        checkpoint_path = output_path / f"rep/{i}/queries.npy.chk"
 
         futures.append(
             rep_queries.remote(

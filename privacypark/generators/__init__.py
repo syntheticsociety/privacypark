@@ -1,5 +1,6 @@
 import logging
-import os
+
+from pathlib import Path
 
 import pandas as pd
 import ray
@@ -56,15 +57,16 @@ def run_each(
     futures = []
     for i in range(reps):
         # Load the original data into the Ray object store
-        sample_df_rep_path = sample_df_path.format(rep=i)
+        sample_df_rep_path = str(sample_df_path).format(rep=i)
         sample_df_rep = pd.read_csv(sample_df_rep_path)
         sample_df_rep = ray.put(sample_df_rep)
 
         # Format output path and ensure parent folder exists
-        synth_df_rep_path = synth_df_path.format(rep=i)
-        if os.path.exists(synth_df_rep_path):
+        synth_df_rep_path = Path(str(synth_df_path).format(rep=i))
+        
+        if synth_df_rep_path.exists():
             continue
-        os.makedirs(os.path.dirname(synth_df_rep_path), exist_ok=True)
+        synth_df_path.parent.mkdir(parents=True, exist_ok=True)
 
         # Use specified Ray runtime environment for the actor (if any)
         from omegaconf import DictConfig
@@ -106,11 +108,11 @@ def run(cfg, module_name):
     Run synthetic data generation for the specified module, e.g.,
     privacy.attribute_inference or privacy.membership_inference.
     """
-    output_path = cfg.privacy.get(module_name).output_path
-    sample_path = os.path.join(output_path, "rep/{rep}/orig_df.csv")
+    output_path = Path(cfg.privacy.get(module_name).output_path)
+    sample_path = output_path / "rep/{rep}/orig_df.csv"
 
     for name, generator in cfg.generators.items():
-        synth_path = os.path.join(output_path, f"rep/{{rep}}/synth_df_{name}.csv")
+        synth_path = output_path / "rep/{rep}" / f"synth_df_{name}.csv"
         
         run_each(
             generator.model,
