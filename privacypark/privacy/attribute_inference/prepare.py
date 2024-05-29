@@ -65,7 +65,9 @@ def run(cfg: str):
         if os.path.exists(sample_path_rep) and os.path.exists(user_path_rep):
             continue
 
-        futures.append(rep_prepare.remote(orig_df, secret_attr, count, sample_path_rep, user_path_rep))
+        futures.append(
+            rep_prepare.remote(orig_df, secret_attr, count, sample_path_rep, user_path_rep)
+        )
 
     # Use tqdm to display progress
     if len(futures) == 0:

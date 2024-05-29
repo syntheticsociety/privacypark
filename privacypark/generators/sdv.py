@@ -16,9 +16,10 @@ class SDVActor:
 
     def fit_and_generate(self, orig_df: pd.DataFrame, count: int):
         from sdv.metadata import SingleTableMetadata
+
         metadata = SingleTableMetadata()
         metadata.detect_from_dataframe(orig_df)
 
         model = self._model_cls(metadata=metadata, **self._model_params)
         model.fit(orig_df, **self._fit_params)
-        return None, model.sample(count, output_file_path='disable', **self._gen_params)
+        return None, model.sample(count, output_file_path="disable", **self._gen_params)

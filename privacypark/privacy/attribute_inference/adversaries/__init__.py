@@ -20,6 +20,7 @@ def get_adversary(adversary):
     module = importlib.import_module(f".{adversary}", package=__package__)
     return module.attack
 
+
 @ray.remote
 def rep_attack(
     adversary,

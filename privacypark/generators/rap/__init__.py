@@ -31,9 +31,10 @@ def _rap_model(klass=None, name=None):
 def domain_from_df(df, warn=True):
     if warn:
         import warnings
+
         warnings.warn(
-            "Domain not supplied for the dataset. "
-            "Generated domain may not cover all values.")
+            "Domain not supplied for the dataset. " "Generated domain may not cover all values."
+        )
     return {attr: len(df[attr].unique()) for attr in df.columns}
 
 
@@ -52,6 +53,7 @@ class RAP(RAPBase):
     def fit(self, df, T=2000, domain=None, device="cpu"):
         if isinstance(domain, str):
             import json
+
             with open(domain, "r") as domainfile:
                 domain = json.load(domainfile)
         data = wrap_data(df, domain or domain_from_df(df))
@@ -60,14 +62,16 @@ class RAP(RAPBase):
         self.generator = model["G"]
 
         algo = IterativeAlgoNonDP(
-            self.generator, T,
+            self.generator,
+            T,
             seed=self.seed,
             lr=model["lr"],
             eta_min=model["eta_min"],
             max_idxs=self.max_idxs,
             max_iters=1,
             sample_by_error=True,
-            log_freq=1)
+            log_freq=1,
+        )
 
         algo.fit(qm.get_answers(data).to(device))
 
@@ -80,6 +84,7 @@ class RAPSoftmax(RAPBase):
     def fit(self, df, epsilon, delta=1e-6, T=2000, domain=None, device="mps"):
         if isinstance(domain, str):
             import json
+
             with open(domain, "r") as domainfile:
                 domain = json.load(domainfile)
         data = wrap_data(df, domain or domain_from_df(df))
@@ -88,16 +93,19 @@ class RAPSoftmax(RAPBase):
         self.generator = model["G"]
 
         eps0, rho = get_per_round_budget_zCDP(
-            epsilon, delta,
-            T * self.samples_per_round,
-            alpha=self.alpha)
+            epsilon, delta, T * self.samples_per_round, alpha=self.alpha
+        )
         algo = IterAlgoRAPSoftmax(
-            self.generator, T, eps0,
+            self.generator,
+            T,
+            eps0,
             seed=self.seed,
             samples_per_round=self.samples_per_round,
             lr=model["lr"],
             max_iters=1,
-            max_idxs=self.max_idxs, verbose=True)
+            max_idxs=self.max_idxs,
+            verbose=True,
+        )
 
         algo.fit(qm.get_answers(data).to(device))
 

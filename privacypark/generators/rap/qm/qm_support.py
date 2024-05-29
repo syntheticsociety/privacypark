@@ -14,9 +14,10 @@ from .qm import KWayMarginalQM
 K-way marginal query manager
 To be used with algorithms that maintain a distribution over the support (MWEM, PMW^Pub, PEP, etc.)
 """
+
+
 class KWayMarginalSupportQM(KWayMarginalQM):
-    def __init__(self, data, workloads, sensitivity=None,
-                 cache_dir=None, overwrite_cache=True):
+    def __init__(self, data, workloads, sensitivity=None, cache_dir=None, overwrite_cache=True):
         super().__init__(data, workloads, sensitivity)
         self.data_support = self.get_support(data)
         self.cache_dir = cache_dir
@@ -46,11 +47,16 @@ class KWayMarginalSupportQM(KWayMarginalQM):
 
     def convert_to_support_distr(self, data):
         cols = list(data.df.columns)
-        new_df = data.df.groupby(cols).size().reset_index(name='Count')
-        new_df = pd.merge(self.data_support.df, new_df, how='left', left_on=list(data.domain),
-                          right_on=list(data.domain))
+        new_df = data.df.groupby(cols).size().reset_index(name="Count")
+        new_df = pd.merge(
+            self.data_support.df,
+            new_df,
+            how="left",
+            left_on=list(data.domain),
+            right_on=list(data.domain),
+        )
         new_df.replace(np.nan, 0)
-        A_real = new_df['Count'].values
+        A_real = new_df["Count"].values
         A_real = np.nan_to_num(A_real, nan=0)
         A_real = A_real / A_real.sum()
 
@@ -68,16 +74,24 @@ class KWayMarginalSupportQM(KWayMarginalQM):
         queries = -1 * np.ones(shape, dtype=np.int8)
 
         idx = 0
-        num_chunks = math.ceil(shape[0] / int(1e7)) # TODO: make more apaptive? right now split into chunks to avoid memory issues
+        num_chunks = math.ceil(
+            shape[0] / int(1e7)
+        )  # TODO: make more apaptive? right now split into chunks to avoid memory issues
         for queries_chunk in np.array_split(self.queries, num_chunks):
-            x = queries_chunk[:, :, np.newaxis] - domain_values_cumsum[np.newaxis, np.newaxis, :] + domain_values
+            x = (
+                queries_chunk[:, :, np.newaxis]
+                - domain_values_cumsum[np.newaxis, np.newaxis, :]
+                + domain_values
+            )
             mask = (x < domain_values) & (x >= 0)
             x[~mask] = -1
             x = x.max(axis=1)
 
-            dtype = get_min_dtype(np.concatenate([x.flatten(), queries.flatten()])) # TODO: kind of ugly
+            dtype = get_min_dtype(
+                np.concatenate([x.flatten(), queries.flatten()])
+            )  # TODO: kind of ugly
             queries = queries.astype(dtype, copy=False)
-            queries[idx:idx + x.shape[0]] = x
+            queries[idx : idx + x.shape[0]] = x
             idx += x.shape[0]
 
         # overwrite
@@ -126,6 +140,7 @@ class KWayMarginalSupportQM(KWayMarginalQM):
     This saves runtime since you can call util_qm.histogramdd instead of np.histogramdd (the latter of which needs to
     recreate ``xy`` and ``nbin`` each time it's called).
     """
+
     def get_answers(self, weights, by_workload=False):
         xy_neg = -1 in self.xy
         nbin_neg = -1 in self.nbin
@@ -153,11 +168,18 @@ class KWayMarginalSupportQM(KWayMarginalQM):
         q_t_x = (q_t_x == 0).astype(int)
         return q_t_x
 
+
 class KWayMarginalSupportQMPublic(KWayMarginalSupportQM):
-    def __init__(self, data_public, workloads, sensitivity=None,
-                 cache_dir=None, overwrite_cache=True):
-        super().__init__(data_public, workloads, sensitivity=sensitivity,
-                     cache_dir=cache_dir, overwrite_cache=overwrite_cache)
+    def __init__(
+        self, data_public, workloads, sensitivity=None, cache_dir=None, overwrite_cache=True
+    ):
+        super().__init__(
+            data_public,
+            workloads,
+            sensitivity=sensitivity,
+            cache_dir=cache_dir,
+            overwrite_cache=overwrite_cache,
+        )
         self.histogram_public = self.convert_to_support_distr(data_public)
 
     def get_support(self, data_public):

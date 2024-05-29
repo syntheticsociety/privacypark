@@ -100,11 +100,7 @@ def run(cfg):
         if os.path.exists(queries_path_rep):
             continue
 
-        futures.append(
-            rep_queries.remote(
-                sample_path, queries_path_rep, k, count, secret_attr
-            )
-        )
+        futures.append(rep_queries.remote(sample_path, queries_path_rep, k, count, secret_attr))
 
     # Use tqdm to display progress
     if len(futures) == 0:

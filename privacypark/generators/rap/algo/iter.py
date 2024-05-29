@@ -8,12 +8,25 @@ from ..qm import KWayMarginalQM
 from .base import IterativeAlgorithmTorch
 from ..utils.mechanisms import exponential_mech, gaussian_mech
 
+
 class IterAlgoBase(IterativeAlgorithmTorch):
-    def __init__(self, G, T, eps0,
-                 alpha=0.5, default_dir=None, verbose=False, seed=None,
-                 loss_p=2, lr=1e-4, max_iters=1000, max_idxs=10000):
-        super().__init__(G, T, eps0, alpha=alpha,
-                         default_dir=default_dir, verbose=verbose, seed=seed)
+    def __init__(
+        self,
+        G,
+        T,
+        eps0,
+        alpha=0.5,
+        default_dir=None,
+        verbose=False,
+        seed=None,
+        loss_p=2,
+        lr=1e-4,
+        max_iters=1000,
+        max_idxs=10000,
+    ):
+        super().__init__(
+            G, T, eps0, alpha=alpha, default_dir=default_dir, verbose=verbose, seed=seed
+        )
 
         # learning parameters
         self.loss_p = loss_p
@@ -24,7 +37,7 @@ class IterAlgoBase(IterativeAlgorithmTorch):
         self.optimizer = optim.Adam(self.G.generator.parameters(), lr=self.lr)
 
     def _valid_qm(self):
-        return (KWayMarginalQM)
+        return KWayMarginalQM
 
     def _get_loss(self, idxs):
         errors = self._get_sampled_query_errors(idxs=idxs)
@@ -40,7 +53,11 @@ class IterAlgoBase(IterativeAlgorithmTorch):
         pbar = tqdm(range(self.T)) if self.verbose else range(self.T)
         for t in pbar:
             if self.verbose:
-                pbar.set_description("Max Error: {:.4} | Mean Error: {:.4}".format(scores.max().item(), scores.mean().item()))
+                pbar.set_description(
+                    "Max Error: {:.4} | Mean Error: {:.4}".format(
+                        scores.max().item(), scores.mean().item()
+                    )
+                )
 
             max_query_idx = self._sample(scores)
             self._measure(true_answers[max_query_idx])
@@ -69,19 +86,24 @@ class IterAlgoBase(IterativeAlgorithmTorch):
             scores = (true_answers - syn_answers).abs()
             self.record_errors(true_answers, syn_answers)
 
+
 class IterAlgo(IterAlgoBase):
     def _sample(self, scores):
         scores[self.past_query_idxs] = -np.infty
-        scores = list(scores[x[0]:x[1]] for x in list(self.qm.workload_idxs))
+        scores = list(scores[x[0] : x[1]] for x in list(self.qm.workload_idxs))
         scores = np.array([x.max().item() for x in scores])
         max_workload_idx = exponential_mech(scores, self.alpha * self.eps0, self.qm.sensitivity)
         max_query_idxs = torch.arange(*self.qm.workload_idxs[max_workload_idx], device=self.device)
 
-        self.past_workload_idxs = torch.cat([self.past_workload_idxs, torch.tensor([max_workload_idx], device=self.device)])
+        self.past_workload_idxs = torch.cat(
+            [self.past_workload_idxs, torch.tensor([max_workload_idx], device=self.device)]
+        )
         self.past_query_idxs = torch.cat([self.past_query_idxs, max_query_idxs])
         return max_query_idxs
 
     def _measure(self, answers):
-        noisy_answers = gaussian_mech(answers, (1 - self.alpha) * self.eps0, 2 ** 0.5 * self.qm.sensitivity)
+        noisy_answers = gaussian_mech(
+            answers, (1 - self.alpha) * self.eps0, 2**0.5 * self.qm.sensitivity
+        )
         noisy_answers = torch.clip(noisy_answers, 0, 1)
         self.past_measurements = torch.cat([self.past_measurements, noisy_answers])

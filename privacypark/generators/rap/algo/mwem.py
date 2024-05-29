@@ -6,26 +6,38 @@ from ..qm import KWayMarginalSupportQM, KWayMarginalSupportQMPublic
 from .base import IterativeAlgorithm
 from ..utils.mechanisms import exponential_mech, gaussian_mech
 
+
 class MWEMBase(IterativeAlgorithm):
     """
-        Constructors that initializes parameters
-        Input:
-        G (ApproxDistr): maintains approximating distribution A
-        T (int): Number of rounds to run algorithm
-        eps0 (float): Privacy budget per round (zCDP)
-        N (int): shape of DataFrame/dataset
-        data(pd.DataFrame):
-        alpha (float, optional): Changes the allocation of the per-round privacy budget
-            Selection mechanism uses ``alpha * eps0`` and Measurement mechanism uses ``(1-alpha) * eps0``.
-            If given, it must be between 0 and 1.
-        save_path (string, optional): Path for saving the class state
-        recycle_queries (QueryManager?): past queries
-        seed (int): seed set to reproduce results (if needed)
+    Constructors that initializes parameters
+    Input:
+    G (ApproxDistr): maintains approximating distribution A
+    T (int): Number of rounds to run algorithm
+    eps0 (float): Privacy budget per round (zCDP)
+    N (int): shape of DataFrame/dataset
+    data(pd.DataFrame):
+    alpha (float, optional): Changes the allocation of the per-round privacy budget
+        Selection mechanism uses ``alpha * eps0`` and Measurement mechanism uses ``(1-alpha) * eps0``.
+        If given, it must be between 0 and 1.
+    save_path (string, optional): Path for saving the class state
+    recycle_queries (QueryManager?): past queries
+    seed (int): seed set to reproduce results (if needed)
     """
-    def __init__(self, G, T, eps0,
-                 alpha=0.5, recycle_queries=False,
-                 default_dir=None, verbose=False, seed=None):
-        super().__init__(G, T, eps0, alpha=alpha, default_dir=default_dir, verbose=verbose, seed=seed)
+
+    def __init__(
+        self,
+        G,
+        T,
+        eps0,
+        alpha=0.5,
+        recycle_queries=False,
+        default_dir=None,
+        verbose=False,
+        seed=None,
+    ):
+        super().__init__(
+            G, T, eps0, alpha=alpha, default_dir=default_dir, verbose=verbose, seed=seed
+        )
         self.recycle_queries = recycle_queries
         self.measurements_dict = {}
 
@@ -82,9 +94,11 @@ class MWEMBase(IterativeAlgorithm):
 
         self.G.A_avg /= self.T
 
+
 # Not implemented
 class MWEM(MWEMBase):
     pass
+
 
 class MWEMSingle(MWEMBase):
     def _sample(self, scores):

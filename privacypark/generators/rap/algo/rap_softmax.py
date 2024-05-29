@@ -1,4 +1,5 @@
 """Copied from commit 0a6c98aac7a6a6e76b9f5403fd67c6a1a14c9f0a"""
+
 import torch
 import numpy as np
 import os
@@ -10,12 +11,25 @@ from ..qm import KWayMarginalQM
 from .base import IterativeAlgorithmTorch
 from ..utils.mechanisms import exponential_mech, gaussian_mech
 
+
 class IterAlgoRAPSoftmaxBase(IterativeAlgorithmTorch):
-    def __init__(self, G, T, eps0,
-                 alpha=0.5, default_dir=None, verbose=False, seed=None,
-                 samples_per_round=1, lr=1e-4, max_iters=1000, max_idxs=10000):
-        super().__init__(G, T, eps0, alpha=alpha,
-                         default_dir=default_dir, verbose=verbose, seed=seed)
+    def __init__(
+        self,
+        G,
+        T,
+        eps0,
+        alpha=0.5,
+        default_dir=None,
+        verbose=False,
+        seed=None,
+        samples_per_round=1,
+        lr=1e-4,
+        max_iters=1000,
+        max_idxs=10000,
+    ):
+        super().__init__(
+            G, T, eps0, alpha=alpha, default_dir=default_dir, verbose=verbose, seed=seed
+        )
         self.samples_per_round = samples_per_round
 
         # learning parameters
@@ -26,10 +40,14 @@ class IterAlgoRAPSoftmaxBase(IterativeAlgorithmTorch):
         self.optimizer = optim.Adam(self.G.generator.parameters(), lr=self.lr)
 
     def _valid_qm(self):
-        return (KWayMarginalQM)
+        return KWayMarginalQM
 
     def _get_loss(self):
-        idxs = None if self.max_idxs is None else torch.randperm(len(self.past_query_idxs))[:self.max_idxs]
+        idxs = (
+            None
+            if self.max_idxs is None
+            else torch.randperm(len(self.past_query_idxs))[: self.max_idxs]
+        )
         errors = self._get_sampled_query_errors(idxs=idxs)
         loss = torch.norm(errors, p=2) ** 2
         return loss
@@ -50,8 +68,9 @@ class IterAlgoRAPSoftmaxBase(IterativeAlgorithmTorch):
                 self._measure(true_answers[max_query_idx])
 
             # scheduler is just used for early stopping
-            scheduler = optim.lr_scheduler.ReduceLROnPlateau(self.optimizer, patience=self.max_iters,
-                                                             threshold=1e-7, threshold_mode='rel')
+            scheduler = optim.lr_scheduler.ReduceLROnPlateau(
+                self.optimizer, patience=self.max_iters, threshold=1e-7, threshold_mode="rel"
+            )
 
             step = 0
             for step in range(self.max_iters):
@@ -73,22 +92,28 @@ class IterAlgoRAPSoftmaxBase(IterativeAlgorithmTorch):
             scores = (true_answers - syn_answers).abs()
             self.record_errors(true_answers, syn_answers)
 
+
 class IterAlgoRAPSoftmax(IterAlgoRAPSoftmaxBase):
     def _sample(self, scores):
         scores[self.past_query_idxs] = -np.infty
-        scores = list(scores[x[0]:x[1]] for x in list(self.qm.workload_idxs))
+        scores = list(scores[x[0] : x[1]] for x in list(self.qm.workload_idxs))
         scores = np.array([x.max().item() for x in scores])
         max_workload_idx = exponential_mech(scores, self.alpha * self.eps0, self.qm.sensitivity)
         max_query_idxs = torch.arange(*self.qm.workload_idxs[max_workload_idx], device=self.device)
 
-        self.past_workload_idxs = torch.cat([self.past_workload_idxs, torch.tensor([max_workload_idx], device=self.device)])
+        self.past_workload_idxs = torch.cat(
+            [self.past_workload_idxs, torch.tensor([max_workload_idx], device=self.device)]
+        )
         self.past_query_idxs = torch.cat([self.past_query_idxs, max_query_idxs])
         return max_query_idxs
 
     def _measure(self, answers):
-        noisy_answers = gaussian_mech(answers, (1 - self.alpha) * self.eps0, 2 ** 0.5 * self.qm.sensitivity)
+        noisy_answers = gaussian_mech(
+            answers, (1 - self.alpha) * self.eps0, 2**0.5 * self.qm.sensitivity
+        )
         noisy_answers = torch.clip(noisy_answers, 0, 1)
         self.past_measurements = torch.cat([self.past_measurements, noisy_answers])
+
 
 class IterAlgoSingleRAPSoftmax(IterAlgoRAPSoftmaxBase):
     def _sample(self, scores):
@@ -100,4 +125,6 @@ class IterAlgoSingleRAPSoftmax(IterAlgoRAPSoftmaxBase):
     def _measure(self, answers):
         noisy_answer = gaussian_mech(answers, (1 - self.alpha) * self.eps0, self.qm.sensitivity)
         noisy_answer = torch.clip(noisy_answer, 0, 1)
-        self.past_measurements = torch.cat([self.past_measurements, torch.tensor([noisy_answer], device=self.device)])
+        self.past_measurements = torch.cat(
+            [self.past_measurements, torch.tensor([noisy_answer], device=self.device)]
+        )

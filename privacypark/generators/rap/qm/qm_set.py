@@ -6,6 +6,7 @@ import pdb
 
 from .qm import KWayMarginalQMTorch
 
+
 class KWayMarginalSetQMTorch(KWayMarginalQMTorch):
     def __init__(self, data, queries, sensitivity=None, device=None, verbose=False):
         workloads = self._get_workloads(queries)
@@ -51,7 +52,9 @@ class KWayMarginalSetQMTorch(KWayMarginalQMTorch):
         workloads = [tuple(workload) for workload in workloads]
         return workloads
 
-    def get_answers_helper(self, data_onehot, weights, query_idxs=None, batch_size=1000, verbose=False):
+    def get_answers_helper(
+        self, data_onehot, weights, query_idxs=None, batch_size=1000, verbose=False
+    ):
         queries = self.queries
         if query_idxs is not None:
             queries = queries[query_idxs]
@@ -63,7 +66,10 @@ class KWayMarginalSetQMTorch(KWayMarginalQMTorch):
         answers = []
         for queries_batch in queries_iterable:
             queries_batch = queries_batch.permute((2, 1, 0))
-            answers_batch = torch.zeros((queries_batch.shape[1], len(data_onehot), queries_batch.shape[2]), device=self.device)
+            answers_batch = torch.zeros(
+                (queries_batch.shape[1], len(data_onehot), queries_batch.shape[2]),
+                device=self.device,
+            )
             for i in range(queries_batch.shape[1]):
                 mask = queries_batch[:, i]
                 x = data_onehot.mm(mask.float())

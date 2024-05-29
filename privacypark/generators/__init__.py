@@ -14,7 +14,9 @@ log = logging.getLogger(__name__)
 
 
 def generate(model, count, orig_df, model_params=None, fit_params=None, gen_params=None):
-    actor = Provider.get_model(model, model_params=model_params, fit_params=model_params, gen_params=gen_params)
+    actor = Provider.get_model(
+        model, model_params=model_params, fit_params=model_params, gen_params=gen_params
+    )
     (_, synth_df) = ray.get(actor.fit_and_generate.remote(orig_df, count))
     return synth_df
 
@@ -57,21 +59,28 @@ def run_each(
         if os.path.exists(synth_df_rep_path):
             continue
         os.makedirs(os.path.dirname(synth_df_rep_path), exist_ok=True)
-        
+
         # Use specified Ray runtime environment for the actor (if any)
         from omegaconf import DictConfig
         from omegaconf import OmegaConf
+
         if runtime_env:
             if isinstance(runtime_env, DictConfig):
                 runtime_env = OmegaConf.to_container(runtime_env, resolve=True)
 
             rep_generate_fn = rep_generate.options(runtime_env=runtime_env).remote
-        else: 
+        else:
             rep_generate_fn = rep_generate.remote
-        
+
         futures.append(
             rep_generate_fn(
-                model, count, sample_df_rep, synth_df_rep_path, model_params, fit_params, gen_params
+                model,
+                count,
+                sample_df_rep,
+                synth_df_rep_path,
+                model_params,
+                fit_params,
+                gen_params,
             )
         )
 

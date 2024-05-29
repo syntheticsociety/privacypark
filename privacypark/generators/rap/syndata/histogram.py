@@ -2,7 +2,8 @@ import numpy as np
 
 from ..utils import Dataset
 
-class NormalizedHistogram():
+
+class NormalizedHistogram:
     def __init__(self, qm):
         self.qm = qm
         self.data_support = self.qm.data_support

@@ -14,10 +14,13 @@ def initialize_environment(import_list, seed):
         importlib.import_module(mod, package=__package__)
     if seed:
         import random
+
         random.seed(seed)
         import numpy.random
+
         numpy.random.seed(seed)
         import torch.random
+
         torch.random.manual_seed(seed)
 
 

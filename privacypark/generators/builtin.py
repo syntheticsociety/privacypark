@@ -8,7 +8,9 @@ class IndHistModel:
 
     def generate(self, count):
         cols = self._df.columns
-        data = {attr: self._df[attr].sample(count, replace=True, ignore_index=True) for attr in cols}
+        data = {
+            attr: self._df[attr].sample(count, replace=True, ignore_index=True) for attr in cols
+        }
         return pd.DataFrame(data, columns=cols)
 
 
