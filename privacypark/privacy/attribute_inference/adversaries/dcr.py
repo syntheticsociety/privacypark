@@ -1,35 +1,29 @@
 import numpy as np
 import pandas as pd
 
+from privacypark import utils
 
-def attack_user(synth_df, secret_attr, user_record):
-    user_record_0 = user_record.copy(deep=True)
-    user_record_0[secret_attr] = 0
-    user_0 = user_record_0.to_numpy()
 
-    user_record_1 = user_record.copy(deep=True)
-    user_record_1[secret_attr] = 1
-    user_1 = user_record_1.to_numpy()
+def attack(orig_df, synth_df, secret_attr, user_id):
+    user = orig_df.iloc[[user_id]]
 
-    synth = synth_df.to_numpy()
-    dist_0 = np.square(user_0 - synth).sum(axis=1).min()
-    dist_1 = np.square(user_1 - synth).sum(axis=1).min()
+    rows = pd.concat([user, user], ignore_index=True).copy(deep=True)
+    rows.loc[0, secret_attr] = 0
+    rows.loc[1, secret_attr] = 1
+    user_record_0 = rows.iloc[[0]][synth_df.columns].to_numpy()
+    user_record_1 = rows.iloc[[1]][synth_df.columns].to_numpy()
 
+    synth_records = synth_df.to_numpy()
+    dist_0 = np.square(synth_records - user_record_0).sum(axis=1).min()
+    dist_1 = np.square(synth_records - user_record_1).sum(axis=1).min()
     if dist_0 or dist_1:
         score = dist_0 / (dist_0 + dist_1)
-        return (score >= 0.5), score
+        return int(score >= 0.5), score
 
     # Special case: dist_0 = dist_1 = 0
     # Both user_record_0 and user_record_1 occurs verbatim in synth_df
     # Compare the number of occurences
-    count_0 = len(pd.merge(user_record_0, synth_df, how="inner"))
-    count_1 = len(pd.merge(user_record_1, synth_df, how="inner"))
+    count_0 = np.all(synth_records == user_record_0, axis=1).sum()
+    count_1 = np.all(synth_records == user_record_1, axis=1).sum()
     score = count_0 / (count_0 + count_1)
-    return (score >= 0.5), score
-
-
-def attack(orig_df: pd.DataFrame, synth_df: pd.DataFrame, user_id: int, secret_attr: str):
-    user_record = orig_df.iloc[user_id, :]
-    user_bit, user_score = attack_user(synth_df, secret_attr, user_record)
-
-    return int(user_bit), float(user_score)
+    return int(score >= 0.5), score

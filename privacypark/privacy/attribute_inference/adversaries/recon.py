@@ -42,8 +42,12 @@ def l1_solve(A, noisy_result, nprocs=1):
         with gurobipy.Model(env=env) as model:
             # create vars
             x = model.addMVar(shape=n, vtype=GRB.CONTINUOUS, lb=0, ub=1, name="x")
-            e1 = model.addMVar(shape=m, vtype=GRB.CONTINUOUS, lb=0, ub=GRB.INFINITY, name="e1")
-            e2 = model.addMVar(shape=m, vtype=GRB.CONTINUOUS, lb=-GRB.INFINITY, ub=0, name="e2")
+            e1 = model.addMVar(
+                shape=m, vtype=GRB.CONTINUOUS, lb=0, ub=GRB.INFINITY, name="e1"
+            )
+            e2 = model.addMVar(
+                shape=m, vtype=GRB.CONTINUOUS, lb=-GRB.INFINITY, ub=0, name="e2"
+            )
 
             c1 = np.ones(m)
             c2 = np.ones(m)
@@ -81,20 +85,10 @@ def queries_to_subset(queries, df, secret_attr=None):
 
 
 def attack(
-    orig_df: pd.DataFrame,
-    synth_df: pd.DataFrame,
-    user_id: int,
-    secret_attr: str,
-    queries,
-    query_count=-1,
-    nprocs=1,
-    cond=True,
+    orig_df: pd.DataFrame, synth_df: pd.DataFrame, secret_attr: str, user_id: int, *, queries, query_count=-1, nprocs=1, cond=False
 ):
     if secret_attr in orig_df:
         orig_df = orig_df.drop(secret_attr, axis=1)
-
-    if isinstance(queries, str):
-        queries = np.load(queries, allow_pickle=True)
 
     # Only use queries where secret_attr = 1
     queries = [q for q in queries if q.get(secret_attr) == 1]
@@ -121,5 +115,5 @@ def attack(
             dtype=float,
         )
 
-    est_secret_bits, sol = l1_solve(subset, synth_result * scale, nprocs=nprocs)
-    return int(est_secret_bits[user_id]), float(sol[user_id])
+    bits, scores = l1_solve(subset, synth_result * scale, nprocs=nprocs)
+    return int(bits[user_id]), float(scores[user_id])

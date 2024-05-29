@@ -9,10 +9,11 @@ hydra:
 workdir: ${hydra:run.dir}
 
 settings:
-  nprocs: 16
+  nprocs: 2
   seed: 12345678
-  # imports:
-  #   - .generators.rap
+  modules:
+    - privacy.attribute_inference
+    - privacy.membership_inference
 
 dataset:
   filename: test_datasets/acs.csv
@@ -25,35 +26,42 @@ generators:
     model: builtin:resample
     gen_params:
       replace: true
-  # rapsoftmax:
-  #   model: rap:RAPSoftmax
-  #   fit_params:
-  #     domain: ${dataset.domain}
-  #     epsilon: 0.001
-  synthcitytest:
-    model: synthcity:adsgan
-    runtime_env: {"conda": "env-synthcity"}
 
 privacy:
   attribute_inference:
-    reps: 10
+    reps: 2
     orig_count: 3000
-    synth_count: 3000
-    prepare:
-      orig_sample_path: ${workdir}/reps/{rep}/orig_sample_df.csv
-      user_path: ${workdir}/reps/{rep}/user.txt
+    synth_count: 5000
+    output_path: ${workdir}/attribute_inference/
+
     queries:
       k: 3
-      count: -1
-      output: ${workdir}/reps/{rep}/queries.npy
-    generators:
-      synth_sample_path: ${workdir}/reps/{rep}/synth_sample_df.csv
+      count: 2000
+
     adversaries:
-      bit_score_path: ${workdir}/reps/{rep}/bit_score_{model}.json
-      results_path: ${workdir}/bits_scores_{model}.csv
-      models:
-        - model: recon
-          params:
-            queries: ${workdir}/reps/{rep}/queries.npy
-        - model: infer
-        - model: dcr
+      infer:
+        model: infer
+        params:
+          classifier:
+            name: sklearn.ensemble.RandomForestClassifier
+      dcr:
+        model: dcr
+      recon:
+        model: recon
+        use_queries: true
+        params:
+          cond: true  
+
+  membership_inference:
+    reps: 2
+    orig_count: 1000
+    ref_count: 500
+    disjoint_ref: true
+    synth_count: 2000
+    sample_count: 2
+    output_path: ${workdir}/membership_inference/
+    classifier:
+      name: sklearn.ensemble.RandomForestClassifier
+      params:
+        n_estimators: 100
+

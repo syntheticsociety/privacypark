@@ -7,5 +7,5 @@ from privacypark.privacy.attribute_inference import queries
 def run(cfg):
     prepare.run(cfg)
     queries.run(cfg)
-    generators.run(cfg)
+    generators.run(cfg, "attribute_inference")
     adversaries.run(cfg)

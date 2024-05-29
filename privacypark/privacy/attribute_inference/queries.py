@@ -1,5 +1,6 @@
 import logging
 import os
+from pathlib import Path
 
 from itertools import combinations
 from itertools import product
@@ -8,7 +9,7 @@ import numpy as np
 import pandas as pd
 import ray
 
-from privacypark.utils import to_iterator
+from privacypark.utils import to_iterator, checkpoint, deterministic
 from tqdm import tqdm
 
 
@@ -73,7 +74,9 @@ def generate(k: int, count: int, df: pd.DataFrame, secret_attr):
 
 
 @ray.remote
-def rep_queries(orig_sample_path, queries_output_path, k, count, secret_attr):
+@checkpoint
+@deterministic
+def rep_queries(orig_sample_path, queries_output_path, k, count, secret_attr, _checkpoint=None, _random_seed_offset=None):
     orig_df = pd.read_csv(orig_sample_path)
     queries = generate(k, count, orig_df, secret_attr)
 
@@ -89,18 +92,22 @@ def run(cfg):
     k = cfg_ai.queries.k
     count = cfg_ai.queries.count
     reps = cfg_ai.reps
-    sample_path = cfg_ai.prepare.orig_sample_path
-    queries_path = cfg_ai.queries.output
+    output_path = cfg.privacy.attribute_inference.output_path
 
     # Generate queries for all reps
     futures = []
     for i in range(reps):
-        sample_path = sample_path.format(rep=i)
-        queries_path_rep = queries_path.format(rep=i)
-        if os.path.exists(queries_path_rep):
-            continue
+        output_path_rep = os.path.join(output_path, "rep", str(i))
+        sample_path = os.path.join(output_path_rep, "orig_df.csv")
+        queries_path = os.path.join(output_path_rep, "queries.npy")
+        checkpoint_path = Path(queries_path).with_suffix(".chk")
 
-        futures.append(rep_queries.remote(sample_path, queries_path_rep, k, count, secret_attr))
+        futures.append(
+            rep_queries.remote(
+                sample_path, queries_path, k, count, secret_attr,
+                _checkpoint=checkpoint_path
+            )
+        )
 
     # Use tqdm to display progress
     if len(futures) == 0:

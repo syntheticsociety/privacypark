@@ -1,11 +1,11 @@
 import logging
 import os
 
-import numpy
+import numpy as np
 import pandas as pd
 import ray
 
-from privacypark.utils import to_iterator
+from privacypark.utils import to_iterator, checkpoint, deterministic, save_int
 from tqdm import tqdm
 
 
@@ -16,14 +16,12 @@ def randomize_secret_bit(df: pd.DataFrame, secret_attr: str, inplace=False):
     quasi_id = df.columns.drop(secret_attr)
     unambiguous = df.drop_duplicates(subset=quasi_id, keep=False)
     if len(unambiguous):
-        new_df = df
-        if not inplace:
-            new_df = df.copy(deep=True)
-        user = numpy.random.choice(unambiguous.index)
-        new_df.loc[user, secret_attr] = numpy.random.randint(2)
-        return df, user
-    # Failure: no user has unique quasi-id
-    return None
+        new_df = df.copy(deep=True) if inplace else df
+        user = np.random.choice(unambiguous.index)
+        secret = np.random.randint(2)
+        new_df.loc[user, secret_attr] = secret
+        return new_df, user, secret
+    raise KeyError("No user has unique quasi-id")
 
 
 def prepare(orig_df: pd.DataFrame, secret_attr, count):
@@ -33,16 +31,19 @@ def prepare(orig_df: pd.DataFrame, secret_attr, count):
 
 
 @ray.remote
-def rep_prepare(orig_df, secret_attr, count, output_df, output_user):
-    df, user = prepare(orig_df, secret_attr, count)
+@checkpoint
+@deterministic
+def rep_prepare(orig_df, secret_attr, count, output_df, output_user, output_ans, _random_seed_offset=None, _checkpoint=None):
+    df, user_id, ans = prepare(orig_df, secret_attr, count)
 
     # Make sure parent folders exist
     os.makedirs(os.path.dirname(output_df), exist_ok=True)
     os.makedirs(os.path.dirname(output_user), exist_ok=True)
+    os.makedirs(os.path.dirname(output_ans), exist_ok=True)
 
     df.to_csv(output_df, index=False)
-    with open(output_user, "w", encoding="utf-8") as userfile:
-        userfile.write(str(user))
+    save_int(output_user, user_id)
+    save_int(output_ans, ans)
 
 
 def run(cfg: str):
@@ -51,8 +52,7 @@ def run(cfg: str):
     secret_attr = cfg.dataset.secret_attr
     count = cfg.privacy.attribute_inference.orig_count
     reps = cfg.privacy.attribute_inference.reps
-    sample_path = cfg.privacy.attribute_inference.prepare.orig_sample_path
-    user_path = cfg.privacy.attribute_inference.prepare.user_path
+    output_path = cfg.privacy.attribute_inference.output_path
 
     # Load the original data into the Ray object store
     orig_df = pd.read_csv(orig_df_path)
@@ -60,13 +60,19 @@ def run(cfg: str):
 
     futures = []
     for i in range(reps):
-        sample_path_rep = sample_path.format(rep=i)
-        user_path_rep = user_path.format(rep=i)
-        if os.path.exists(sample_path_rep) and os.path.exists(user_path_rep):
-            continue
+        output_path_rep = os.path.join(output_path, "rep", str(i))
+        os.makedirs(output_path_rep, exist_ok=True)
+
+        sample_path_rep = os.path.join(output_path_rep, "orig_df.csv")
+        user_path_rep = os.path.join(output_path_rep, "user.txt")
+        answer_path_rep = os.path.join(output_path_rep, "answer.txt")
+        checkpoint_path_rep = os.path.join(output_path_rep, "prepare.chk")
 
         futures.append(
-            rep_prepare.remote(orig_df, secret_attr, count, sample_path_rep, user_path_rep)
+            rep_prepare.remote(
+                orig_df, secret_attr, count, sample_path_rep, user_path_rep, answer_path_rep,
+                _random_seed_offset=i, _checkpoint=checkpoint_path_rep
+            )
         )
 
     # Use tqdm to display progress

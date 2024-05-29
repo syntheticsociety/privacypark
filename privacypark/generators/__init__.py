@@ -7,6 +7,8 @@ import ray
 from tqdm import tqdm
 
 from privacypark.generators.base import Provider
+from privacypark.utils import checkpoint
+from privacypark.utils import deterministic
 from privacypark.utils import to_iterator
 
 
@@ -22,6 +24,8 @@ def generate(model, count, orig_df, model_params=None, fit_params=None, gen_para
 
 
 @ray.remote(num_cpus=1)
+@checkpoint
+@deterministic
 def rep_generate(
     model,
     count,
@@ -30,6 +34,8 @@ def rep_generate(
     model_params=None,
     fit_params=None,
     gen_params=None,
+    _random_seed_offset=None,
+    _checkpoint=None,
 ):
     synth_df = generate(model, count, orig_df, model_params, fit_params, gen_params)
     synth_df.to_csv(output, index=False)
@@ -81,6 +87,8 @@ def run_each(
                 model_params,
                 fit_params,
                 gen_params,
+                _random_seed_offset=i,
+                _checkpoint=f"{synth_df_rep_path}.chk"
             )
         )
 
@@ -93,18 +101,24 @@ def run_each(
         pass
 
 
-def run(cfg):
-    sample_path = cfg.privacy.attribute_inference.prepare.orig_sample_path
-    synth_path = cfg.privacy.attribute_inference.generators.synth_sample_path
+def run(cfg, module_name):
+    """
+    Run synthetic data generation for the specified module, e.g.,
+    privacy.attribute_inference or privacy.membership_inference.
+    """
+    output_path = cfg.privacy.get(module_name).output_path
+    sample_path = os.path.join(output_path, "rep/{rep}/orig_df.csv")
 
     for name, generator in cfg.generators.items():
+        synth_path = os.path.join(output_path, f"rep/{{rep}}/synth_df_{name}.csv")
+        
         run_each(
             generator.model,
-            cfg.privacy.attribute_inference.synth_count,
+            cfg.privacy.get(module_name).synth_count,
             sample_path,
             synth_path,
-            cfg.privacy.attribute_inference.reps,
-            f"privacy.attribute_inference: Generate synthetic dataset ({name})",
+            cfg.privacy.get(module_name).reps,
+            f"privacy.{module_name}: Generate synthetic dataset ({name})",
             generator.get("model_params"),
             generator.get("fit_params"),
             generator.get("gen_params"),
