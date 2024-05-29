@@ -33,7 +33,16 @@ def prepare(orig_df: pd.DataFrame, secret_attr, count):
 @ray.remote
 @checkpoint
 @deterministic
-def rep_prepare(orig_df, secret_attr, count, output_df, output_user, output_ans, _random_seed_offset=None, _checkpoint=None):
+def rep_prepare(
+    orig_df,
+    secret_attr,
+    count,
+    output_df,
+    output_user,
+    output_ans,
+    _random_seed_offset=None,
+    _checkpoint=None,
+):
     df, user_id, ans = prepare(orig_df, secret_attr, count)
 
     # Make sure parent folders exist
@@ -70,8 +79,14 @@ def run(cfg: str):
 
         futures.append(
             rep_prepare.remote(
-                orig_df, secret_attr, count, sample_path_rep, user_path_rep, answer_path_rep,
-                _random_seed_offset=i, _checkpoint=checkpoint_path_rep
+                orig_df,
+                secret_attr,
+                count,
+                sample_path_rep,
+                user_path_rep,
+                answer_path_rep,
+                _random_seed_offset=i,
+                _checkpoint=checkpoint_path_rep,
             )
         )
 

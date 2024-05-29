@@ -42,12 +42,8 @@ def l1_solve(A, noisy_result, nprocs=1):
         with gurobipy.Model(env=env) as model:
             # create vars
             x = model.addMVar(shape=n, vtype=GRB.CONTINUOUS, lb=0, ub=1, name="x")
-            e1 = model.addMVar(
-                shape=m, vtype=GRB.CONTINUOUS, lb=0, ub=GRB.INFINITY, name="e1"
-            )
-            e2 = model.addMVar(
-                shape=m, vtype=GRB.CONTINUOUS, lb=-GRB.INFINITY, ub=0, name="e2"
-            )
+            e1 = model.addMVar(shape=m, vtype=GRB.CONTINUOUS, lb=0, ub=GRB.INFINITY, name="e1")
+            e2 = model.addMVar(shape=m, vtype=GRB.CONTINUOUS, lb=-GRB.INFINITY, ub=0, name="e2")
 
             c1 = np.ones(m)
             c2 = np.ones(m)
@@ -85,7 +81,15 @@ def queries_to_subset(queries, df, secret_attr=None):
 
 
 def attack(
-    orig_df: pd.DataFrame, synth_df: pd.DataFrame, secret_attr: str, user_id: int, *, queries, query_count=-1, nprocs=1, cond=False
+    orig_df: pd.DataFrame,
+    synth_df: pd.DataFrame,
+    secret_attr: str,
+    user_id: int,
+    *,
+    queries,
+    query_count=-1,
+    nprocs=1,
+    cond=False
 ):
     if secret_attr in orig_df:
         orig_df = orig_df.drop(secret_attr, axis=1)

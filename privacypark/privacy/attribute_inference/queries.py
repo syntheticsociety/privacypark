@@ -75,7 +75,15 @@ def generate(k: int, count: int, df: pd.DataFrame, secret_attr):
 @ray.remote
 @checkpoint
 @deterministic
-def rep_queries(orig_sample_path, queries_output_path, k, count, secret_attr, _checkpoint=None, _random_seed_offset=None):
+def rep_queries(
+    orig_sample_path,
+    queries_output_path,
+    k,
+    count,
+    secret_attr,
+    _checkpoint=None,
+    _random_seed_offset=None,
+):
     orig_df = pd.read_csv(orig_sample_path)
     queries = generate(k, count, orig_df, secret_attr)
 
@@ -103,8 +111,7 @@ def run(cfg):
 
         futures.append(
             rep_queries.remote(
-                sample_path, queries_path, k, count, secret_attr,
-                _checkpoint=checkpoint_path
+                sample_path, queries_path, k, count, secret_attr, _checkpoint=checkpoint_path
             )
         )
 

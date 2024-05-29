@@ -1,8 +1,6 @@
 import numpy as np
 import pandas as pd
 
-from privacypark import utils
-
 
 def attack(orig_df, synth_df, secret_attr, user_id):
     user = orig_df.iloc[[user_id]]

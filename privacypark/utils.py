@@ -1,30 +1,14 @@
-import ray
 import json
 
 from pathlib import Path
+
+import ray
 
 
 def to_iterator(obj_ids):
     while obj_ids:
         done, obj_ids = ray.wait(obj_ids)
         yield ray.get(done[0])
-
-
-def log_future_exception(future, logger_name):
-    try:
-        future.result()
-    except Exception as exc:
-        import logging
-
-        logging.getLogger(logger_name).exception(exc)
-
-
-def display_progress_bar(pbar, futures, logger_name):
-    import concurrent.futures
-
-    for i in concurrent.futures.as_completed(futures):
-        log_future_exception(i, logger_name)
-        pbar.update(1)
 
 
 def format_rep(s, rep):
@@ -45,7 +29,7 @@ def load_df(df):
 
 def load_int(i):
     if isinstance(i, (str, Path)):
-        with open(i, "r") as valuefile:
+        with open(i) as valuefile:
             return int(valuefile.read())
     return i
 
@@ -125,7 +109,7 @@ def collect_reps(reps, result_path, answer, output):
     for i in range(reps):
         with open(format_rep(result_path, i)) as f:
             result = json.load(f)
-        
+
         df = pandas.DataFrame(result, index=[i])
         df["bit_true"] = load_int(format_rep(answer, i))
         df["rep"] = i

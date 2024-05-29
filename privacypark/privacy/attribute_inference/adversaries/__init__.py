@@ -85,7 +85,7 @@ def run_each(name, adversary, use_queries, cfg, desc=None, params=None):
 
         # Lazy load queries if they are required
         if use_queries:
-            params['queries'] = np.load(queries_path, allow_pickle=True)
+            params["queries"] = np.load(queries_path, allow_pickle=True)
 
         checkpoint_path_rep = Path(results_path).with_suffix(".chk")
         futures.append(
@@ -106,7 +106,7 @@ def run_each(name, adversary, use_queries, cfg, desc=None, params=None):
     if not futures:
         log.info(f"Skipping {adversary} attack")
     else:
-        results = list(tqdm(to_iterator(futures), total=reps, desc=(desc or "Attack")))
+        list(tqdm(to_iterator(futures), total=reps, desc=(desc or "Attack")))
 
     collect_reps(
         reps,
@@ -121,7 +121,14 @@ def run(cfg):
     for name in cfg.generators:
         for attack_name, attack in cfg.privacy.attribute_inference.adversaries.items():
             tqdm_desc = f"privacy.attribute_inference: Attack ({name}, {attack_name})"
-            run_each(name, attack_name, attack.get('use_queries', False), cfg, tqdm_desc, attack.get("params"))
+            run_each(
+                name,
+                attack_name,
+                attack.get("use_queries", False),
+                cfg,
+                tqdm_desc,
+                attack.get("params"),
+            )
 
     output_path = Path(cfg.privacy.attribute_inference.output_path)
     results_path = output_path / "results.csv"

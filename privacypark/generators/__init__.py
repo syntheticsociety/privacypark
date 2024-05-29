@@ -63,7 +63,7 @@ def run_each(
 
         # Format output path and ensure parent folder exists
         synth_df_rep_path = Path(str(synth_df_path).format(rep=i))
-        
+
         if synth_df_rep_path.exists():
             continue
         synth_df_path.parent.mkdir(parents=True, exist_ok=True)
@@ -90,7 +90,7 @@ def run_each(
                 fit_params,
                 gen_params,
                 _random_seed_offset=i,
-                _checkpoint=f"{synth_df_rep_path}.chk"
+                _checkpoint=f"{synth_df_rep_path}.chk",
             )
         )
 
@@ -113,7 +113,7 @@ def run(cfg, module_name):
 
     for name, generator in cfg.generators.items():
         synth_path = output_path / "rep/{rep}" / f"synth_df_{name}.csv"
-        
+
         run_each(
             generator.model,
             cfg.privacy.get(module_name).synth_count,

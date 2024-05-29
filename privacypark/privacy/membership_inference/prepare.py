@@ -14,10 +14,7 @@ log = logging.getLogger(__name__)
 
 def randomize_record(orig_df, sample, ref):
     include = numpy.random.randint(2)
-    if include:
-        candidates = sample.index
-    else:
-        candidates = orig_df.index.difference(sample.index)
+    candidates = sample.index if include else orig_df.index.difference(sample.index)
 
     user = numpy.random.choice(candidates.difference(ref.index))
     return (
@@ -38,6 +35,7 @@ def prepare(orig_df, count, ref_count, disjoint_ref=False):
         ref = orig_df.sample(ref_count)
 
     return randomize_record(orig_df, sample, ref)
+
 
 @ray.remote
 @utils.checkpoint
@@ -61,12 +59,19 @@ def rep(
     utils.save_int(output_ans, ans)
 
 
-def run(
-    orig_df, count, ref_count, output_dir, reps, desc=None, disjoint_ref=False
-):
+def run(cfg):
+    output_path = Path(cfg.privacy.membership_inference.output_path)
+    output_path.mkdir(parents=True, exist_ok=True)
+
+    orig_df = cfg.dataset.filename
+    count = cfg.privacy.membership_inference.orig_count
+    ref_count = cfg.privacy.membership_inference.ref_count
+    reps = cfg.privacy.membership_inference.reps
+    disjoint_ref = cfg.privacy.membership_inference.get("disjoint_ref")
+
     futures = []
     for i in range(reps):
-        output_dir_rep = Path(output_dir) / f"rep/{i}"
+        output_dir_rep = Path(output_path) / f"rep/{i}"
         output_dir_rep.mkdir(parents=True, exist_ok=True)
 
         futures.append(
