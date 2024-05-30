@@ -6,6 +6,7 @@ hydra:
   run:
     dir: ./example-workflow
 
+# Working directory for the workflow (overrides hydra default)
 workdir: ${hydra:run.dir}
 
 settings:

@@ -11,7 +11,7 @@ from omegaconf import OmegaConf, DictConfig
 from tqdm import tqdm
 
 from privacypark.utils import to_iterator, checkpoint, deterministic, load_int
-from privacypark.utils import collect_reps, collect_all
+from privacypark.utils import collect_all
 
 
 log = logging.getLogger(__name__)
@@ -35,9 +35,7 @@ def rep_attack(
     results_path: str,
     user_id,
     secret_attr,
-    params=None,
-    _random_seed_offset=None,
-    _checkpoint=None,
+    params=None
 ):
     attack_fn = get_adversary(adversary)
     bit, score = attack_fn(orig_df, synth_df, secret_attr, user_id, **(params or {}))
@@ -65,13 +63,13 @@ def run_each(name, adversary, use_queries, cfg, desc=None, params=None):
 
     futures = []
     for i in range(reps):
-        output_path_rep = output_path / f"rep/{i}"
+        output_path_rep = output_path / f"rep={i}"
         orig_sample_path = output_path_rep / "orig_df.csv"
-        synth_sample_path = output_path_rep / f"synth_df_{name}.csv"
+        synth_sample_path = output_path_rep / f"model={name}" / "synth_df.csv"
         user_path = output_path_rep / "user.txt"
-        results_path = output_path_rep / f"result_{adversary}.json"
         queries_path = output_path_rep / "queries.npy"
-
+        results_path = output_path_rep / f"model={name}/adversary={adversary}/results.json"
+        
         # Load the original data into the Ray object store
         orig_sample_rep = pd.read_csv(orig_sample_path)
         orig_sample_rep = ray.put(orig_sample_rep)
@@ -108,14 +106,6 @@ def run_each(name, adversary, use_queries, cfg, desc=None, params=None):
     else:
         list(tqdm(to_iterator(futures), total=reps, desc=(desc or "Attack")))
 
-    collect_reps(
-        reps,
-        output_path / "rep/{rep}" / f"result_{adversary}.json",
-        output_path / "rep/{rep}" / "answer.txt",
-        output_path / f"{name}_{adversary}.csv",
-        _checkpoint=f"{output_path}/{name}_{adversary}.csv.chk",
-    )
-
 
 def run(cfg):
     for name in cfg.generators:
@@ -133,9 +123,10 @@ def run(cfg):
     output_path = Path(cfg.privacy.attribute_inference.output_path)
     results_path = output_path / "results.csv"
     collect_all(
-        output_path / "{generator}_{adversary}.csv",
+        output_path / "rep={rep}/model={generator}/adversary={adversary}/results.json",
         results_path,
-        generator=cfg.generators.keys(),
-        adversary=cfg.privacy.attribute_inference.adversaries.keys(),
+        keys={"rep": range(cfg.privacy.attribute_inference.reps),
+              "generator": cfg.generators.keys(),
+              "adversary": cfg.privacy.attribute_inference.adversaries.keys()},
         _checkpoint=results_path.with_suffix(".chk"),
     )

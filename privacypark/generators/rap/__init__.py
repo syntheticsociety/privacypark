@@ -1,37 +1,42 @@
-from ..base import Provider
+import warnings
+
+import pandas as pd
+import ray
 
 from .algo.nondp import IterativeAlgoNonDP
 from .algo.rap_softmax import IterAlgoRAPSoftmax
 from .utils import get_per_round_budget_zCDP
-from .utils.rap_utils import wrap_data, get_qm, get_model
+from .utils.rap_utils import get_model
+from .utils.rap_utils import get_qm
+from .utils.rap_utils import wrap_data
 
 
-_RAP_MODELS = {}
+@ray.remote
+class RAPActor:
+    """A Ray actor for generating synthetic data using RAP."""
 
+    def __init__(self, model_name, model_params=None, fit_params=None, gen_params=None):
+        all_models = {
+            "rap": RAPModel,
+            "rapsoftmax": RAPSoftmaxModel
+        }
 
-@Provider.define
-def rap_provider(model):
-    if model in _RAP_MODELS:
-        return _RAP_MODELS[model]()
-    raise KeyError(f"Model not found: {model}")
+        if model_name not in all_models:
+            raise ValueError(f"Model not found: {model_name}")
+        self._model = all_models[model_name]
+        self._model_params = model_params or {}
+        self._fit_params = fit_params or {}
+        self._gen_params = gen_params or {}
 
+    def fit_and_generate(self, orig_df: pd.DataFrame, count: int):
+        self._model = self._model(**self._model_params)
+        self._model.fit(orig_df, **self._fit_params)
 
-def _rap_model(klass=None, name=None):
-    def decorator(klass):
-        global _RAP_MODELS
-        m = name or klass.__name__
-        _RAP_MODELS[m] = klass
-        return klass
-
-    if klass is None:
-        return decorator
-    return decorator(klass)
+        return None, self._model.generate(count, **self._gen_params)
 
 
 def domain_from_df(df, warn=True):
     if warn:
-        import warnings
-
         warnings.warn(
             "Domain not supplied for the dataset. " "Generated domain may not cover all values."
         )
@@ -48,14 +53,14 @@ class RAPBase:
     seed = 0
 
 
-@_rap_model
-class RAP(RAPBase):
+class RAPModel(RAPBase):
     def fit(self, df, T=2000, domain=None, device="cpu"):
         if isinstance(domain, str):
             import json
 
-            with open(domain, "r") as domainfile:
+            with open(domain) as domainfile:
                 domain = json.load(domainfile)
+
         data = wrap_data(df, domain or domain_from_df(df))
         qm = get_qm(data, self.marginal, device)
         model = get_model(qm, self.K, device, self.seed)
@@ -79,14 +84,14 @@ class RAP(RAPBase):
         return self.generator.get_syndata(num_samples=count).df
 
 
-@_rap_model
-class RAPSoftmax(RAPBase):
+class RAPSoftmaxModel(RAPBase):
     def fit(self, df, epsilon, delta=1e-6, T=2000, domain=None, device="mps"):
         if isinstance(domain, str):
             import json
 
             with open(domain, "r") as domainfile:
                 domain = json.load(domainfile)
+
         data = wrap_data(df, domain or domain_from_df(df))
         qm = get_qm(data, self.marginal, device)
         model = get_model(qm, self.K, device, self.seed)
@@ -111,3 +116,4 @@ class RAPSoftmax(RAPBase):
 
     def generate(self, count):
         return self.generator.get_syndata(num_samples=count).df
+

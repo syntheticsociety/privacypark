@@ -18,7 +18,7 @@ log = logging.getLogger(__name__)
 
 def generate(model, count, orig_df, model_params=None, fit_params=None, gen_params=None):
     actor = Provider.get_model(
-        model, model_params=model_params, fit_params=model_params, gen_params=gen_params
+        model, model_params=model_params, fit_params=fit_params, gen_params=gen_params
     )
     (_, synth_df) = ray.get(actor.fit_and_generate.remote(orig_df, count))
     return synth_df
@@ -34,11 +34,10 @@ def rep_generate(
     output,
     model_params=None,
     fit_params=None,
-    gen_params=None,
-    _random_seed_offset=None,
-    _checkpoint=None,
+    gen_params=None
 ):
     synth_df = generate(model, count, orig_df, model_params, fit_params, gen_params)
+    Path(output).parent.mkdir(parents=True, exist_ok=True)
     synth_df.to_csv(output, index=False)
 
 
@@ -66,7 +65,7 @@ def run_each(
 
         if synth_df_rep_path.exists():
             continue
-        synth_df_path.parent.mkdir(parents=True, exist_ok=True)
+        synth_df_rep_path.parent.mkdir(parents=True, exist_ok=True)
 
         # Use specified Ray runtime environment for the actor (if any)
         from omegaconf import DictConfig
@@ -109,10 +108,10 @@ def run(cfg, module_name):
     privacy.attribute_inference or privacy.membership_inference.
     """
     output_path = Path(cfg.privacy.get(module_name).output_path)
-    sample_path = output_path / "rep/{rep}/orig_df.csv"
+    sample_path = output_path / "rep={rep}/orig_df.csv"
 
     for name, generator in cfg.generators.items():
-        synth_path = output_path / "rep/{rep}" / f"synth_df_{name}.csv"
+        synth_path = output_path / "rep={rep}" / f"model={name}" / "synth_df.csv"
 
         run_each(
             generator.model,

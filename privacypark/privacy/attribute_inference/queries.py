@@ -80,9 +80,7 @@ def rep_queries(
     queries_output_path,
     k,
     count,
-    secret_attr,
-    _checkpoint=None,
-    _random_seed_offset=None,
+    secret_attr
 ):
     orig_df = pd.read_csv(orig_sample_path)
     queries = generate(k, count, orig_df, secret_attr)
@@ -105,9 +103,9 @@ def run(cfg):
     # Generate queries for all reps
     futures = []
     for i in range(reps):
-        sample_path = output_path / f"rep/{i}/orig_df.csv"
-        queries_path = output_path / f"rep/{i}/queries.npy"
-        checkpoint_path = output_path / f"rep/{i}/queries.npy.chk"
+        sample_path = output_path / f"rep={i}/orig_df.csv"
+        queries_path = output_path / f"rep={i}/queries.npy"
+        checkpoint_path = output_path / f"rep={i}/queries.npy.chk"
 
         futures.append(
             rep_queries.remote(

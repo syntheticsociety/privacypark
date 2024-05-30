@@ -39,9 +39,7 @@ def rep_prepare(
     count,
     output_df,
     output_user,
-    output_ans,
-    _random_seed_offset=None,
-    _checkpoint=None,
+    output_ans
 ):
     df, user_id, ans = prepare(orig_df, secret_attr, count)
 
@@ -69,7 +67,7 @@ def run(cfg: str):
 
     futures = []
     for i in range(reps):
-        output_path_rep = output_path / f"rep/{i}"
+        output_path_rep = output_path / f"rep={i}"
         output_path_rep.mkdir(parents=True, exist_ok=True)
 
         sample_path_rep = output_path_rep / "orig_df.csv"

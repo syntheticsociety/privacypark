@@ -48,9 +48,7 @@ def rep(
     output_ref,
     output_user,
     output_ans,
-    disjoint_ref=False,
-    _random_seed_offset=None,
-    _checkpoint=None,
+    disjoint_ref=False
 ):
     df, ref, user, ans = prepare(utils.load_df(orig_df), count, ref_count, disjoint_ref)
     df.to_csv(output_df, index=False)
@@ -71,7 +69,7 @@ def run(cfg):
 
     futures = []
     for i in range(reps):
-        output_dir_rep = Path(output_path) / f"rep/{i}"
+        output_dir_rep = Path(output_path) / f"rep={i}"
         output_dir_rep.mkdir(parents=True, exist_ok=True)
 
         futures.append(

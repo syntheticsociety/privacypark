@@ -1,6 +1,7 @@
 from .builtin import BuiltinActor
 from .sdv import SDVActor
 from .synthcity_wrapper import SynthCityActor
+from .rap import RAPActor
 
 
 class Provider:
@@ -8,6 +9,7 @@ class Provider:
         "builtin": lambda model, **kwargs: BuiltinActor.remote(model, **kwargs),
         "sdv": lambda model, **kwargs: SDVActor.remote(model, **kwargs),
         "synthcity": lambda model, **kwargs: SynthCityActor.remote(model, **kwargs),
+        "rap": lambda model, **kwargs: RAPActor.remote(model, **kwargs),
     }
 
     @classmethod
