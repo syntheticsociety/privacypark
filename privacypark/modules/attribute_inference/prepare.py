@@ -57,9 +57,9 @@ def run(cfg: str):
     # Parse configuration
     orig_df_path = cfg.dataset.filename
     secret_attr = cfg.dataset.secret_attr
-    count = cfg.privacy.attribute_inference.orig_count
-    reps = cfg.privacy.attribute_inference.reps
-    output_path = Path(cfg.privacy.attribute_inference.output_path)
+    count = cfg.modules.attribute_inference.orig_count
+    reps = cfg.modules.attribute_inference.reps
+    output_path = Path(cfg.modules.attribute_inference.output_path)
 
     # Load the original data into the Ray object store
     orig_df = pd.read_csv(orig_df_path)

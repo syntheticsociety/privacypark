@@ -57,9 +57,9 @@ def run_each(name, adversary, use_queries, cfg, desc=None, params=None):
 
     # Parse configuration
     secret_attr = cfg.dataset.secret_attr
-    cfg_ai = cfg.privacy.attribute_inference
+    cfg_ai = cfg.modules.attribute_inference
     reps = cfg_ai.reps
-    output_path = Path(cfg.privacy.attribute_inference.output_path)
+    output_path = Path(cfg.modules.attribute_inference.output_path)
 
     futures = []
     for i in range(reps):
@@ -109,7 +109,7 @@ def run_each(name, adversary, use_queries, cfg, desc=None, params=None):
 
 def run(cfg):
     for name in cfg.generators:
-        for attack_name, attack in cfg.privacy.attribute_inference.adversaries.items():
+        for attack_name, attack in cfg.modules.attribute_inference.adversaries.items():
             tqdm_desc = f"privacy.attribute_inference: Attack ({name}, {attack_name})"
             run_each(
                 name,
@@ -120,13 +120,13 @@ def run(cfg):
                 attack.get("params"),
             )
 
-    output_path = Path(cfg.privacy.attribute_inference.output_path)
+    output_path = Path(cfg.modules.attribute_inference.output_path)
     results_path = output_path / "results.csv"
     collect_all(
         output_path / "rep={rep}/model={generator}/adversary={adversary}/results.json",
         results_path,
-        keys={"rep": range(cfg.privacy.attribute_inference.reps),
+        keys={"rep": range(cfg.modules.attribute_inference.reps),
               "generator": cfg.generators.keys(),
-              "adversary": cfg.privacy.attribute_inference.adversaries.keys()},
+              "adversary": cfg.modules.attribute_inference.adversaries.keys()},
         _checkpoint=results_path.with_suffix(".chk"),
     )

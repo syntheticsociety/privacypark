@@ -13,8 +13,9 @@ settings:
   nprocs: 2
   seed: 12345678
   modules:
-    - privacy.attribute_inference
-    - privacy.membership_inference
+    - modules.attribute_inference
+    - modules.membership_inference
+    - modules.evaluation
 
 dataset:
   filename: test_datasets/acs.csv
@@ -28,7 +29,7 @@ generators:
     gen_params:
       replace: true
 
-privacy:
+modules:
   attribute_inference:
     reps: 2
     orig_count: 3000
@@ -66,3 +67,9 @@ privacy:
       params:
         n_estimators: 100
 
+  evaluation:
+    reps: 1
+    symlink_orig: true
+    orig_count: null  # same as original
+    synth_count: null  # same as original
+    output_path: ${workdir}/evaluation/

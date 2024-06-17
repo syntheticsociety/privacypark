@@ -58,14 +58,14 @@ def rep(
 
 
 def run(cfg):
-    output_path = Path(cfg.privacy.membership_inference.output_path)
+    output_path = Path(cfg.modules.membership_inference.output_path)
     output_path.mkdir(parents=True, exist_ok=True)
 
     orig_df = cfg.dataset.filename
-    count = cfg.privacy.membership_inference.orig_count
-    ref_count = cfg.privacy.membership_inference.ref_count
-    reps = cfg.privacy.membership_inference.reps
-    disjoint_ref = cfg.privacy.membership_inference.get("disjoint_ref")
+    count = cfg.modules.membership_inference.orig_count
+    ref_count = cfg.modules.membership_inference.ref_count
+    reps = cfg.modules.membership_inference.reps
+    disjoint_ref = cfg.modules.membership_inference.get("disjoint_ref")
 
     futures = []
     for i in range(reps):

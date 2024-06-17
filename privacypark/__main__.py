@@ -1,11 +1,22 @@
-import hydra
+from pathlib import Path
+
+import click
 import ray
+
+from omegaconf import OmegaConf
 
 from . import run_workflow
 
 
-@hydra.main(version_base=None, config_path="conf", config_name="workflow")
-def main(cfg):
+@click.command()
+@click.option("-c", "--config", type=click.Path(exists=True), required=True, help="Workflow configuration file")
+def main(config):
+    config = Path(config)
+    # Add custom resolver for config parent folder path
+    OmegaConf.register_new_resolver("workdir", lambda: config.parent)
+
+    cfg = OmegaConf.load(config)
+    
     ray.init(ignore_reinit_error=True, num_cpus=8)
     run_workflow(cfg)
 

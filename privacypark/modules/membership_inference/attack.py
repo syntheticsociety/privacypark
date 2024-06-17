@@ -127,7 +127,7 @@ def rep(
 
 
 def run_each(name, generator, cfg):
-    modcfg = cfg.privacy.membership_inference
+    modcfg = cfg.modules.membership_inference
     reps = modcfg.reps
     output_path = Path(modcfg.output_path)
     
@@ -169,13 +169,13 @@ def run(cfg):
     for name, generator in cfg.generators.items():
         run_each(name, generator, cfg)
 
-    output_path = Path(cfg.privacy.membership_inference.output_path)
+    output_path = Path(cfg.modules.membership_inference.output_path)
     results_path = output_path / "results.csv"
 
     utils.collect_all(
         output_path / "rep={rep}/model={model}/result.json",
         results_path,
-        keys={"rep": range(cfg.privacy.membership_inference.reps),
+        keys={"rep": range(cfg.modules.membership_inference.reps),
               "model": cfg.generators.keys()},
         _checkpoint=results_path.with_suffix(".chk"),
     )

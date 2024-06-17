@@ -58,6 +58,10 @@ def run_each(
         # Load the original data into the Ray object store
         sample_df_rep_path = str(sample_df_path).format(rep=i)
         sample_df_rep = pd.read_csv(sample_df_rep_path)
+        
+        if count is None:
+            count = len(sample_df_rep)
+
         sample_df_rep = ray.put(sample_df_rep)
 
         # Format output path and ensure parent folder exists
@@ -107,7 +111,7 @@ def run(cfg, module_name):
     Run synthetic data generation for the specified module, e.g.,
     privacy.attribute_inference or privacy.membership_inference.
     """
-    output_path = Path(cfg.privacy.get(module_name).output_path)
+    output_path = Path(cfg.modules.get(module_name).output_path)
     sample_path = output_path / "rep={rep}/orig_df.csv"
 
     for name, generator in cfg.generators.items():
@@ -115,10 +119,10 @@ def run(cfg, module_name):
 
         run_each(
             generator.model,
-            cfg.privacy.get(module_name).synth_count,
+            cfg.modules.get(module_name).synth_count,
             sample_path,
             synth_path,
-            cfg.privacy.get(module_name).reps,
+            cfg.modules.get(module_name).reps,
             f"privacy.{module_name}: Generate synthetic dataset ({name})",
             generator.get("model_params"),
             generator.get("fit_params"),

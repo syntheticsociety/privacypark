@@ -94,11 +94,11 @@ def rep_queries(
 def run(cfg):
     # Parse configuration
     secret_attr = cfg.dataset.get("secret_attr")
-    cfg_ai = cfg.privacy.attribute_inference
+    cfg_ai = cfg.modules.attribute_inference
     k = cfg_ai.queries.k
     count = cfg_ai.queries.count
     reps = cfg_ai.reps
-    output_path = Path(cfg.privacy.attribute_inference.output_path)
+    output_path = Path(cfg.modules.attribute_inference.output_path)
 
     # Generate queries for all reps
     futures = []
