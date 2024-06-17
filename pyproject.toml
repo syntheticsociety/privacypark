@@ -8,9 +8,9 @@ repository = "https://github.com/synthetic-society/privacypark"
 
 [tool.poetry.dependencies]
 python = "^3.10,<3.11"
-numpy = ">=1.20"
+numpy = ">=1.20,<2"
 torch = ">2"
-ray = "^2.22.0"
+ray = "=2.24.0"
 gurobipy = "^11.0.2"
 hydra-colorlog = "^1.2.0"
 omegaconf = "^2.3.0"

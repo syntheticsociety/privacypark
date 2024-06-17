@@ -2,14 +2,46 @@
 
 ## Installation
 
+
 To install privacypark, clone the repository and install the dependencies using Poetry (using Python 3.10):
 
 
 ```bash
 git clone https://github.com/synthetic-society/privacypark.git
 cd privacypark
-poetry install
 ```
+
+1. Create a new conda environment for PrivacyPark:
+    ```bash
+    conda create --name privacypark python=3.10
+    ```
+
+2. Activate the environment and install dependencies using Poetry:
+    ```bash
+    conda activate privacypark
+    poetry install
+
+    ```
+
+## Installation of optional environment for synthcity
+
+If you want to use the synthcity generator, you can install it in a separate conda environment and reference it in the workflow configuration file.
+
+1. Create a new conda environment for SynthCity:
+    ```bash
+    conda create --name env-synthcity python=3.10
+    ```
+
+2. Activate the environment:
+    ```bash
+    conda activate env-synthcity
+    ```
+
+3. Install SynthCity using pip:
+    ```bash
+    pip install synthcity==0.2.10 ray==2.24.0
+    ```
+
 
 ## Example workflow (evaluation only)
 
@@ -47,17 +79,30 @@ dataset:
   domain: ${workdir:}/data/df-domain.json
 
 generators:
+  # Built-in resampling generator
   nonprivate:
     model: builtin:resample
     gen_params:
       replace: true
 
+  # Gaussian copula and CTGAN from SDV
+  sdv-copula:
+    model: sdv:GaussianCopulaSynthesizer
+  sdv-ctgan:
+    model: sdv:CTGANSynthesizer
+
+  # PrivBayes from SynthCity
+  synthcity-privbayes:
+    model: synthcity:privbayes
+    runtime_env:
+      conda: env-synthcity
+
 modules:
   evaluation:
     reps: 1  # number of repetitions
-    symlink_orig: true  # symlink the original sample dataset in each synthetic folder (false to copy)
-    orig_count: null  # number of samples to use from the original dataset (null to use all)
-    synth_count: null  # number of samples to generate (null to use the same as the original dataset)
+    symlink_orig: false  # symlink the original sample dataset in each synthetic folder (false to copy)
+    orig_count: 1000  # number of samples to use from the original dataset (null to use all)
+    synth_count: 1000  # number of samples to generate (null to use the same as the original dataset)
     output_path: ${workdir:}/evaluation/
 ```
 

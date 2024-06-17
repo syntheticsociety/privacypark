@@ -22,6 +22,8 @@ def rep(
     sample_count,
     sample_df_path,
 ):
+    if symlink_original and sample_count is not None:
+        raise ValueError("Cannot create symlink and sample the dataset at the same time")
     if symlink_original:
         log.info(f"Creating symlink from {original_df} to {sample_df_path}")
         Path(sample_df_path).symlink_to(Path(original_df).resolve())

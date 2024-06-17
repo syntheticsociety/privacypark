@@ -12,4 +12,4 @@ class SynthCityActor:
 
     def fit_and_generate(self, orig_df, count):
         self._model.fit(orig_df, **self._fit_params)
-        return None, self._model.generate(count, **self._gen_params)
+        return None, self._model.generate(count, **self._gen_params).dataframe()
