@@ -17,7 +17,7 @@ def main(config):
 
     cfg = OmegaConf.load(config)
     
-    ray.init(ignore_reinit_error=True, num_cpus=8)
+    ray.init(ignore_reinit_error=True, num_cpus=8, log_to_driver=False)
     run_workflow(cfg)
 
 

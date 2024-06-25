@@ -4,9 +4,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import ray
-
-from privacypark.utils import to_iterator, checkpoint, deterministic, save_int
 from tqdm import tqdm
+
+from privacypark.utils import checkpoint, deterministic, save_int, to_iterator
 
 
 log = logging.getLogger(__name__)

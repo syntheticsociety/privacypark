@@ -1,29 +1,32 @@
 import logging
-
 from pathlib import Path
 
-import numpy
+import numpy as np
 import ray
+from tqdm import tqdm
 
 from privacypark import utils
-from tqdm import tqdm
 
 
 log = logging.getLogger(__name__)
 
 
-def randomize_record(orig_df, sample, ref):
-    include = numpy.random.randint(2)
-    candidates = sample.index if include else orig_df.index.difference(sample.index)
+def randomize_record(orig_df, sample_df, ref):
+    # Flip coin to decide whether to include a record from the sample or from the remaining
+    # records in the whole dataset
+    include = np.random.rand() > .5
+    candidates = sample_df.index if include else orig_df.index.difference(sample_df.index)
 
-    user = numpy.random.choice(candidates.difference(ref.index))
+    # Randomly select a canary user from all candidates excluding the separate reference (validation) set
+    user = np.random.choice(candidates.difference(ref.index))
+
+    # Reset indexes to ensure no leakage between datasets
     return (
-        sample.reset_index(drop=True),
-        ref.reset_index(drop=True),
-        orig_df.loc[[user]],
-        include,
+        sample_df.reset_index(drop=True),  # sample dataset
+        ref.reset_index(drop=True),  # reference validation dataset (excluding sample and canary user)
+        orig_df.loc[[user]],  # user row which may or may not be in the sample dataset…
+        include,  # … and ground truth
     )
-
 
 def prepare(orig_df, count, ref_count, disjoint_ref=False):
     if disjoint_ref:
@@ -50,11 +53,11 @@ def rep(
     output_ans,
     disjoint_ref=False
 ):
-    df, ref, user, ans = prepare(utils.load_df(orig_df), count, ref_count, disjoint_ref)
+    df, ref, user, user_included = prepare(utils.load_df(orig_df), count, ref_count, disjoint_ref)
     df.to_csv(output_df, index=False)
     ref.to_csv(output_ref, index=False)
     user.to_csv(output_user, index=False)
-    utils.save_int(output_ans, ans)
+    utils.save_int(output_ans, user_included)
 
 
 def run(cfg):

@@ -19,6 +19,7 @@ class SDVActor:
 
         metadata = SingleTableMetadata()
         metadata.detect_from_dataframe(orig_df)
+        metadata._updated = False  # disable warning to save metadata to disk
 
         model = self._model_cls(metadata=metadata, **self._model_params)
         model.fit(orig_df, **self._fit_params)

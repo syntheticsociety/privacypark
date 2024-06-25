@@ -1,16 +1,12 @@
 import logging
-
 from pathlib import Path
 
 import pandas as pd
 import ray
-
 from tqdm import tqdm
 
 from privacypark.generators.base import Provider
-from privacypark.utils import checkpoint
-from privacypark.utils import deterministic
-from privacypark.utils import to_iterator
+from privacypark.utils import checkpoint, deterministic, to_iterator
 
 
 log = logging.getLogger(__name__)
@@ -21,6 +17,7 @@ def generate(model, count, orig_df, model_params=None, fit_params=None, gen_para
         model, model_params=model_params, fit_params=fit_params, gen_params=gen_params
     )
     (_, synth_df) = ray.get(actor.fit_and_generate.remote(orig_df, count))
+    ray.kill(actor)  # Clean up the actor (just in case)
     return synth_df
 
 

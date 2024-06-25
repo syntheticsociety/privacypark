@@ -97,8 +97,9 @@ def checkpoint(fn=None, checkpoint=None):
         # Add the _checkpoint argument to the signature
         sig = inspect.signature(fn)
         params = list(sig.parameters.values())
-        params.append(inspect.Parameter("_checkpoint", inspect.Parameter.KEYWORD_ONLY))
-        decorated.__signature__ = sig.replace(parameters=params)
+        if "_checkpoint" not in sig.parameters:
+            params.append(inspect.Parameter("_checkpoint", inspect.Parameter.KEYWORD_ONLY))
+            decorated.__signature__ = sig.replace(parameters=params)
 
         return decorated
 
