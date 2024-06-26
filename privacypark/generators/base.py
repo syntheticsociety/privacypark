@@ -1,15 +1,17 @@
+from typing import ClassVar
+
 from .builtin import BuiltinActor
+from .rap import RAPActor
 from .sdv import SDVActor
 from .synthcity_wrapper import SynthCityActor
-from .rap import RAPActor
 
 
 class Provider:
-    _providers = {  # noqa: RUF012
-        "builtin": lambda model, **kwargs: BuiltinActor.remote(model, **kwargs),
-        "sdv": lambda model, **kwargs: SDVActor.remote(model, **kwargs),
-        "synthcity": lambda model, **kwargs: SynthCityActor.remote(model, **kwargs),
-        "rap": lambda model, **kwargs: RAPActor.remote(model, **kwargs),
+    _providers: ClassVar[dict] = {
+        "builtin": BuiltinActor,
+        "sdv": SDVActor,
+        "synthcity": SynthCityActor,
+        "rap": RAPActor,
     }
 
     @classmethod
@@ -22,7 +24,7 @@ class Provider:
 
         provider, model = name.split(":", 1)
         if provider in cls._providers:
-            return cls._providers[provider](model, **(kwargs or {}))
+            return cls._providers[provider].remote(model, **(kwargs or {}))
 
         raise KeyError(
             f"Provider not defined: {provider}. The available providers are: {list(cls._providers.keys())}"
