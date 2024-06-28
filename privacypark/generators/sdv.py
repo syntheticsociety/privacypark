@@ -2,7 +2,7 @@ import pandas as pd
 import ray
 
 
-@ray.remote(runtime_env={"sdv": ">=1.13.1,<1.14"})
+@ray.remote
 class SDVActor:
     """A Ray actor for generating synthetic data using SDV (version 1.13)."""
 

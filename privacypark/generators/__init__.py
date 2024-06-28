@@ -12,12 +12,11 @@ from privacypark.utils import checkpoint, deterministic, to_iterator
 log = logging.getLogger(__name__)
 
 
-def generate(model, count, orig_df, model_params=None, fit_params=None, gen_params=None):
+def generate(model, count, orig_df, model_params=None, fit_params=None, gen_params=None, runtime_env=None):
     actor = Provider.get_model(
-        model, model_params=model_params, fit_params=fit_params, gen_params=gen_params
+        model, runtime_env=runtime_env, model_params=model_params, fit_params=fit_params, gen_params=gen_params
     )
     (_, synth_df) = ray.get(actor.fit_and_generate.remote(orig_df, count))
-    ray.kill(actor)  # Clean up the actor (just in case)
     return synth_df
 
 
@@ -31,9 +30,10 @@ def rep_generate(
     output,
     model_params=None,
     fit_params=None,
-    gen_params=None
+    gen_params=None,
+    runtime_env=None,
 ):
-    synth_df = generate(model, count, orig_df, model_params, fit_params, gen_params)
+    synth_df = generate(model, count, orig_df, model_params, fit_params, gen_params, runtime_env=runtime_env)
     Path(output).parent.mkdir(parents=True, exist_ok=True)
     synth_df.to_csv(output, index=False)
 
@@ -69,19 +69,13 @@ def run_each(
         synth_df_rep_path.parent.mkdir(parents=True, exist_ok=True)
 
         # Use specified Ray runtime environment for the actor (if any)
-        from omegaconf import DictConfig
-        from omegaconf import OmegaConf
+        from omegaconf import DictConfig, OmegaConf
 
-        if runtime_env:
-            if isinstance(runtime_env, DictConfig):
-                runtime_env = OmegaConf.to_container(runtime_env, resolve=True)
-
-            rep_generate_fn = rep_generate.options(runtime_env=runtime_env).remote
-        else:
-            rep_generate_fn = rep_generate.remote
-
+        if runtime_env and isinstance(runtime_env, DictConfig):
+            runtime_env = OmegaConf.to_container(runtime_env, resolve=True)
+        
         futures.append(
-            rep_generate_fn(
+            rep_generate.remote(
                 model,
                 count,
                 sample_df_rep,
@@ -89,6 +83,7 @@ def run_each(
                 model_params,
                 fit_params,
                 gen_params,
+                runtime_env=runtime_env,
                 _random_seed_offset=i,
                 _checkpoint=f"{synth_df_rep_path}.chk",
             )

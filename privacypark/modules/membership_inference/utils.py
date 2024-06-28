@@ -6,6 +6,7 @@ import logging
 import math
 
 import numpy as np
+import pandas as pd
 from scipy.optimize import root_scalar
 from scipy.stats import binomtest, norm
 from sklearn.ensemble import RandomForestClassifier
@@ -16,17 +17,6 @@ from tqdm import tqdm
 
 
 log = logging.getLogger(__name__)
-
-
-def extract_features(df):
-    records = df.to_numpy()
-    return np.concatenate(
-        [
-            np.nanmean(records, axis=0),
-            np.nanmedian(records, axis=0),
-            np.nanvar(records, axis=0),
-        ]
-    )
 
 
 def select_vulnerable_records(df, *, nb_records=1, kdtree_k=5):
@@ -211,3 +201,77 @@ def eps_l_gdp(results, alpha, delta):
         eps_l = 0
 
     return eps_l
+
+
+# Features
+
+def fix_dtypes(df, dtypes):
+    if type(df) != pd.DataFrame:
+        df = pd.DataFrame(df, columns=dtypes.keys())
+
+    for col, dtype in dtypes.items():
+        if dtype in ["int"]:
+            df[col] = np.round(df[col]).astype(int)
+
+    df = df.astype(dtypes)
+    return df
+
+
+def featurize_df_queries(df, queries):
+    features = np.zeros(len(queries))
+    for i, query in enumerate(queries):
+        features[i] = (df == query).all(axis=1).sum()
+    return features.astype(int)
+
+
+def featurize_df_naive(df):
+    features = np.zeros(5 * len(df.columns))
+    for i, col in enumerate(df.columns):
+        col_data = df[col]
+        features[i * 5: (i + 1) * 5] = [col_data.min(),
+                                        col_data.max(),
+                                        col_data.mean(),
+                                        col_data.median(),
+                                        col_data.var()]
+    return features
+
+
+def get_histogram_domain(df, n_bins):
+    domain = {"min_max": {}, "order": {}}
+    for col in df.columns:
+        col_data = df[col]
+        if col_data.nunique() > n_bins:
+            domain["min_max"][col] = (col_data.min(), col_data.max())
+        else:
+            domain["order"][col] = col_data.value_counts().index.to_list()
+    return domain
+
+
+def featurize_df_histogram(df, n_bins, domain):
+    features = np.empty(0)
+    for col in df.columns:
+        col_data = df[col]
+        if col in domain["min_max"]:
+            bins = np.linspace(domain["min_max"][col][0], domain["min_max"][col][1], n_bins + 1)
+            col_features = pd.Series(0, index=pd.IntervalIndex.from_breaks(bins, closed="right"))
+            col_features.update(col_data.value_counts(normalize=True, bins=bins))
+            col_features = col_features.to_numpy()
+        else:
+            col_data = col_data.astype(pd.CategoricalDtype(categories=domain["order"][col]))
+            col_features = col_data.value_counts(normalize=True)[domain["order"][col]].to_numpy()
+        features = np.concatenate((features, col_features))
+    return features
+
+
+def featurize_df_corr(df):
+    corrs = df.corr().to_numpy()
+    mask = np.triu_indices_from(corrs, k=1)
+    features = corrs[mask]
+    return features
+
+def featurize_df_ensemble(df, n_bins_hist_feat, histogram_domain):
+    bb_na_data = featurize_df_naive(df)
+    bb_hi_data = featurize_df_histogram(df, n_bins_hist_feat, histogram_domain)
+    bb_co_data = featurize_df_corr(df)
+    bb_en_data = np.concatenate((bb_na_data, bb_hi_data, bb_co_data))
+    return bb_en_data

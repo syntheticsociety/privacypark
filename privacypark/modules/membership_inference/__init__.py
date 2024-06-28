@@ -1,11 +1,13 @@
 from privacypark import generators
 
-from . import attack, estimate_eps, prepare
+from . import attack, prepare
+from .estimate_eps import PrivacyEstimatorManager
 
 
 def run(cfg):
     prepare.run(cfg)
     generators.run(cfg, "membership_inference")
-    estimate_eps.run(cfg)
     attack.run(cfg)
-    
+
+    pem = PrivacyEstimatorManager.remote(cfg)
+    pem.run.remote()

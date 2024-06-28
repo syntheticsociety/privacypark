@@ -1,6 +1,6 @@
 ### Project specific files ###
 experiments/
-example-workflow
+example-*
 
 ### macOS ###
 
@@ -197,4 +197,6 @@ poetry.toml
 
 # LSP config files
 pyrightconfig.json
-.DS_Store
+.DS_Store# pixi environments
+.pixi
+*.egg-info

@@ -1,9 +1,9 @@
+import os
 from pathlib import Path
 
 import click
-import ray
-
 from omegaconf import OmegaConf
+import ray
 
 from . import run_workflow
 
@@ -17,7 +17,10 @@ def main(config):
 
     cfg = OmegaConf.load(config)
     
-    ray.init(ignore_reinit_error=True, num_cpus=8, log_to_driver=False)
+    # Add custom resolver for pixi plugin
+    os.environ['RAY_RUNTIME_ENV_PLUGINS'] = '[{"class": "privacypark.ray_plugins.pixi:PixiPlugin"}]'
+
+    ray.init(ignore_reinit_error=True, log_to_driver=True)
     run_workflow(cfg)
 
 

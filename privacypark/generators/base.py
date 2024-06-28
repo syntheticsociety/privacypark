@@ -15,7 +15,7 @@ class Provider:
     }
 
     @classmethod
-    def get_model(cls, name, **kwargs):
+    def get_model(cls, name, *, runtime_env, **kwargs):
         # check only one single ":" in name
         if name.count(":") != 1:
             raise ValueError(
@@ -24,7 +24,10 @@ class Provider:
 
         provider, model = name.split(":", 1)
         if provider in cls._providers:
-            return cls._providers[provider].remote(model, **(kwargs or {}))
+            if runtime_env is None:
+                return cls._providers[provider].remote(model, **(kwargs or {}))
+            else:
+                return cls._providers[provider].options(runtime_env=runtime_env).remote(model, **(kwargs or {}))
 
         raise KeyError(
             f"Provider not defined: {provider}. The available providers are: {list(cls._providers.keys())}"

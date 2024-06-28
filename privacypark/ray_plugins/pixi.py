@@ -1,0 +1,65 @@
+from dataclasses import dataclass
+import json
+import logging
+from pathlib import Path
+from typing import Literal
+
+from ray._private.runtime_env.conda_utils import exec_cmd
+from ray._private.runtime_env.context import RuntimeEnvContext
+from ray._private.runtime_env.plugin import RuntimeEnvPlugin
+from ray.exceptions import RuntimeEnvSetupError
+from ray.runtime_env.runtime_env import RuntimeEnv
+
+
+def get_pixi_env_list() -> list:
+    """
+    Get pixi env list.
+    """
+    try:
+        exec_cmd(["pixi", "--help"], throw_on_error=False)
+    except OSError as err:
+        raise ValueError("Could not find pixi executable.") from err
+
+    _, stdout, _ = exec_cmd(["pixi", "info", "--json"])
+    envs = json.loads(stdout)["environments_info"]
+    return envs
+
+
+@dataclass
+class PixiRuntimeEnvConfig:
+    env: str
+    execution_method: Literal["pixi-run", "pixi-prefix"] = "pixi-run"
+
+
+class PixiPlugin(RuntimeEnvPlugin):
+    name = "pixi"
+
+    def modify_context(
+        self,
+        uris: list[str],
+        runtime_env: "RuntimeEnv",
+        context: RuntimeEnvContext,
+        logger: logging.Logger,
+    ):    
+        pixi_config = PixiRuntimeEnvConfig(**runtime_env.get("pixi"))        
+
+        # Dictionary of all pixi environments in current folder
+        envs_prefix = {e['name']: e['prefix'] for e in get_pixi_env_list()}
+    
+        if pixi_config.env not in envs_prefix:
+            raise RuntimeEnvSetupError(
+                f"The pixi environment {pixi_config['env']} does not exist."
+            )
+        
+        if pixi_config.execution_method == "pixi-run":
+            context.py_executable = f"pixi run -e {pixi_config['env']} python"
+        elif pixi_config.execution_method == "pixi-prefix":
+            context.py_executable = str(Path(envs_prefix[pixi_config["env"]]) / "bin" / "python")
+        else:
+            raise RuntimeEnvSetupError(
+                f"Unsupported execution method: {pixi_config.execution_method}. "
+                "The supported methods are 'pixi-run' and 'pixi-prefix'."
+            )
+
+
+
