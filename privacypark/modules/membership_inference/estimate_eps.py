@@ -8,7 +8,8 @@ import ray
 import ray.actor
 from tqdm import tqdm
 
-from privacypark import generators, utils
+from privacypark.generators import Provider, generator_config_from_omegaconf
+from privacypark.utils import checkpoint, collect_all, deterministic, load_df, to_iterator
 
 from .utils import (
     blackbox_auc_est_eps,
@@ -45,44 +46,25 @@ class PrivacyEstimator:
         estimate_eps(): Estimates the privacy loss (epsilon) by evaluating the MIA.
         rep(output_rep): Runs the privacy estimation and saves the results to a specified file.
     """
-    def __init__(self, df, count, vuln_record_idx, synth_count, generator, nb_all=100, bins_hist_features=5):
+    def __init__(self, df, count, vuln_record_idx, synth_count, generator_config, nb_all=100, bins_hist_features=5):
         self.df = df
         self.count = count
         self.vuln_record_idx = vuln_record_idx
         self.synth_count = synth_count
-        self.generator = generator
         self.nb_all = nb_all
 
-        if self.df.shape[0] <= self.count:
+        if df.shape[0] <= count:
             raise ValueError("Number of records in the dataset must be greater than the number of reference records.")
         
         self.bins_hist_features = bins_hist_features
         self.histogram_domain = get_histogram_domain(self.df, bins_hist_features)
 
+        self.generator_config = generator_config
+        self.gen_actor_handle = Provider.get_model_from_config(generator_config)
+
 
     def generate_synthetic_data(self, ref: pd.DataFrame):
-        import warnings
-
-        runtime_env = self.generator.get("runtime_env")
-
-        # Use specified Ray runtime environment for the actor (if any)
-        from omegaconf import DictConfig, OmegaConf
-
-        if runtime_env and isinstance(runtime_env, DictConfig):
-            runtime_env = OmegaConf.to_container(runtime_env, resolve=True)
-
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-
-            return generators.generate(
-                self.generator.model,
-                self.synth_count,
-                ref,
-                self.generator.get("model_params"),
-                self.generator.get("fit_params"),
-                self.generator.get("gen_params"),
-                runtime_env
-            )
+        return ray.get(self.gen_actor_handle.fit_and_generate.remote(ref, self.synth_count))
     
     def generate_reference_pairs(self):
         n = self.df.shape[0]
@@ -98,7 +80,7 @@ class PrivacyEstimator:
 
         return ref_0, ref_1
 
-    @utils.deterministic
+    @deterministic
     def generate_training_features(self):
         # Generate reference datasets and extract features
         ref_0, ref_1 = self.generate_reference_pairs()
@@ -127,57 +109,52 @@ class PrivacyEstimator:
 
         return bb_en_auc, emp_eps_approxdp_en
 
-    @utils.checkpoint
-    def rep(self, output_rep, *, _checkpoint=None):
+    @checkpoint(track="output_rep")
+    def rep(self, output_rep):
         bb_en_auc, emp_eps_approxdp_en = self.estimate_eps()
 
         with open(output_rep, "w") as f:
             json.dump({"blackbox_auc": bb_en_auc, "emp_eps_approxdp": emp_eps_approxdp_en}, f)
 
 
-@ray.remote
-class PrivacyEstimatorManager:
+class PrivacyEstimatorFlow:
     def __init__(self, cfg):
         self.cfg = cfg
         self.modcfg = cfg.modules.membership_inference
-
         self.output_path = Path(self.modcfg.output_path) / "estimate_eps"
+        self.orig_count = self.modcfg.orig_count
+        self.synth_count = self.modcfg.synth_count
 
+    def run_single_generator(self, gen_config):
+        log.info(f"Estimating epsilon for generator: {gen_config.name}")
 
-    def run_single_generator(self, name, generator):
-        orig_df = utils.load_df(self.cfg.dataset.filename)
-        count = self.modcfg.orig_count
+        orig_df = load_df(self.cfg.dataset.filename)
 
         nb_vuln_records = self.modcfg.get("vulnerable_records", 1)
-
         vuln_records = select_vulnerable_records(orig_df, nb_records=nb_vuln_records)
 
         futures = []
         for i, vuln_record in enumerate(vuln_records):
             rep_dir = self.output_path / f"rep={i}"
-            output_rep = rep_dir / f"model={name}/result.json"
-
+            output_rep = rep_dir / f"model={gen_config.name}/result.json"
             Path(rep_dir).mkdir(parents=True, exist_ok=True)
 
-            estimator = PrivacyEstimator.remote(orig_df, count, vuln_record, self.modcfg.synth_count, generator)
-            futures.append(estimator.rep.remote(output_rep, _checkpoint=f"{output_rep}.chk"))
+            estimator = PrivacyEstimator.remote(orig_df, self.orig_count, vuln_record, self.synth_count, gen_config)
+            futures.append(estimator.rep.remote(output_rep))
 
-        if not futures:
-            log.info("Skipping membership attack")
-        else:
-            tqdm_desc = f"privacy.membership_inference: Estimating epsilon ({name})"
-            list(tqdm(utils.to_iterator(futures), total=nb_vuln_records, desc=tqdm_desc))
+        tqdm_desc = f"privacy.membership_inference: Estimating epsilon ({gen_config.name})"
+        list(tqdm(to_iterator(futures), total=nb_vuln_records, desc=tqdm_desc))
 
     def run(self):
         for name, generator in self.cfg.generators.items():
-            self.run_single_generator(name, generator)
+            gen_config = generator_config_from_omegaconf(name, generator)
+            self.run_single_generator(gen_config)
 
         results_path = self.output_path / "results.csv"
 
-        utils.collect_all(
+        collect_all(
             self.output_path / "rep={rep}/model={model}/result.json",
             results_path,
             keys={"rep": range(self.cfg.modules.membership_inference.reps),
                   "model": self.cfg.generators.keys()},
-            _checkpoint=results_path.with_suffix(".chk"),
         )

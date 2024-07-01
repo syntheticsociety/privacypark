@@ -1,21 +1,12 @@
-import logging
+from itertools import combinations, product
 from pathlib import Path
-
-from itertools import combinations
-from itertools import product
 
 import numpy as np
 import pandas as pd
 import ray
 
-from privacypark.utils import to_iterator, checkpoint, deterministic
-from tqdm import tqdm
 
-
-log = logging.getLogger(__name__)
-
-
-def generate_all(k: int, df: pd.DataFrame, secret_attr):
+def generate_all(k: int, df: pd.DataFrame, secret_attr: None | str):
     if secret_attr is None:
         k += 1
     elif secret_attr in df:
@@ -38,8 +29,11 @@ def generate_all(k: int, df: pd.DataFrame, secret_attr):
                 queries.append(query)
     return queries
 
+@ray.remote
+def generate_queries(df: Path | pd.DataFrame, k: int, count: int, secret_attr: None | str):
+    if isinstance(df, Path):
+        df = pd.read_csv(df)
 
-def generate(k: int, count: int, df: pd.DataFrame, secret_attr):
     if count == -1:
         return generate_all(k, df, secret_attr)
     if secret_attr is None:
@@ -70,55 +64,3 @@ def generate(k: int, count: int, df: pd.DataFrame, secret_attr):
             query[secret_attr] = secret
             queries.append(query)
     return queries
-
-
-@ray.remote
-@checkpoint
-@deterministic
-def rep_queries(
-    orig_sample_path,
-    queries_output_path,
-    k,
-    count,
-    secret_attr
-):
-    orig_df = pd.read_csv(orig_sample_path)
-    queries = generate(k, count, orig_df, secret_attr)
-
-    # Make sure parent folder exist
-    queries_output_path = Path(queries_output_path)
-    queries_output_path.parent.mkdir(parents=True, exist_ok=True)
-    np.save(queries_output_path, queries)
-
-
-def run(cfg):
-    # Parse configuration
-    secret_attr = cfg.dataset.get("secret_attr")
-    cfg_ai = cfg.modules.attribute_inference
-    k = cfg_ai.queries.k
-    count = cfg_ai.queries.count
-    reps = cfg_ai.reps
-    output_path = Path(cfg.modules.attribute_inference.output_path)
-
-    # Generate queries for all reps
-    futures = []
-    for i in range(reps):
-        sample_path = output_path / f"rep={i}/orig_df.csv"
-        queries_path = output_path / f"rep={i}/queries.npy"
-        checkpoint_path = output_path / f"rep={i}/queries.npy.chk"
-
-        futures.append(
-            rep_queries.remote(
-                sample_path, queries_path, k, count, secret_attr, _checkpoint=checkpoint_path
-            )
-        )
-
-    # Use tqdm to display progress
-    if len(futures) == 0:
-        log.info("Skipping query generation for 'recon' adversary")
-        return
-
-    # Use tqdm to display progress
-    tqdm_desc = "privacy.attribute_inference: generate queries for 'recon' adversary"
-    for _ in tqdm(to_iterator(futures), total=reps, desc=tqdm_desc):
-        pass

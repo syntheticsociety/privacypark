@@ -1,9 +1,9 @@
+from collections.abc import Callable
 import functools
 import inspect
 import itertools
 import json
 import os
-
 from pathlib import Path
 
 import pandas as pd
@@ -17,7 +17,7 @@ def to_iterator(obj_ids):
 
 
 def load_df(df):
-    if isinstance(df, (str, Path)):
+    if isinstance(df, str | Path):
         import pandas
 
         return pandas.read_csv(df)
@@ -25,7 +25,7 @@ def load_df(df):
 
 
 def load_int(i):
-    if isinstance(i, (str, Path)):
+    if isinstance(i, str | Path):
         with open(i) as valuefile:
             return int(valuefile.read())
     return i
@@ -71,44 +71,103 @@ def deterministic(fn):
     # Add the _random_seed and _random_seed_offset arguments to the signature
     sig = inspect.signature(fn)
     params = list(sig.parameters.values())
-    params.append(inspect.Parameter("_random_seed", inspect.Parameter.KEYWORD_ONLY, default=None))
-    params.append(inspect.Parameter("_random_seed_offset", inspect.Parameter.KEYWORD_ONLY, default=0))
+    if "_random_seed" not in sig.parameters:
+        params.append(inspect.Parameter("_random_seed", inspect.Parameter.KEYWORD_ONLY, default=None))
+    if "_random_seed_offset" not in sig.parameters:
+        params.append(inspect.Parameter("_random_seed_offset", inspect.Parameter.KEYWORD_ONLY, default=0))
     decorated.__signature__ = sig.replace(parameters=params)
 
     return decorated
 
 
-def checkpoint(fn=None, checkpoint=None):
+def checkpoint(fn: (Callable | None)=None,
+               *,
+               track: (str | None)=None,
+               checkpoint: (str | Path | None)=None
+    ):
     """
-    Call fn only if the checkpoint does not exist.
+    Prevent redundant function execution by creating a checkpoint file. If the checkpoint file
+    exists, the function is skipped; otherwise, the function runs and the checkpoint file is
+    created.
 
-    An extra argument, _checkpoint, is added to fn.
+    Parameters
+    ----------
+    track : str, optional
+        Function argument that will be “tracked”, in order to generate the
+        checkpoint file name.
+    checkpoint : str or Path, optional
+        The fixed path to the checkpoint file. If not provided, the checkpoint file name will be derived
+        from the `track` argument.
+
+    Examples
+    --------
+    >>> @checkpoint(track='output_path')
+    ... def process_data(output_path):
+    ...     # [Heavy processing]
+    ...     # [Save the results to output_path]
+            pass
     """
 
-    def decorator(fn):
+    def decorator(fn: Callable):
         @functools.wraps(fn)
-        def decorated(*args, _checkpoint, **kwargs):
-            name = _checkpoint or checkpoint
-            if name is None or not os.path.exists(name):
-                fn(*args, **kwargs)
-                if name is not None:
-                    open(name, "w").close()
-        
-        # Add the _checkpoint argument to the signature
-        sig = inspect.signature(fn)
-        params = list(sig.parameters.values())
-        if "_checkpoint" not in sig.parameters:
-            params.append(inspect.Parameter("_checkpoint", inspect.Parameter.KEYWORD_ONLY))
-            decorated.__signature__ = sig.replace(parameters=params)
+        def decorated(*args, **kwargs):
+            _checkpoint = kwargs.pop("_checkpoint", None)
 
-        return decorated
+            if track and _checkpoint:
+                raise ValueError("Cannot specify both 'track' and '_checkpoint' arguments")
+
+            if track and track in kwargs:
+                name = Path(kwargs[track]).with_suffix(".chk")
+            else:
+                name = _checkpoint or checkpoint
+
+            if name is None or not os.path.exists(name):
+                out = fn(*args, **kwargs)
+                if name is not None:
+                    Path(name).touch()
+                return out
+
+        @functools.wraps(fn)
+        async def decorated_async(*args, **kwargs):
+            _checkpoint = kwargs.pop("_checkpoint", None)
+            if track and _checkpoint:
+                raise ValueError("Cannot specify both 'track' and '_checkpoint' arguments")
+
+            if track and track in kwargs:
+                name = Path(kwargs[track]).with_suffix(".chk")
+            else:
+                name = _checkpoint or checkpoint
+
+            if name is None or not os.path.exists(name):
+                out = await fn(*args, **kwargs)
+                if name is not None:
+                    Path(name).touch()
+                return out
+
+        # Add the _checkpoint argument to the signature
+        if track is None:
+            sig = inspect.signature(fn)
+            params = list(sig.parameters.values())
+            if "_checkpoint" not in sig.parameters:
+                params.append(inspect.Parameter("_checkpoint", inspect.Parameter.KEYWORD_ONLY))
+                new_sig = sig.replace(parameters=params)
+                decorated.__signature__ = new_sig
+                decorated_async.__signature__ = new_sig
+                # Workaround for ray/actor.py#L423: methods are unwrapped. Add signature on original fn:
+                fn.__signature__ = sig.replace(parameters=params)
+
+
+        if inspect.iscoroutinefunction(fn):
+            return decorated_async
+        else:
+            return decorated
 
     if fn is None:
         return decorator
     return decorator(fn)
 
 
-@checkpoint
+@checkpoint(track="output_path")
 def collect_all(result_path, output_path, keys):
     """
     Collect all results into a single CSV file.
