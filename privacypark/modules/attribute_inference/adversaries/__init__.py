@@ -26,7 +26,7 @@ def get_adversary(adversary):
 
 
 @ray.remote
-@checkpoint
+@checkpoint(track="results_path")
 @deterministic
 def rep_attack(
     adversary,
@@ -96,7 +96,6 @@ def run_each(name, adversary, use_queries, cfg, desc=None, params=None):
                 secret_attr,
                 params=params,
                 _random_seed_offset=i,
-                _checkpoint=checkpoint_path_rep,
             )
         )
 
@@ -128,5 +127,4 @@ def run(cfg):
         keys={"rep": range(cfg.modules.attribute_inference.reps),
               "generator": cfg.generators.keys(),
               "adversary": cfg.modules.attribute_inference.adversaries.keys()},
-        _checkpoint=results_path.with_suffix(".chk"),
     )

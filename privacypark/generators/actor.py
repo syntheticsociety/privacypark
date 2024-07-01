@@ -37,9 +37,11 @@ class AbstractActor(ABC):
     @deterministic
     @checkpoint(track="output_file_path")
     def fit_and_generate(
-        self, data: Path | pd.DataFrame, count: int, output_file_path: (str | Path | None) = None,
+        self,
+        data: Path | pd.DataFrame,
+        count: int,
+        output_file_path: (str | Path | None) = None,
         _random_seed_offset: int = 0,
-        _checkpoint: str = None,
     ) -> pd.DataFrame | None:
         if isinstance(data, Path):
             data = pd.read_csv(data)
