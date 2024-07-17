@@ -117,6 +117,7 @@ class PrivacyEstimator:
             json.dump({"blackbox_auc": bb_en_auc, "emp_eps_approxdp": emp_eps_approxdp_en}, f)
 
 
+@ray.remote
 class PrivacyEstimatorFlow:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -137,7 +138,7 @@ class PrivacyEstimatorFlow:
         for i, vuln_record in enumerate(vuln_records):
             rep_dir = self.output_path / f"rep={i}"
             output_rep = rep_dir / f"model={gen_config.name}/result.json"
-            Path(rep_dir).mkdir(parents=True, exist_ok=True)
+            output_rep.mkdir(parents=True, exist_ok=True)
 
             estimator = PrivacyEstimator.remote(orig_df, self.orig_count, vuln_record, self.synth_count, gen_config)
             futures.append(estimator.rep.remote(output_rep))

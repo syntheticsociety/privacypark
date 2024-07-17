@@ -1,29 +1,10 @@
 from abc import ABC, abstractmethod
 import warnings
 
-import ray
-
-from privacypark.generators.actor import AbstractActor
-
 from .algo.nondp import IterativeAlgoNonDP
 from .algo.rap_softmax import IterAlgoRAPSoftmax
 from .utils import get_per_round_budget_zCDP
 from .utils.rap_utils import get_model, get_qm, wrap_data
-
-
-@ray.remote
-class RAPActor(AbstractActor):
-    """A Ray actor for generating synthetic data using RAP."""
-
-    def _get_model_cls(self, model_name: str):
-        all_models = {
-            "rap": RAPModel,
-            "rapsoftmax": RAPSoftmaxModel
-        }
-
-        if model_name not in all_models:
-            raise ValueError(f"Model not found: {model_name}")
-        return all_models[model_name]
 
 
 def domain_from_df(df, warn=True):

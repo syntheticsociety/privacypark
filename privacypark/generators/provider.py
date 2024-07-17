@@ -1,10 +1,7 @@
 from dataclasses import dataclass
 from typing import ClassVar
 
-from .builtin import BuiltinActor
-from .rap import RAPActor
-from .sdv import SDVActor
-from .synthcity import SynthCityActor
+from .actor import BuiltinActor, RAPActor, SDVActor, SynthCityActor
 
 
 @dataclass

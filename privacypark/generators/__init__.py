@@ -38,8 +38,6 @@ class GeneratorFlow:
         synth_count = self.cfg.modules.get(module_name).synth_count
         reps = self.cfg.modules.get(module_name).reps
 
-        actor = Provider.get_model_from_config(generator_config)
-
         futures = []
         for i in range(reps):
             # Format input/output path and ensure parent folder exists
@@ -47,17 +45,22 @@ class GeneratorFlow:
             synth_df_rep_path = Path(str(synth_df_path).format(rep=i))
             synth_df_rep_path.parent.mkdir(parents=True, exist_ok=True)
             
-            checkpoint = Path(f"{synth_df_rep_path}.chk")
+            checkpoint = synth_df_rep_path.with_suffix(".chk")
             if checkpoint.exists():
                 continue
 
-            f = asyncio.wrap_future(actor.fit_and_generate.remote(
+            actor = Provider.get_model_from_config(generator_config)
+
+            f = actor.fit_and_generate.remote(
                     sample_df_rep_path,
                     synth_count,
                     output_file_path=synth_df_rep_path,
                     _random_seed_offset=i,
-                ).future())
+                )
             futures.append(f)
+
+        if len(futures) == 0:
+            return
 
         tqdm_desc = f"privacypark.{module_name}: Generate synthetic dataset ({generator_config.name})"
         await tqdm.gather(*futures, desc=tqdm_desc)
@@ -70,13 +73,10 @@ class GeneratorFlow:
         output_path = Path(self.cfg.modules.get(module_name).output_path)
         sample_path = output_path / "rep={rep}/orig_df.csv"
 
-        futures = [
-            self.run_each(
+        for generator_name, generator in self.cfg.generators.items():
+            await self.run_each(
                 module_name,
                 generator_config_from_omegaconf(generator_name, generator),
                 sample_path,
                 output_path / "rep={rep}" / f"model={generator_name}" / "synth_df.csv"
             )
-            for generator_name, generator in self.cfg.generators.items()
-        ]
-        await asyncio.gather(*futures)

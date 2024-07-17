@@ -11,6 +11,9 @@ from ray.exceptions import RuntimeEnvSetupError
 from ray.runtime_env.runtime_env import RuntimeEnv
 
 
+log = logging.getLogger(__name__)
+
+
 def get_pixi_env_list() -> list:
     """
     Get pixi env list.
@@ -28,7 +31,7 @@ def get_pixi_env_list() -> list:
 @dataclass
 class PixiRuntimeEnvConfig:
     env: str
-    execution_method: Literal["pixi-run", "pixi-prefix"] = "pixi-run"
+    execution_method: Literal["pixi-run", "pixi-prefix"] = "pixi-prefix"
 
 
 class PixiPlugin(RuntimeEnvPlugin):
@@ -48,18 +51,18 @@ class PixiPlugin(RuntimeEnvPlugin):
     
         if pixi_config.env not in envs_prefix:
             raise RuntimeEnvSetupError(
-                f"The pixi environment {pixi_config['env']} does not exist."
+                f"The pixi environment {pixi_config.env} does not exist."
             )
         
         if pixi_config.execution_method == "pixi-run":
-            context.py_executable = f"pixi run -e {pixi_config['env']} python"
+            log.info(f"Using `pixi run` to execute Python code in the {pixi_config.env} environment.")
+            context.py_executable = f"pixi run -e {pixi_config.env} python"
         elif pixi_config.execution_method == "pixi-prefix":
-            context.py_executable = str(Path(envs_prefix[pixi_config["env"]]) / "bin" / "python")
+            log.info(f"Using the {pixi_config.env} environment prefix to execute Python code.")
+            context.py_executable = str(Path(envs_prefix[pixi_config.env]) / "bin" / "python")
         else:
             raise RuntimeEnvSetupError(
                 f"Unsupported execution method: {pixi_config.execution_method}. "
                 "The supported methods are 'pixi-run' and 'pixi-prefix'."
             )
-
-
 

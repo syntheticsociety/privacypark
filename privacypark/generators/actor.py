@@ -2,6 +2,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 
 import pandas as pd
+import ray
 
 from privacypark.utils import checkpoint, deterministic
 
@@ -17,14 +18,13 @@ class AbstractActor(ABC):
         self._fit_params = fit_params or {}
         self._gen_params = gen_params or {}
 
-        self._model_cls = self._get_model_cls(model_name)
-
     @abstractmethod
     def _get_model_cls(self, model_name: str):
         pass
 
     def get_model_instance(self):
-        return self._model_cls(**self._model_params)
+        model_cls = self._get_model_cls(self._model_name)
+        return model_cls(**self._model_params)
 
     def fit_model(self, data: pd.DataFrame):
         model = self.get_model_instance()
@@ -56,3 +56,76 @@ class AbstractActor(ABC):
             synth_df.to_csv(output_file_path, index=False)
         else:
             return synth_df
+
+
+@ray.remote(num_cpus=1)
+class BuiltinActor(AbstractActor):
+    """A Ray actor for generating synthetic data using baseline models."""
+
+    def _get_model_cls(self, model_name):
+        from .builtin import HeadModel, ResampleModel, IndHistModel
+
+        all_models = {
+            "head": HeadModel,
+            "resample": ResampleModel,
+            "indhist": IndHistModel,
+        }
+
+        if model_name not in all_models:
+            raise ValueError(f"Model not found: {model_name}")
+        
+        return all_models[model_name]
+
+
+@ray.remote(num_cpus=1)
+class SDVActor(AbstractActor):
+    """A Ray actor for generating synthetic data using SDV (version 1.13)."""
+
+    def __init__(self, model_name, model_params=None, fit_params=None, gen_params=None):        
+        super().__init__(model_name, model_params, fit_params, gen_params)
+        self._gen_params["output_file_path"] = "disable"
+
+    def _get_model_cls(self, model_name):
+        import sdv.single_table
+        
+        return getattr(sdv.single_table, model_name)
+
+    def fit_model(self, data: pd.DataFrame):
+        from sdv.metadata import SingleTableMetadata
+
+        metadata = SingleTableMetadata()
+        metadata.detect_from_dataframe(data)
+        metadata._updated = False  # disable warning to save metadata to disk
+        self._model_params['metadata'] = metadata
+
+        return super().fit_model(data)
+
+
+@ray.remote(num_cpus=1)
+class SynthCityActor(AbstractActor):
+    def _get_model_cls(self, model_name: str):
+        return NotImplemented
+    
+    def get_model_instance(self):
+        from synthcity.plugins import Plugins
+        return Plugins().get(self._model_name, **self._model_params)
+
+    def generate_data(self, model, count: int):
+        return model.generate(count, **self._gen_params).dataframe()
+
+
+@ray.remote(num_cpus=1)
+class RAPActor(AbstractActor):
+    """A Ray actor for generating synthetic data using RAP."""
+
+    def _get_model_cls(self, model_name: str):
+        from .rap import RAPModel, RAPSoftmaxModel
+
+        all_models = {
+            "rap": RAPModel,
+            "rapsoftmax": RAPSoftmaxModel
+        }
+
+        if model_name not in all_models:
+            raise ValueError(f"Model not found: {model_name}")
+        return all_models[model_name]

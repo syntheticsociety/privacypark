@@ -1,46 +1,19 @@
 # privacypark
 
-## Installation
+## Installation (development)
 
 
-To install privacypark, clone the repository and install the dependencies using Poetry (using Python 3.10):
+To install privacypark, clone the repository and install the dependencies using [pixi](https://pixi.sh/latest/) (using Python 3.10):
 
 
 ```bash
 git clone https://github.com/synthetic-society/privacypark.git
 cd privacypark
+pixi install
 ```
 
-1. Create a new conda environment for PrivacyPark:
-    ```bash
-    conda create --name privacypark python=3.10
-    ```
-
-2. Activate the environment and install dependencies using Poetry:
-    ```bash
-    conda activate privacypark
-    poetry install
-
-    ```
-
-## Installation of optional environment for synthcity
-
-If you want to use the synthcity generator, you can install it in a separate conda environment and reference it in the workflow configuration file.
-
-1. Create a new conda environment for SynthCity:
-    ```bash
-    conda create --name env-synthcity python=3.10
-    ```
-
-2. Activate the environment:
-    ```bash
-    conda activate env-synthcity
-    ```
-
-3. Install SynthCity using pip:
-    ```bash
-    pip install synthcity==0.2.10 ray==2.24.0
-    ```
+> [!NOTE]
+> pixi will automatically create separate environments for two packages (sdv and synthcity) that have incompatible dependencies. The environments are called: env-sdv and env-synthcity, and must be specificied in the workflow file below.
 
 
 ## Example workflow (evaluation only)
@@ -88,14 +61,15 @@ generators:
   # Gaussian copula and CTGAN from SDV
   sdv-copula:
     model: sdv:GaussianCopulaSynthesizer
+    runtime_env: {"pixi": {"env": "env-sdv"}}
   sdv-ctgan:
     model: sdv:CTGANSynthesizer
+    runtime_env: {"pixi": {"env": "env-sdv"}}
 
   # PrivBayes from SynthCity
   synthcity-privbayes:
     model: synthcity:privbayes
-    runtime_env:
-      conda: env-synthcity
+    runtime_env: {"pixi": {"env": "env-synthcity"}}
 
 modules:
   evaluation:
@@ -109,7 +83,7 @@ modules:
 ## Run the workflow
 
 ```bash
-poetry run python -m privacypark -c example-workflow/workflow.yaml
+pixi run python -m privacypark -c example-workflow/workflow.yaml
 ```
 
 

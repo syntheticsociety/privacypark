@@ -3,6 +3,7 @@ import json
 import logging
 from pathlib import Path
 
+import ray
 from omegaconf import OmegaConf
 from tqdm.asyncio import tqdm, trange
 
@@ -125,5 +126,6 @@ class MIAFlow:
 def run(cfg):
     MIAFlow(cfg).run()
 
-    pem = PrivacyEstimatorFlow(cfg)
-    pem.run()
+    OmegaConf.resolve(cfg)
+    pem = PrivacyEstimatorFlow.remote(cfg)
+    ray.get(pem.run.remote())
