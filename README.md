@@ -1,10 +1,24 @@
-# privacypark
+**privacypark** is a Python tool for evaluating and comparing different privacy-preserving data generation techniques. It provides a flexible framework for running experiments with various synthetic data generators (in isolation) and evaluation metrics.
 
-## Installation (development)
+## Features
 
+- Support for multiple synthetic data generators (in their own separated Python environment)
+- Customizable evaluation modules
+- Easy-to-use configuration system
+- HPC and parallel processing
 
-To install privacypark, clone the repository and install the dependencies using [pixi](https://pixi.sh/latest/) (using Python 3.10):
+## Prerequisites
 
+Before installing privacypark, ensure you have the following:
+
+- [pixi](https://pixi.sh/latest/) package manager
+- Git
+
+## Installation
+
+### Development installation
+
+To install privacypark for development, follow these steps:
 
 ```bash
 git clone https://github.com/synthetic-society/privacypark.git
@@ -13,19 +27,22 @@ pixi install
 ```
 
 > [!NOTE]
-> pixi will automatically create separate environments for two packages (sdv and synthcity) that have incompatible dependencies. The environments are called: env-sdv and env-synthcity, and must be specificied in the workflow file below.
+> pixi will automatically create separate environments for two packages (sdv and synthcity) that have incompatible dependencies. The environments are called: env-sdv and env-synthcity, and must be specified in the workflow file.
 
+### Production installation
 
-## Example workflow (evaluation only)
+Not yet implemented.
+
+## Usage
 
 Here's a quick example to start using privacypark:
 
-- Create a new directory for your workflow.
-- Add your data files and a configuration file (workflow.yaml) to this directory.
-- Run the workflow
+1. Create a new directory for your workflow.
+2. Add your data files and a configuration file (workflow.yaml) to this directory.
+3. Run the workflow
 
+### Folder structure
 
-Folder structure:
 ```
 example-workflow/
   workflow.yaml
@@ -34,23 +51,50 @@ example-workflow/
     df-domain.json
 ```
 
-Example workflow.yaml configuration:
+### Running a workflow
+
+To run a workflow, use the following command:
+
+```bash
+pixi run python -m privacypark -c example-workflow/workflow.yaml
+```
+
+## Configuration
+
+The `workflow.yaml` file is the main configuration file for privacypark. It consists of several sections:
+
+### Settings
 
 ```yaml
-# Workdir: ${workdir:} points to the directory where the workflow config file is located
-
 settings:
   nprocs: 2
   seed: 12345678
   modules:
     - modules.evaluation
+```
 
+- `nprocs`: Number of processes to use for parallel execution
+- `seed`: Random seed for reproducibility
+- `modules`: List of modules to run
+
+### Dataset
+
+```yaml
 dataset:
   filename: ${workdir:}/data/df.csv
   secret_attr: SECRET-ATTR
   secret_val: 1
   domain: ${workdir:}/data/df-domain.json
+```
 
+- `filename`: Path to the input dataset
+- `secret_attr`: Name of the attribute containing sensitive information
+- `secret_val`: Value of the sensitive attribute to protect
+- `domain`: Path to the domain specification file
+
+### Generators
+
+```yaml
 generators:
   # Built-in resampling generator
   nonprivate:
@@ -71,6 +115,14 @@ generators:
     model: synthcity:privbayes
     runtime_env: {"pixi": {"env": "env-synthcity"}}
 
+  # ... other generators ...
+```
+
+This section defines the evaluation parameters and methods.
+
+### Modules
+
+```yaml
 modules:
   evaluation:
     reps: 1  # number of repetitions
@@ -80,10 +132,32 @@ modules:
     output_path: ${workdir:}/evaluation/
 ```
 
-## Run the workflow
+This section configures the evaluation module settings.
 
-```bash
-pixi run python -m privacypark -c example-workflow/workflow.yaml
-```
+## Troubleshooting
 
+- **Supported OS and libraries:** privacypark has been tested on macOS and GNU/Linux, and currently supports GNU/Linux with CUDA. You may have to modify the dependencies in pyproject.toml in order to make it run in your system. 
+- **Adding new environments:** privacypark uses ray for multiprocessing, which requires each Python/conda/pixi environment to have the same Python version and ray version as the main environment. At the moment, each environment should therefore run Python 3.10 and ray 2.30.0.
 
+## Contributing
+
+We welcome contributions to privacypark! Please follow these steps to contribute:
+
+1. Fork the repository
+2. Create a new branch for your feature or bug fix
+3. Make your changes and commit them with a clear commit message
+4. Push your changes to your fork
+5. Create a pull request to the main repository
+
+For more detailed guidelines, please see our CONTRIBUTING.md file.
+
+## License
+
+privacypark is released under GNU General Public License v3.0. See LICENSE to see the full text. Additional support and details are available for commercial uses.
+
+## Support
+
+If you encounter any issues or have questions about privacypark, please:
+
+- Check the [GitHub Issues](https://github.com/synthetic-society/privacypark/issues) for existing problems or to report a new one.
+- Contact the maintainers at x@y where x=luc.rocher and y=oii.ox.ac.uk for further assistance.
