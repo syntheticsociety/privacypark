@@ -118,20 +118,6 @@ generators:
   # ... other generators ...
 ```
 
-This section defines the evaluation parameters and methods.
-
-### Modules
-
-```yaml
-modules:
-  evaluation:
-    reps: 1  # number of repetitions
-    symlink_orig: false  # symlink the original sample dataset in each synthetic folder (false to copy)
-    orig_count: 1000  # number of samples to use from the original dataset (null to use all)
-    synth_count: 1000  # number of samples to generate (null to use the same as the original dataset)
-    output_path: ${workdir:}/evaluation/
-```
-
 Examples of generators included:
 
 | Module | Generator | Naming | Key parameters |
@@ -154,6 +140,20 @@ Examples of generators included:
 | synthcity | TabDDPM | synthcity:ddpm | |
 | synthcity | Adversarial Random Forests  | synthcity:arfpy | |
 
+
+This section defines the evaluation parameters and methods.
+
+### Modules
+
+```yaml
+modules:
+  evaluation:
+    reps: 1  # number of repetitions
+    symlink_orig: false  # symlink the original sample dataset in each synthetic folder (false to copy)
+    orig_count: 1000  # number of samples to use from the original dataset (null to use all)
+    synth_count: 1000  # number of samples to generate (null to use the same as the original dataset)
+    output_path: ${workdir:}/evaluation/
+```
 
 This section configures the evaluation module settings.
 
