@@ -132,6 +132,29 @@ modules:
     output_path: ${workdir:}/evaluation/
 ```
 
+Examples of generators included:
+
+| Module | Generator | Naming | Key parameters |
+|--------|-----------|--------| ---------------|
+| RAP    | RAP       | rap:rap | |
+| RAP    | RAP-DP    | rap:rapsoftmax | epsilon (fit_params) |
+| SDV    | CTGAN     | sdv:CTGANSynthesizer | |
+| SDV    | Gaussian Copula | sdv:GaussianCopulaSynthesizer | |
+| SDV    | TVAE | sdv:TVAESynthesizer | |
+| SDV    | Copula GAN | sdv:CopulaGANSynthesizer | |
+| synthcity | Bayesian Network (pgmpy) | synthcity:bayesian_network | |
+| synthcity | PrivBayes | synthcity:privbayes | epsilon (model_params) |
+| synthcity | ADS-GAN | synthcity:adsgan | |
+| synthcity | PATE-GAN | synthcity:pategan | |
+| synthcity | DP-GAN | synthcity:dpgan | |
+| synthcity | CTGAN | synthcity:ctgan | |
+| synthcity | TVAE | synthcity:tvae | |
+| synthcity | RTVAE | synthcity:rtvae | |
+| synthcity | GOGGLE | synthcity:goggle | |
+| synthcity | TabDDPM | synthcity:ddpm | |
+| synthcity | Adversarial Random Forests  | synthcity:arfpy | |
+
+
 This section configures the evaluation module settings.
 
 ## Troubleshooting

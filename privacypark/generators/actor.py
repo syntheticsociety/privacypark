@@ -77,7 +77,7 @@ class BuiltinActor(AbstractActor):
         return all_models[model_name]
 
 
-@ray.remote(num_cpus=1)
+@ray.remote(num_cpus=1, num_gpus=.1)
 class SDVActor(AbstractActor):
     """A Ray actor for generating synthetic data using SDV (version 1.13)."""
 
@@ -101,7 +101,7 @@ class SDVActor(AbstractActor):
         return super().fit_model(data)
 
 
-@ray.remote(num_cpus=1)
+@ray.remote(num_cpus=1, num_gpus=.1)
 class SynthCityActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
         return NotImplemented
@@ -114,7 +114,7 @@ class SynthCityActor(AbstractActor):
         return model.generate(count, **self._gen_params).dataframe()
 
 
-@ray.remote(num_cpus=1)
+@ray.remote(num_cpus=1, num_gpus=.1)
 class RAPActor(AbstractActor):
     """A Ray actor for generating synthetic data using RAP."""
 
@@ -129,3 +129,6 @@ class RAPActor(AbstractActor):
         if model_name not in all_models:
             raise ValueError(f"Model not found: {model_name}")
         return all_models[model_name]
+    
+    def generate_data(self, model, count: int):
+        return model.generate(count, **self._gen_params)
