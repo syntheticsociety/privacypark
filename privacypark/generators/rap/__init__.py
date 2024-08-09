@@ -48,7 +48,7 @@ class RAPBase(ABC):
 
 
 class RAPModel(RAPBase):
-    def fit(self, df, T=2000, domain=None, device="cpu"):
+    def fit(self, df, T=2000, domain=None, device="cuda"):
         data, qm, model = self.prepare_model(df, domain, device)
 
         algo = IterativeAlgoNonDP(
@@ -70,7 +70,7 @@ class RAPModel(RAPBase):
 
 
 class RAPSoftmaxModel(RAPBase):
-    def fit(self, df, epsilon, delta=1e-6, T=2000, domain=None, device="mps"):
+    def fit(self, df, epsilon, delta=1e-6, T=2000, domain=None, device="cuda"):
         if isinstance(domain, str):
             import json
 
