@@ -1,9 +1,5 @@
-import asyncio
 import logging
 from pathlib import Path
-
-from omegaconf import OmegaConf
-from tqdm.asyncio import tqdm
 
 from privacypark.generators.provider import GeneratorConfig, Provider
 
@@ -12,6 +8,8 @@ log = logging.getLogger(__name__)
 
 
 def generator_config_from_omegaconf(generator_name, generator):
+    from omegaconf import OmegaConf
+
     generator = OmegaConf.to_container(generator, resolve=True)
     return GeneratorConfig(
         name=generator_name,
@@ -34,6 +32,8 @@ class GeneratorFlow:
         sample_df_path,
         synth_df_path
     ):
+        from tqdm.asyncio import tqdm
+
         # Module parameters
         synth_count = self.cfg.modules.get(module_name).synth_count
         reps = self.cfg.modules.get(module_name).reps
@@ -44,7 +44,7 @@ class GeneratorFlow:
             sample_df_rep_path = Path(str(sample_df_path).format(rep=i))
             synth_df_rep_path = Path(str(synth_df_path).format(rep=i))
             synth_df_rep_path.parent.mkdir(parents=True, exist_ok=True)
-            
+
             checkpoint = synth_df_rep_path.with_suffix(".chk")
             if checkpoint.exists():
                 continue

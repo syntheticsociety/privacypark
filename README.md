@@ -23,7 +23,7 @@ To install privacypark for development, follow these steps:
 ```bash
 git clone https://github.com/synthetic-society/privacypark.git
 cd privacypark
-pixi install
+pixi install --all
 ```
 
 > [!NOTE]
@@ -160,7 +160,7 @@ This section configures the evaluation module settings.
 ## Troubleshooting
 
 - **Supported OS and libraries:** privacypark has been tested on macOS and GNU/Linux, and currently supports GNU/Linux with CUDA. You may have to modify the dependencies in pyproject.toml in order to make it run in your system. 
-- **Adding new environments:** privacypark uses ray for multiprocessing, which requires each Python/conda/pixi environment to have the same Python version and ray version as the main environment. At the moment, each environment should therefore run Python 3.10 and ray 2.30.0.
+- **Adding new environments:** privacypark uses ray for multiprocessing, which requires each Python/conda/pixi environment to have the same Python version and ray version as the main environment. At the moment, each environment should therefore run Python 3.10 and ray 2.40.0.
 
 ## Contributing
 

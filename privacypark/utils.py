@@ -3,7 +3,6 @@ import functools
 import inspect
 import itertools
 import json
-import os
 from pathlib import Path
 
 import pandas as pd
@@ -19,7 +18,6 @@ def to_iterator(obj_ids):
 def load_df(df):
     if isinstance(df, str | Path):
         import pandas
-
         return pandas.read_csv(df)
     return df
 
@@ -45,7 +43,7 @@ def seed_random(seed):
     import torch.random
 
     random.seed(seed)
-    numpy.random.seed(seed)
+    numpy.random.default_rng(seed)
     torch.random.manual_seed(seed)
 
 
@@ -67,7 +65,7 @@ def deterministic(fn):
         if _random_seed:
             seed_random(_random_seed + _random_seed_offset)
         return fn(*args, **kwargs)
-    
+
     # Add the _random_seed and _random_seed_offset arguments to the signature
     sig = inspect.signature(fn)
     params = list(sig.parameters.values())
@@ -114,35 +112,33 @@ def checkpoint(fn: (Callable | None)=None,
             _checkpoint = kwargs.pop("_checkpoint", None)
 
             if track and _checkpoint:
-                raise ValueError("Cannot specify both 'track' and '_checkpoint' arguments")
+                msg = "Cannot specify both 'track' and '_checkpoint' arguments"
+                raise ValueError(msg)
 
-            if track and track in kwargs:
-                name = Path(kwargs[track]).with_suffix(".chk")
-            else:
-                name = _checkpoint or checkpoint
+            name = Path(kwargs[track]).with_suffix(".chk") if track and track in kwargs else _checkpoint or checkpoint
 
-            if name is None or not os.path.exists(name):
+            if name is None or not Path.exists(name):
                 out = fn(*args, **kwargs)
                 if name is not None:
                     Path(name).touch()
                 return out
+            return None
 
         @functools.wraps(fn)
         async def decorated_async(*args, **kwargs):
             _checkpoint = kwargs.pop("_checkpoint", None)
             if track and _checkpoint:
-                raise ValueError("Cannot specify both 'track' and '_checkpoint' arguments")
+                msg = "Cannot specify both 'track' and '_checkpoint' arguments"
+                raise ValueError(msg)
 
-            if track and track in kwargs:
-                name = Path(kwargs[track]).with_suffix(".chk")
-            else:
-                name = _checkpoint or checkpoint
+            name = Path(kwargs[track]).with_suffix(".chk") if track and track in kwargs else _checkpoint or checkpoint
 
-            if name is None or not os.path.exists(name):
+            if name is None or not Path.exists(name):
                 out = await fn(*args, **kwargs)
                 if name is not None:
                     Path(name).touch()
                 return out
+            return None
 
         # Add the _checkpoint argument to the signature
         if track is None:
@@ -159,8 +155,7 @@ def checkpoint(fn: (Callable | None)=None,
 
         if inspect.iscoroutinefunction(fn):
             return decorated_async
-        else:
-            return decorated
+        return decorated
 
     if fn is None:
         return decorator
@@ -181,7 +176,7 @@ def collect_all(result_path, output_path, keys):
         collect_all("results/{generator}.json", "results.csv", keys={"generator": ["generator1", "generator2"]})
     """
     results = []
-    
+
     # Generate all combinations of the keys' values
     all_keys_names = list(keys.keys())
     for j, combination in enumerate(itertools.product(*keys.values())):
@@ -190,10 +185,9 @@ def collect_all(result_path, output_path, keys):
 
         with open(str(result_path).format(**mapping)) as f:
             result = json.load(f)
-            
-        df = pd.DataFrame(result, index=[j])
-        df[all_keys_names] = combination  # Add the keys as extra columns
 
-        results.append(df)
+        df_result = pd.DataFrame(result, index=[j])
+        df_result[all_keys_names] = combination  # Add the keys as extra columns
+        results.append(df_result)
 
     pd.concat(results, ignore_index=True).to_csv(output_path, index=False)

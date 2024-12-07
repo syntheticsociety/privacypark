@@ -24,8 +24,7 @@ def get_pixi_env_list() -> list:
         raise ValueError("Could not find pixi executable.") from err
 
     _, stdout, _ = exec_cmd(["pixi", "info", "--json"])
-    envs = json.loads(stdout)["environments_info"]
-    return envs
+    return json.loads(stdout)["environments_info"]
 
 
 @dataclass
@@ -43,26 +42,25 @@ class PixiPlugin(RuntimeEnvPlugin):
         runtime_env: "RuntimeEnv",
         context: RuntimeEnvContext,
         logger: logging.Logger,
-    ):    
-        pixi_config = PixiRuntimeEnvConfig(**runtime_env.get("pixi"))        
+    ):
+        pixi_config = PixiRuntimeEnvConfig(**runtime_env.get("pixi"))
 
         # Dictionary of all pixi environments in current folder
-        envs_prefix = {e['name']: e['prefix'] for e in get_pixi_env_list()}
-    
+        envs_prefix = {e["name"]: e["prefix"] for e in get_pixi_env_list()}
+
         if pixi_config.env not in envs_prefix:
-            raise RuntimeEnvSetupError(
-                f"The pixi environment {pixi_config.env} does not exist."
-            )
-        
+            msg = f"The pixi environment {pixi_config.env} does not exist."
+            raise RuntimeEnvSetupError(msg)
+
         if pixi_config.execution_method == "pixi-run":
             log.info(f"Using `pixi run` to execute Python code in the {pixi_config.env} environment.")
-            context.py_executable = f"pixi run -e {pixi_config.env} python"
+            context.py_executable = f"pixi run --frozen --no-progress --force-activate -e {pixi_config.env} python"
         elif pixi_config.execution_method == "pixi-prefix":
             log.info(f"Using the {pixi_config.env} environment prefix to execute Python code.")
             context.py_executable = str(Path(envs_prefix[pixi_config.env]) / "bin" / "python")
         else:
-            raise RuntimeEnvSetupError(
+            msg = (
                 f"Unsupported execution method: {pixi_config.execution_method}. "
                 "The supported methods are 'pixi-run' and 'pixi-prefix'."
             )
-
+            raise RuntimeEnvSetupError(msg)

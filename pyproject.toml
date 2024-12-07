@@ -1,8 +1,20 @@
 [project]
 name = "privacypark"
 version = "0.1.0"
-authors = [{name = "Luc Rocher", email = "luc@rocher.lc"}]
+description = "A Python package for privacy-preserving data generation and analysis"
+readme = "README.md"
 requires-python = ">= 3.10,<3.11"
+license = {text = "GPL-3.0-or-later"}
+keywords = ["privacy", "data-generation", "synthetic-data"]
+authors = [{name = "Luc Rocher", email = "luc@rocher.lc"}]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Topic :: Scientific/Engineering",
+]
 
 [build-system]
 requires = ["hatchling", "setuptools", "wheel"]
@@ -17,7 +29,7 @@ conda-pypi-map = { "conda-forge" = "https://raw.githubusercontent.com/prefix-dev
 privacypark = { path = ".", editable = true }
 gurobipy = "*"
 privacy-estimates = "*"
-ray = {version = "==2.30.0", extras = ["default"]}
+ray = {version = "==2.40.0", extras = ["default"]}
 
 [tool.pixi.tasks]
 
@@ -39,71 +51,68 @@ cuda = {version = "12.1.*", channel="nvidia"}
 pytorch-cuda = {version = "12.1.*", channel="pytorch"}
 libnvjitlink = {version = "*", channel="nvidia"}
 
-################
-# Environments #
-################
-
 [tool.pixi.environments]
 env-synthcity = {features = ["feat-synthcity"], no-default-feature = true, solve-group = "grp-synthcity"}
 env-sdv = {features = ["feat-sdv"], no-default-feature = false}
-
-
-######################################
-# Features for synthcity and sdv #
-######################################
+env-dpart = {features = ["feat-dpart"], no-default-feature = true, solve-group = "grp-dpart"}
 
 [tool.pixi.feature.feat-synthcity.dependencies]
 python = "==3.10.0"
-pytorch = {version = "<2", channel="pytorch"}
-grpcio = "*"
-networkx = "<3"
-libxcrypt = ">=4.4.36,<4.5"
+pytorch = {version = ">=2.1,<2.3", channel="pytorch"}
+torchvision = {version = "*", channel="pytorch"}
+numpy = ">=1.20,<2.0"
+networkx = ">2.0,<3.0"
 omegaconf = ">=2.3.0,<2.4"
-numpy = "<1.24"
-scipy = "<1.14"
-scikit-learn = ">=1.5.0,<1.6"
-setuptools = "*"
-xgboost = "<2"
 
 [tool.pixi.feature.feat-synthcity]
 target.linux-64.dependencies = {cuda = {version = "11.7.*", channel="nvidia"}, pytorch-cuda = {version = "11.7.*", channel="pytorch"}, mkl = "<2024.1"}
-pypi-dependencies = {ray = "==2.30.0", synthcity= "==0.2.10", privacypark = {path = ".", editable = true}}
+pypi-dependencies = {ray = "==2.40.0", synthcity= "==0.2.11", privacypark = {path = ".", editable = true}}
 
 [tool.pixi.feature.feat-sdv]
 dependencies = {grpcio = "*", pandas = "*"}
-pypi-dependencies = {sdv = ">=1.13.1,<1.14"}
+pypi-dependencies = {sdv = ">=1.17.2,<1.18"}
 
+[tool.pixi.feature.feat-dpart.dependencies]
+python = "==3.10.0"
+numpy = "==1.22.3"
+pandas = "==1.4.2"
+scikit-learn = "==1.0.2"
+diffprivlib = "==0.5.1"
+omegaconf = ">=2.3.0,<2.4"
+tqdm = ">=4.66.4,<4.67"
 
-###############################
-# Code formatting and linting #
-###############################
+[tool.pixi.feature.feat-dpart]
+pypi-dependencies = {ray = "==2.40.0", dpart = ">=0.1.2,<0.2", privacypark = {path = ".", editable = true}}
 
 [tool.black]
-line-length = 99
+line-length = 120
 
 [tool.ruff]
-line-length = 99
+line-length = 120
 target-version = "py310"
 src = ["privacypark", "tests"]
 
-[tool.ruff.lint]
-unfixable = [
-    "ERA", # do not autoremove commented out code
-    "N806", # do not enforce camelCase (for ML "X, y", etc.)
+select = ["ALL"]
+ignore = [
+    "ANN",  # flake8-annotations
+    "EXE",  # flake8-executable
+    "TID",  # flake8-tidy-imports
+    "C90",  # mccabe complexity
+    "COM",  # flake8-commas
+    "ERA",  # do not autoremove commented out code
+    "N806", # do not enforce camelCase (for ML variables like X, y)
+    "D",    # flake8-docstrings
 ]
 extend-select = [
-    "B",   # flake8-bugbear
-    "C4",  # flake8-comprehensions
-    "ERA", # flake8-eradicate/eradicate
-    "I",   # isort
-    "N",   # pep8-naming
-    "PIE", # flake8-pie
-    "PGH", # pygrep
-    "RUF", # ruff checks
-    "SIM", # flake8-simplify
-    "TCH", # flake8-type-checking
-    "TID", # flake8-tidy-imports
-    "UP",  # pyupgrade
+    "B",    # flake8-bugbear
+    "C4",   # flake8-comprehensions
+    "I",    # isort
+    "N",    # pep8-naming
+    "PIE",  # flake8-pie
+    "PGH",  # pygrep
+    "RUF",  # ruff checks
+    "SIM",  # flake8-simplify
+    "UP",   # pyupgrade
 ]
 
 [tool.ruff.lint.pydocstyle]
@@ -117,11 +126,15 @@ lines-after-imports = 2
 known-first-party = ["privacypark", "syntheval"]
 known-local-folder = ["privacypark", "syntheval"]
 
-[tool.mypy]
-ignore_missing_imports = true
-enable_error_code = [
-  "ignore-without-code",
-  "redundant-expr",
-  "truthy-bool",
+
+[tool.pytest.ini_options]
+minversion = "6.0"
+addopts = "-ra -q --doctest-modules"
+testpaths = [
+    "tests",
 ]
-strict = true
+python_files = ["test_*.py", "*_test.py"]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+    "ignore::UserWarning",
+]

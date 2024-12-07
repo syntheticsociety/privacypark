@@ -27,7 +27,7 @@ class HeadModel:
 
     def sample(self, count):
         if count > len(self._df):
-            max_msg = f"({len(self._df)} rows max)"
-            raise ValueError(f"Cannot generate {count} rows {max_msg}")
+            msg = f"Cannot generate {count} rows ({len(self._df)} rows max)"
+            raise ValueError(msg)
         return self._df.head(count)
 

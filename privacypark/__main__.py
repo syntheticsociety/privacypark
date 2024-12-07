@@ -21,9 +21,9 @@ def main(config):
     OmegaConf.register_new_resolver("workdir", lambda: config.parent)
 
     cfg = OmegaConf.load(config)
-    
+
     # Add custom resolver for pixi plugin
-    os.environ['RAY_RUNTIME_ENV_PLUGINS'] = '[{"class": "privacypark.ray_plugins.pixi:PixiPlugin"}]'
+    os.environ["RAY_RUNTIME_ENV_PLUGINS"] = '[{"class": "privacypark.ray_plugins.pixi:PixiPlugin"}]'
 
     ray.init(ignore_reinit_error=True, log_to_driver=False)
     run_workflow(cfg)
