@@ -3,13 +3,13 @@ import json
 import logging
 from pathlib import Path
 
-import ray
 from omegaconf import OmegaConf
-from tqdm.asyncio import tqdm, trange
+import ray
+from tqdm import trange
+from tqdm.asyncio import tqdm
 
 from privacypark.generators import GeneratorFlow, generator_config_from_omegaconf
-from privacypark.generators.provider import Provider
-from privacypark.utils import checkpoint, collect_all, deterministic, load_df, load_int, save_int
+from privacypark.utils import checkpoint, collect_all, deterministic, load_df, load_int, save_int, to_iterator
 
 from .attack import MIAAttack
 from .estimate_eps import PrivacyEstimatorFlow
@@ -35,24 +35,25 @@ class MIAFlow:
 
     @checkpoint(track="output_path")
     @deterministic
-    def rep_prepare(self, output_path):
-        orig_df = self.cfg.dataset.filename
+    def rep_prepare(self, orig_df, output_path: Path):
         count = self.cfg.modules.membership_inference.orig_count
         ref_count = self.cfg.modules.membership_inference.ref_count
         disjoint_ref = self.cfg.modules.membership_inference.get("disjoint_ref", False)
 
-        df, ref, user, user_included = prepare(load_df(orig_df), count, ref_count, disjoint_ref)
+        df, ref, user, user_included = prepare(orig_df, count, ref_count, disjoint_ref)
+
+        output_path.mkdir(parents=True, exist_ok=True)
         df.to_csv(output_path / "orig_df.csv", index=False)
         ref.to_csv(output_path / "ref_df.csv", index=False)
         user.to_csv(output_path / "user.csv", index=False)
         save_int(output_path / "answer.txt", user_included)
 
     def run_prepare(self):
+        orig_df = load_df(self.cfg.dataset.filename)
+
         tqdm_desc = "privacy.attribute_inference: Prepare dataset for experiments"
         for i in trange(self.reps, desc=tqdm_desc):
-            output_dir_rep = self.output_path / f"rep={i}"
-            output_dir_rep.mkdir(parents=True, exist_ok=True)
-            self.rep_prepare(output_dir_rep, _random_seed_offset=i)
+            self.rep_prepare(orig_df, self.output_path / f"rep={i}")
 
     # Run membership inference attacks
 
@@ -62,23 +63,21 @@ class MIAFlow:
         ref,
         ans,
         synth,
-        gen_actor_handle,
+        gen_config,
         user,
-        output,
+        output: Path,
     ):
-        mia_attack = MIAAttack(ref, self.synth_count, self.training_iterations, gen_actor_handle, user)
+        mia_attack = MIAAttack(ref, self.synth_count, self.training_iterations, gen_config, user)
         bit, score = await mia_attack.attack(synth, self.classifier)
 
         ans = load_int(ans)
         result = {"secret": ans, "bit": int(bit), "score": float(score)}
-        
-        with open(output, "w") as f:
-            json.dump(result, f)
+
+        output.write_text(json.dumps(result))
 
 
     async def run_each_attack(self, name, generator):
         gen_config = generator_config_from_omegaconf(name, generator)
-        gen_actor_handle = Provider.get_model_from_config(gen_config)
 
         futures = []
         for i in range(self.reps):
@@ -93,7 +92,7 @@ class MIAFlow:
                     ref=rep_dir / "ref_df.csv",
                     ans=rep_dir / "answer.txt",
                     synth=rep_dir / f"model={name}/synth_df.csv",
-                    gen_actor_handle=gen_actor_handle,
+                    gen_config=gen_config,
                     user=rep_dir / "user.csv",
                     output=output_rep,
                 )
@@ -104,8 +103,9 @@ class MIAFlow:
 
 
     def run_attack(self):
-        asyncio.run(GeneratorFlow(self.cfg).run("membership_inference"))  # TODO: is that actually needed?
+        asyncio.run(GeneratorFlow(self.cfg).run("membership_inference"))
 
+        # Run in sequence at present:
         for name, generator in self.cfg.generators.items():
             asyncio.run(self.run_each_attack(name, generator))
 
@@ -127,5 +127,4 @@ def run(cfg):
     MIAFlow(cfg).run()
 
     OmegaConf.resolve(cfg)
-    pem = PrivacyEstimatorFlow.remote(cfg)
-    ray.get(pem.run.remote())
+    # PrivacyEstimatorFlow(cfg).run()

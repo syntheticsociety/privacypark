@@ -139,6 +139,12 @@ Examples of generators included:
 | synthcity | GOGGLE | synthcity:goggle | |
 | synthcity | TabDDPM | synthcity:ddpm | |
 | synthcity | Adversarial Random Forests  | synthcity:arfpy | |
+| Private PGM | AIM | ppgm:aim | epsilon, delta (model_params) |
+| Private PGM | MST | ppgm:mst | epsilon, delta (model_params) |
+| dpart | privbayes | dpart:privbayes | epsilon (model_params) |
+| dpart | synthpop | dpart:synthpop | epsilon (model_params) |
+| dpart | independent | dpart:independent | |
+| CTAB-GAN | CTAB-GAN+ DP | ctabgan:ctabganplusdp | clip_coeff, sigma (model_params) |
 
 
 This section defines the evaluation parameters and methods.

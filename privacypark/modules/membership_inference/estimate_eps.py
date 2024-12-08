@@ -55,7 +55,7 @@ class PrivacyEstimator:
 
         if df.shape[0] <= count:
             raise ValueError("Number of records in the dataset must be greater than the number of reference records.")
-        
+
         self.bins_hist_features = bins_hist_features
         self.histogram_domain = get_histogram_domain(self.df, bins_hist_features)
 
@@ -65,7 +65,7 @@ class PrivacyEstimator:
 
     def generate_synthetic_data(self, ref: pd.DataFrame):
         return ray.get(self.gen_actor_handle.fit_and_generate.remote(ref, self.synth_count))
-    
+
     def generate_reference_pairs(self):
         n = self.df.shape[0]
 
@@ -110,14 +110,12 @@ class PrivacyEstimator:
         return bb_en_auc, emp_eps_approxdp_en
 
     @checkpoint(track="output_rep")
-    def rep(self, output_rep):
+    def rep(self, output_rep: Path):
         bb_en_auc, emp_eps_approxdp_en = self.estimate_eps()
 
-        with open(output_rep, "w") as f:
-            json.dump({"blackbox_auc": bb_en_auc, "emp_eps_approxdp": emp_eps_approxdp_en}, f)
+        output_rep.write_text(json.dumps({"blackbox_auc": bb_en_auc, "emp_eps_approxdp": emp_eps_approxdp_en}))
 
 
-@ray.remote
 class PrivacyEstimatorFlow:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -126,19 +124,29 @@ class PrivacyEstimatorFlow:
         self.orig_count = self.modcfg.orig_count
         self.synth_count = self.modcfg.synth_count
 
+    @checkpoint(track="vuln_records_path")
+    @deterministic
+    def select_records(self, orig_df, vuln_records_path):
+        if vuln_records_path.exists():
+            return json.loads(vuln_records_path.read_text())
+
+        nb_vuln_records = self.modcfg.get("vulnerable_records", 1)
+        vuln_records = select_vulnerable_records(orig_df, nb_records=nb_vuln_records)
+        vuln_records_path.write_text(json.dumps(vuln_records))
+        return vuln_records
+
     def run_single_generator(self, gen_config):
         log.info(f"Estimating epsilon for generator: {gen_config.name}")
 
         orig_df = load_df(self.cfg.dataset.filename)
-
-        nb_vuln_records = self.modcfg.get("vulnerable_records", 1)
-        vuln_records = select_vulnerable_records(orig_df, nb_records=nb_vuln_records)
+        vuln_records_path = self.output_path / "vulnerable_records.json"
+        vuln_records = self.select_records(orig_df, vuln_records_path)
 
         futures = []
         for i, vuln_record in enumerate(vuln_records):
-            rep_dir = self.output_path / f"rep={i}"
-            output_rep = rep_dir / f"model={gen_config.name}/result.json"
-            output_rep.mkdir(parents=True, exist_ok=True)
+            output_rep_model = self.output_path / f"rep={i}" / f"model={gen_config.name}"
+            output_rep = output_rep_model / "result.json"
+            output_rep_model.mkdir(parents=True, exist_ok=True)
 
             estimator = PrivacyEstimator.remote(orig_df, self.orig_count, vuln_record, self.synth_count, gen_config)
             futures.append(estimator.rep.remote(output_rep))
@@ -156,6 +164,6 @@ class PrivacyEstimatorFlow:
         collect_all(
             self.output_path / "rep={rep}/model={model}/result.json",
             results_path,
-            keys={"rep": range(self.cfg.modules.membership_inference.reps),
+            keys={"rep": range(self.modcfg.get("vulnerable_records", 1)),
                   "model": self.cfg.generators.keys()},
         )
