@@ -156,3 +156,34 @@ class RAPActor(AbstractActor):
 
     def generate_data(self, model, count: int):
         return model.generate(count, **self._gen_params)
+
+
+@ray.remote(num_cpus=1, num_gpus=.1)
+class CTABGANActor(AbstractActor):
+    def _get_model_cls(self, model_name: str):
+        from privacypark.generators.ctab_gan_plus_dp import CTABGANSynthesizer
+
+        if model_name != "ctabganplusdp":
+            raise ModelNotFoundError(model_name)
+
+        return CTABGANSynthesizer
+
+    def fit_model(self, data: pd.DataFrame):
+        model = self.get_model_instance()
+        model.fit(data, categorical=list(range(data.shape[1])))
+        return model
+
+
+@ray.remote(num_cpus=1, num_gpus=.1)
+class PrivatePGMActor(AbstractActor):
+    def _get_model_cls(self, model_name: str):
+        from privacypark.generators.privatepgm import AIMModel, MSTModel
+
+        models = {
+            "aim": AIMModel,
+            "mst": MSTModel
+        }
+
+        if model_name not in models:
+            raise ModelNotFoundError(model_name)
+        return models[model_name]

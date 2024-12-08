@@ -9,7 +9,7 @@ from privacypark.utils import checkpoint, deterministic, load_df
 
 
 log = logging.getLogger(__name__)
-    
+
 
 class EvaluationFlow:
     def __init__(self, cfg):
@@ -25,7 +25,7 @@ class EvaluationFlow:
 
         if self.symlink_original and self.original_count is not None:
             raise ValueError("Cannot create a symlink and sample the dataset at the same time.")
-        
+
         self.loop = asyncio.get_event_loop()
 
     @checkpoint(track="sample_df_path")
@@ -42,10 +42,10 @@ class EvaluationFlow:
             df = load_df(self.original_df)
             if self.original_count > len(df):
                 raise ValueError(f"Impossible to sample {self.original_count}) records from an original dataset of {len(df)} record(s).")
-            
+
             original_df = df.sample(n=self.original_count, replace=False)
             original_df.to_csv(sample_df_path, index=False)
-    
+
     async def prepare_loop(self):
         async def _prep(i):
             output_dir_rep = self.output_path / f"rep={i}"
@@ -59,7 +59,7 @@ class EvaluationFlow:
     def run(self):
         # Prepare the original dataset
         self.loop.run_until_complete(self.prepare_loop())
-        
+
         # Generate a synthetic dataset for each repetion, model, etc.
         asyncio.run(GeneratorFlow(self.cfg).run("evaluation"))
 
