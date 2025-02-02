@@ -18,7 +18,7 @@ classifiers = [
 dependencies = ["pytest>=8.3.4,<9", "pytest-xdist[psutil]", "pytest-cov>=6.0.0,<7"]
 
 [build-system]
-requires = ["hatchling", "setuptools", "wheel"]
+requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.pixi.project]
@@ -62,14 +62,14 @@ env-privatepgm = {features = ["feat-privatepgm"], no-default-feature = true, sol
 
 [tool.pixi.feature.feat-synthcity.dependencies]
 python = "==3.10.0"
-pytorch = {version = ">=2.1,<2.3", channel="pytorch"}
-torchvision = {version = "*", channel="pytorch"}
+pytorch = {version = "==2.2.2", channel="pytorch"}
+torchvision = {version = "==0.17.2", channel="pytorch"}
 numpy = ">=1.20,<2.0"
 networkx = ">2.0,<3.0"
 omegaconf = ">=2.3.0,<2.4"
 
 [tool.pixi.feature.feat-synthcity]
-target.linux-64.dependencies = {cuda = {version = "11.7.*", channel="nvidia"}, pytorch-cuda = {version = "11.7.*", channel="pytorch"}, mkl = "<2024.1"}
+target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "<2024.1"}
 pypi-dependencies = {ray = "==2.40.0", synthcity= "==0.2.11", privacypark = {path = ".", editable = true}}
 
 [tool.pixi.feature.feat-sdv]
@@ -88,27 +88,16 @@ tqdm = ">=4.66.4,<4.67"
 [tool.pixi.feature.feat-dpart]
 pypi-dependencies = {ray = "==2.40.0", dpart = ">=0.1.2,<0.2", privacypark = {path = ".", editable = true}}
 
-# [tool.pixi.feature.feat-tablediffusion.pypi-dependencies]
-# tablediffusion = {git="https://github.com/gianlucatruda/TableDiffusion.git"}
-# ray = "==2.40.0"
-# privacypark = {path = ".", editable = true}
-
-# [tool.pixi.feature.feat-tablediffusion.dependencies]
-# python = "==3.10.0"
-# omegaconf = ">=2.3.0,<2.4"
-# tqdm = ">=4.66.4,<4.67"
-
 [tool.pixi.feature.feat-ctabgan]
-target.linux-64.dependencies = {cuda = {version = "11.7.*", channel="nvidia"}, pytorch-cuda = {version = "11.7.*", channel="pytorch"}, mkl = "<2024.1"}
+target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "*"}
 pypi-dependencies = {ray = "==2.40.0", privacypark = {path = ".", editable = true}}
 
 [tool.pixi.feature.feat-ctabgan.dependencies]
 python = "==3.10.0"
-numpy = ">=1.20,<2"
-# pytorch = {version=">=1.9.1,<2", channel="pytorch"}
-pytorch = {version = ">=2.1,<2.3", channel="pytorch"}
-pandas = ">=1.2.4,<1.5"
-scikit-learn = ">=1.2.0,<1.5"
+numpy = "<2"
+pytorch = {version = "==2.1.0", channel="pytorch"}
+pandas = "*"
+scikit-learn = "*"
 scipy = "*"
 tqdm = "*"
 
