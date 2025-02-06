@@ -25,15 +25,29 @@ def sample_data() -> pd.DataFrame:
         pd.DataFrame: Sample data with random integer columns.
     """
     np.random.seed(42)  # Ensure reproducibility
-    return pd.DataFrame(
-        {
-            "a": np.random.randint(0, 10, size=100),
-            "b": np.random.randint(0, 10, size=100),
-            "c": np.random.randint(0, 10, size=100),
-            "d": np.random.randint(0, 10, size=100),
-        }
-    )
+    return pd.DataFrame({
+        "a": np.random.randint(0, 10, size=100),
+        "b": np.random.randint(0, 10, size=100),
+        "c": np.random.randint(0, 10, size=100),
+        "d": np.random.randint(0, 10, size=100),
+    })
 
+
+@pytest.fixture(scope="class")
+def sample_domain() -> dict:
+    """Generate sample domain configuration for testing.
+
+    Returns:
+        dict: Domain configuration for the sample data.
+    """
+    return {
+        "features": {
+            "a": "continuous",
+            "b": "ordinal",
+            "c": "nominal",
+            "d": "ordinal",
+        }
+    }
 
 
 class AbstractActorTest(ABC):

@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from pathlib import Path
+import warnings
 
 import pandas as pd
 import ray
@@ -27,8 +28,10 @@ class AbstractActor(ABC):
     def _get_model_cls(self, model_name: str):
         pass
 
-    def get_model_instance(self):
+    def get_model_instance(self, **kwargs):
         model_cls = self._get_model_cls(self._model_name)
+        p = self._model_params.copy()
+        p.update(kwargs)
         return model_cls(**self._model_params)
 
     def fit_model(self, data: pd.DataFrame):
@@ -44,9 +47,8 @@ class AbstractActor(ABC):
     def fit_and_generate(
         self,
         data: Path | pd.DataFrame,
-        count: int,
-        output_file_path: (str | Path | None) = None,
-        _random_seed_offset: int = 0,
+        count: int | None = None,
+        output_file_path: (str | Path | None) = None
     ) -> pd.DataFrame | None:
         if isinstance(data, Path):
             data = pd.read_csv(data)
@@ -133,7 +135,36 @@ class DPartActor(AbstractActor):
             raise ModelNotFoundError(model_name)
         return models[model_name]
 
+    def get_bounds(self, data: pd.DataFrame):
+        bounds = {}
+        for col in data.columns:
+            if col.startswith("minmaxscaler"):
+                bounds[col] = {"min": 0, "max": 1}  # MinMaxScaler default range
+            elif col.startswith("onehotencoder"):
+                bounds[col] = {"categories": [0, 1]}
+            elif col.startswith("ordinalencoder") or data[col].dtype == "object":
+                bounds[col] = {"categories": data[col].unique().tolist()}
+            elif data[col].dtype.name == "category":
+                bounds[col] = {"categories": data[col].cat.categories.tolist()}
+            elif data[col].dtype.name == "bool":
+                bounds[col] = {"categories": [False, True]}
+            else:
+                bounds[col] = {"min": data[col].min(), "max": data[col].max()}
+        return bounds
+
+    def fit_model(self, data: pd.DataFrame):
+        model = self.get_model_instance(bounds=self.get_bounds(data))
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            model.fit(data)
+        return model
+
     def generate_data(self, model, count: int):
+        if not isinstance(count, int):
+            msg = f"'count' must be an integer, but got {count!r} (type: {type(count).__name__})."
+            raise TypeError(msg)
+
         return model.sample(count)
 
 

@@ -30,7 +30,7 @@ conda-pypi-map = { "conda-forge" = "https://raw.githubusercontent.com/prefix-dev
 privacypark = { path = ".", editable = true }
 gurobipy = "*"
 privacy-estimates = "*"
-ray = {version = "==2.40.0", extras = ["default"]}
+ray = {version = "==2.41.0", extras = ["default"]}
 
 [tool.pixi.tasks]
 
@@ -47,6 +47,8 @@ scikit-learn = {version = ">=1.2.0,<1.5", channel="conda-forge"}
 py-spy = ">=0.3.14,<0.4"
 rich = ">=13.7.1,<13.8"
 ipython = ">=8.30.0,<9"
+hypothesis = ">=6.125.1,<7"
+pytest-asyncio = ">=0.25.3,<0.26"
 
 [tool.pixi.target.linux-64.dependencies]
 cuda = {version = "12.1.*", channel="nvidia"}
@@ -67,10 +69,9 @@ torchvision = {version = "==0.17.2", channel="pytorch"}
 numpy = ">=1.20,<2.0"
 networkx = ">2.0,<3.0"
 omegaconf = ">=2.3.0,<2.4"
-
 [tool.pixi.feature.feat-synthcity]
 target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "<2024.1"}
-pypi-dependencies = {ray = "==2.40.0", synthcity= "==0.2.11", privacypark = {path = ".", editable = true}}
+pypi-dependencies = {ray = "==2.41.0", synthcity= "==0.2.11", privacypark = {path = ".", editable = true}}
 
 [tool.pixi.feature.feat-sdv]
 dependencies = {grpcio = "*", pandas = "*"}
@@ -80,18 +81,16 @@ pypi-dependencies = {sdv = ">=1.17.2,<1.18"}
 python = "==3.10.0"
 numpy = "==1.22.3"
 pandas = "==1.4.2"
-scikit-learn = "==1.0.2"
+scikit-learn = "1.0.2"
 diffprivlib = "==0.5.1"
 omegaconf = ">=2.3.0,<2.4"
 tqdm = ">=4.66.4,<4.67"
-
 [tool.pixi.feature.feat-dpart]
-pypi-dependencies = {ray = "==2.40.0", dpart = ">=0.1.2,<0.2", privacypark = {path = ".", editable = true}}
+pypi-dependencies = {ray = "==2.41.0", dpart = "==0.1.2", privacypark = {path = ".", editable = true}}
 
 [tool.pixi.feature.feat-ctabgan]
 target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "*"}
-pypi-dependencies = {ray = "==2.40.0", privacypark = {path = ".", editable = true}}
-
+pypi-dependencies = {ray = "==2.41.0", privacypark = {path = ".", editable = true}}
 [tool.pixi.feature.feat-ctabgan.dependencies]
 python = "==3.10.0"
 numpy = "<2"
@@ -105,7 +104,6 @@ tqdm = "*"
 [tool.pixi.feature.feat-privatepgm]
 target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"} }
 target.linux-64.pypi-dependencies = {jax = {version = "*", extras = ["cuda12"] } }
-
 [tool.pixi.feature.feat-privatepgm.dependencies]
 python = "==3.10.0"
 numpy = "*"
@@ -114,7 +112,7 @@ pandas = "*"
 
 [tool.pixi.feature.feat-privatepgm.pypi-dependencies]
 private-pgm = {git = "https://github.com/ryan112358/private-pgm.git"}
-ray = "==2.40.0"
+ray = "==2.41.0"
 privacypark = {path = ".", editable = true}
 
 
@@ -184,3 +182,6 @@ filterwarnings = [
     "ignore::DeprecationWarning",
     "ignore::UserWarning",
 ]
+asyncio_mode = "auto"
+asyncio_fixture_loop_scope = "function"
+asyncio_default_fixture_loop_scope = "function"
