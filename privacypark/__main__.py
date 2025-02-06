@@ -6,12 +6,18 @@ import click
 from omegaconf import OmegaConf
 import ray
 
+import logging
+
 from . import run_workflow
 
 
 @click.command()
 @click.option("-c", "--config", type=click.Path(exists=True), required=True, help="Workflow configuration file")
-def main(config):
+@click.option("-v", "--verbose", is_flag=True, help="Enable verbose logging")
+def main(config, verbose):
+    if verbose:
+        logging.basicConfig(level=logging.DEBUG)
+
     # Better tracebacks
     from rich.traceback import install
     install(show_locals=False, suppress=[click, ray, asyncio], width=120, extra_lines=0)
@@ -25,7 +31,7 @@ def main(config):
     # Add custom resolver for pixi plugin
     os.environ["RAY_RUNTIME_ENV_PLUGINS"] = '[{"class": "privacypark.ray_plugins.pixi:PixiPlugin"}]'
 
-    ray.init(ignore_reinit_error=True, log_to_driver=False)
+    ray.init(ignore_reinit_error=True, log_to_driver=verbose)
     run_workflow(cfg)
 
 
