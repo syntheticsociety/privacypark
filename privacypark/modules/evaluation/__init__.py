@@ -11,6 +11,17 @@ from privacypark.utils import checkpoint, deterministic, load_df
 log = logging.getLogger(__name__)
 
 
+def make_sample_path(output_dir, original_df_path):
+    return output_dir / (original_df_path.stem + ".sample.csv")
+
+
+def create_symlink(origin_path, destination_path):
+    log.info("Creating symlink from %s to %s", origin_path, destination_path)
+    if destination_path.exists():
+        destination_path.unlink()
+    destination_path.symlink_to(origin_path.resolve())
+
+
 class EvaluationFlow:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -18,50 +29,64 @@ class EvaluationFlow:
         self.output_path = Path(cfg.modules.evaluation.output_path)
         self.output_path.mkdir(parents=True, exist_ok=True)
 
-        self.original_df = Path(cfg.dataset.filename)
+        # Glob expansion for dataset and domain
+        self.original_df_paths = sorted(
+            Path(cfg.dataset.filename).parent.glob(Path(cfg.dataset.filename).name)
+        )
+        self.original_domain_paths = sorted(
+            Path(cfg.dataset.domain).parent.glob(Path(cfg.dataset.domain).name)
+        )
+
         self.symlink_original = cfg.modules.evaluation.symlink_orig
         self.original_count = cfg.modules.evaluation.orig_count
         self.reps = cfg.modules.evaluation.reps
 
         if self.symlink_original and self.original_count is not None:
-            raise ValueError("Cannot create a symlink and sample the dataset at the same time.")
+            msg = "Cannot create a symlink and sample the dataset at the same time."
+            raise ValueError(msg)
 
         self.loop = asyncio.get_event_loop()
 
-    @checkpoint(track="sample_df_path")
     @deterministic
-    async def prepare_original(
-        self,
-        sample_df_path: Path,
-    ):
+    async def prepare_original(self, *, output_dir: Path):
+        for df_path in self.original_df_paths:
+            sample_file = make_sample_path(output_dir, df_path)
+            await self.prepare_single(df_path, sample_file)
+
+        for domain_path in self.original_domain_paths:
+            domain_target = make_sample_path(output_dir, domain_path)
+            create_symlink(domain_path, domain_target.with_name(domain_target.stem + ".json"))
+
+    @checkpoint(track="sample_file")
+    async def prepare_single(self, df_path, sample_file):
         if self.symlink_original or self.original_count is None:
-            log.info(f"Creating symlink from {self.original_df} to {sample_df_path}")
-            sample_df_path.symlink_to(self.original_df.resolve())
-
+            create_symlink(df_path, sample_file)
         else:
-            df = load_df(self.original_df)
-            if self.original_count > len(df):
-                raise ValueError(f"Impossible to sample {self.original_count}) records from an original dataset of {len(df)} record(s).")
-
-            original_df = df.sample(n=self.original_count, replace=False)
-            original_df.to_csv(sample_df_path, index=False)
+            original_df = load_df(df_path)
+            if self.original_count > len(original_df):
+                msg = (f"Impossible to sample {self.original_count} record(s) from file {df_path} "
+                           f"which has only {len(original_df)} record(s).")
+                raise ValueError(msg)
+            sample_df = original_df.sample(n=self.original_count, replace=False)
+            log.info("Saving sampled DataFrame from %s to %s", df_path, sample_file)
+            sample_df.to_csv(sample_file, index=False)
 
     async def prepare_loop(self):
         async def _prep(i):
             output_dir_rep = self.output_path / f"rep={i}"
             output_dir_rep.mkdir(parents=True, exist_ok=True)
-            await self.prepare_original(output_dir_rep / "orig_df.csv", _random_seed_offset=i)
+            await self.prepare_original(output_dir=output_dir_rep, _random_seed_offset=i)
 
         tqdm_desc = "evaluation: Prepare dataset for experiments"
         await tqdm.gather(*[_prep(i) for i in range(self.reps)], desc=tqdm_desc)
-
 
     def run(self):
         # Prepare the original dataset
         self.loop.run_until_complete(self.prepare_loop())
 
-        # Generate a synthetic dataset for each repetion, model, etc.
-        asyncio.run(GeneratorFlow(self.cfg).run("evaluation"))
+        # Generate a synthetic dataset for each repetition, model, etc.
+        logging.info("Generating synthetic data for module '%s'", "evaluation")
+        asyncio.run(GeneratorFlow(self.cfg, "evaluation").run())
 
 
 def run(cfg):

@@ -5,6 +5,7 @@ from pathlib import Path
 import joblib
 import pandas as pd
 import ray
+from tqdm.asyncio import tqdm
 
 from privacypark.generators.preprocessing import (
     inverse_transform_data,
@@ -32,89 +33,87 @@ def generator_config_from_omegaconf(generator_name, generator):
 
 
 class GeneratorFlow:
-    def __init__(self, cfg):
+    def __init__(self, cfg, module_name):
         self.cfg = cfg
+        self.module_name = module_name
 
-        domain_path = Path(self.cfg.dataset.domain)
-        if not domain_path.exists():
-            raise FileNotFoundError(f"Domain file not found: {domain_path}")
-        with domain_path.open() as f:
-            self.domain = json.load(f)
+        self.reps = cfg.modules.get(module_name).reps
+        self.synth_count = cfg.modules.get(module_name).synth_count
+        self.output_path = Path(cfg.modules.get(module_name).output_path)
 
-    async def run_each(
-        self,
-        module_name,
-        generator_config,
-        sample_df_path,
-        synth_df_path
-    ):
-        from tqdm.asyncio import tqdm
+    @checkpoint(track="synth_df_path")
+    async def _generate_sample(
+            self,
+            sample_df_path,
+            synth_df_path,
+            domain_path,
+            generator_config,
+            preprocessor_path,
+            rep_number
+        ):
+            synth_df_encoded_path = synth_df_path.with_suffix(".encoded.csv")
 
-        # Module parameters
-        synth_count = self.cfg.modules.get(module_name).synth_count
-        reps = self.cfg.modules.get(module_name).reps
-
-        futures = []
-        for i in range(reps):
-            # Format input/output path and ensure parent folder exists
-            sample_df_rep_path = Path(str(sample_df_path).format(rep=i))
-            synth_df_rep_path = Path(str(synth_df_path).format(rep=i))
-            synth_df_rep_path.parent.mkdir(parents=True, exist_ok=True)
-
-            checkpoint_encoded = synth_df_rep_path.with_suffix(".encoded.chk")
-            if checkpoint_encoded.exists():
-                continue
-
-            actor = Provider.get_model_from_config(generator_config)
+            domain = json.load(domain_path.open())
 
             # Preprocessing
-            logging.info(f"Preprocessing {sample_df_rep_path}")
-            sample_df_rep = pd.read_csv(sample_df_rep_path)
-            data, preprocessor = transform_data(sample_df_rep, self.domain)
-            preprocessor_path = synth_df_rep_path.with_suffix(".preprocessor.pkl")
+            logging.info("Preprocessing %s", sample_df_path)
+            sample_df_rep = pd.read_csv(sample_df_path)
+            data, preprocessor = transform_data(sample_df_rep, domain)
             joblib.dump(preprocessor, preprocessor_path, compress=1)
 
             # Generation
-            logging.info(f"Generating synthetic data ({generator_config.name})")
-            f = actor.fit_and_generate.remote(
-                    ray.put(data),
-                    synth_count,
-                    output_file_path=synth_df_rep_path.with_suffix(".encoded.csv"),
-                    _random_seed_offset=i,
+            logging.info("Generating synthetic data (%s)", generator_config.name)
+            actor = Provider.get_model_from_config(generator_config)
+            await actor.fit_and_generate.remote(
+                ray.put(data),
+                self.synth_count,
+                output_file_path=synth_df_encoded_path,
+                _random_seed_offset=rep_number,
+            )
+
+            encoded_data = pd.read_csv(synth_df_encoded_path)
+            synth_df = inverse_transform_data(encoded_data, preprocessor)
+            synth_df.to_csv(synth_df_path, index=False)
+
+    async def run_each(
+        self,
+        generator_name,
+        generator_config,
+    ):
+
+        futures = []
+        for i in range(self.reps):
+            rep_folder = self.output_path / f"rep={i}"
+            rep_model_folder = rep_folder / f"model={generator_name}"
+            rep_model_folder.mkdir(parents=True, exist_ok=True)
+
+            all_sample_paths = sorted(rep_folder.glob("*.sample.csv"))
+            all_domain_paths = sorted(rep_folder.glob("*.sample.json"))
+
+            for (sample_df_path, domain_path) in zip(all_sample_paths, all_domain_paths, strict=True):
+                synth_df_path = rep_model_folder / (sample_df_path.stem + ".synthetic.csv")
+                preprocessor_path = synth_df_path.with_suffix(".preprocessor.pkl")
+                f = self._generate_sample(
+                    sample_df_path,
+                    synth_df_path,
+                    domain_path,
+                    generator_config,
+                    preprocessor_path,
+                    i,
                 )
-            futures.append(f)
+                futures.append(f)
 
         if len(futures) != 0:
-            tqdm_desc = f"privacypark.{module_name}: Generate synthetic dataset ({generator_config.name})"
+            tqdm_desc = f"privacypark.{self.module_name}: Generate synthetic dataset ({generator_config.name})"
             await tqdm.gather(*futures, desc=tqdm_desc)
 
-        # Postprocessing
-        for i in range(reps):
-            synth_df_rep_path = Path(str(synth_df_path).format(rep=i))
-            await self.postprocess_synthetic_data(synth_df_rep_path=synth_df_rep_path)
-
-    @checkpoint(track="synth_df_rep_path")
-    async def postprocess_synthetic_data(self, synth_df_rep_path):
-        """Post-process the generated synthetic data."""
-        preprocessor_path = synth_df_rep_path.with_suffix(".preprocessor.pkl")
-        preprocessor = joblib.load(preprocessor_path)
-
-        synth_df_rep = pd.read_csv(synth_df_rep_path.with_suffix(".encoded.csv"))
-        synth_df_rep = inverse_transform_data(synth_df_rep, preprocessor)
-        synth_df_rep.to_csv(synth_df_rep_path, index=False)
-
-    async def run(self, module_name):
+    async def run(self):
         """
         Run synthetic data generation for the specified module, e.g.,
         privacy.attribute_inference or privacy.membership_inference.
         """
-        output_path = Path(self.cfg.modules.get(module_name).output_path)
-        sample_path = output_path / "rep={rep}/orig_df.csv"
-
         for generator_name, generator in self.cfg.generators.items():
             await self.run_each(
-                module_name,
+                generator_name,
                 generator_config_from_omegaconf(generator_name, generator),
-                sample_path,
-                output_path / "rep={rep}" / f"model={generator_name}" / "synth_df.csv"
             )
