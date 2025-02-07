@@ -1,12 +1,11 @@
 import asyncio
+import logging
 import os
 from pathlib import Path
 
 import click
 from omegaconf import OmegaConf
 import ray
-
-import logging
 
 from . import run_workflow
 
