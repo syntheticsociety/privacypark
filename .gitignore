@@ -1,6 +1,9 @@
 ### Project specific files ###
 experiments/
 example-*
+test-*
+workspace
+save
 
 ### macOS ###
 
@@ -201,3 +204,4 @@ pyrightconfig.json
 .pixi
 *.egg-info
 .gitattributes
+.vscode/settings.json
