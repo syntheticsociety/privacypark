@@ -37,6 +37,11 @@ class EvaluationFlow:
             Path(cfg.dataset.domain).parent.glob(Path(cfg.dataset.domain).name)
         )
 
+        if len(self.original_df_paths) == 0:
+            raise FileNotFoundError(f"Dataset file {cfg.dataset.filename} not found.")
+        if len(self.original_domain_paths) == 0:
+            raise FileNotFoundError(f"Domain file {cfg.dataset.domain} not found.")
+
         self.symlink_original = cfg.modules.evaluation.symlink_orig
         self.original_count = cfg.modules.evaluation.orig_count
         self.reps = cfg.modules.evaluation.reps
