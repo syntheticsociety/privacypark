@@ -58,6 +58,7 @@ class GeneratorFlow:
             # Preprocessing
             logging.info("Preprocessing %s", sample_df_path)
             sample_df_rep = pd.read_csv(sample_df_path)
+            dtypes = sample_df_rep.dtypes
             data, preprocessor = transform_data(sample_df_rep, domain)
             joblib.dump(preprocessor, preprocessor_path, compress=1)
 
@@ -73,6 +74,9 @@ class GeneratorFlow:
 
             encoded_data = pd.read_csv(synth_df_encoded_path)
             synth_df = inverse_transform_data(encoded_data, preprocessor)
+            # Try to fix dtypes
+            for col in synth_df.columns:
+                synth_df[col] = synth_df[col].astype(dtypes[col], errors="ignore")
             synth_df.to_csv(synth_df_path, index=False)
 
     async def run_each(
@@ -91,7 +95,7 @@ class GeneratorFlow:
             all_domain_paths = sorted(rep_folder.glob("*.sample.json"))
 
             for (sample_df_path, domain_path) in zip(all_sample_paths, all_domain_paths, strict=True):
-                synth_df_path = rep_model_folder / (sample_df_path.stem + ".synthetic.csv")
+                synth_df_path = rep_model_folder / (sample_df_path.name.replace(".sample.csv", ".synthetic.csv"))
                 preprocessor_path = synth_df_path.with_suffix(".preprocessor.pkl")
                 f = self._generate_sample(
                     sample_df_path,

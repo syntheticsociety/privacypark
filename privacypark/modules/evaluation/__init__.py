@@ -60,7 +60,7 @@ class EvaluationFlow:
 
         for domain_path in self.original_domain_paths:
             domain_target = make_sample_path(output_dir, domain_path)
-            create_symlink(domain_path, domain_target.with_name(domain_target.stem + ".json"))
+            create_symlink(domain_path, domain_target.with_suffix(".json"))
 
     @checkpoint(track="sample_file")
     async def prepare_single(self, df_path, sample_file):

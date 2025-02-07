@@ -23,7 +23,7 @@ build-backend = "hatchling.build"
 
 [tool.pixi.project]
 channels = ["nvidia", "conda-forge", "pytorch"]
-platforms = ["linux-64", "osx-arm64"]
+platforms = ["linux-64"]
 conda-pypi-map = { "conda-forge" = "https://raw.githubusercontent.com/prefix-dev/parselmouth/main/files/mapping_as_grayskull.json", "pytorch" = "local_mapping.json" }
 
 [tool.pixi.pypi-dependencies]
@@ -109,6 +109,7 @@ python = "==3.10.0"
 numpy = "*"
 scipy = "*"
 pandas = "*"
+joblib = "*" # for sklearn dump and load
 
 [tool.pixi.feature.feat-privatepgm.pypi-dependencies]
 private-pgm = {git = "https://github.com/ryan112358/private-pgm.git"}
