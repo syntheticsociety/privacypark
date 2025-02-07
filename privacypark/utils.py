@@ -60,15 +60,17 @@ def deterministic(fn: Callable):
     """
 
     @functools.wraps(fn)
-    def decorated(*args, _random_seed=None, _random_seed_offset=0, **kwargs):
-        _random_seed = _random_seed or RANDOM_SEED
+    def decorated(*args, **kwargs):
+        _random_seed = kwargs.pop("_random_seed", RANDOM_SEED)
+        _random_seed_offset = kwargs.pop("_random_seed_offset", 0)
         if _random_seed:
             seed_random(_random_seed + _random_seed_offset)
         return fn(*args, **kwargs)
 
     @functools.wraps(fn)
-    async def decorated_async(*args, _random_seed=None, _random_seed_offset=0, **kwargs):
-        _random_seed = _random_seed or RANDOM_SEED
+    async def decorated_async(*args, **kwargs):
+        _random_seed = kwargs.pop("_random_seed", RANDOM_SEED)
+        _random_seed_offset = kwargs.pop("_random_seed_offset", 0)
         if _random_seed:
             seed_random(_random_seed + _random_seed_offset)
         return await fn(*args, **kwargs)
@@ -118,20 +120,22 @@ def checkpoint(fn: (Callable | None)=None,
     if fn is None:
         return lambda x: checkpoint(x, track=track, checkpoint_file=checkpoint_file)
 
-    @functools.wraps(fn)
-    async def decorated_async(*args, **kwargs):
+    sig = inspect.signature(fn)
+    if track and track not in sig.parameters:
+        msg = f"checkpoint: Argument '{track}' not found in function signature."
+        raise ValueError(msg)
+
+    def _get_checkpoint_path(kwargs):
         _checkpoint = kwargs.pop("_checkpoint", None)
         if track and _checkpoint:
             msg = "Cannot specify both 'track' and '_checkpoint' arguments"
             raise ValueError(msg)
 
-        if track and track not in kwargs:
-            msg = f"async_checkpoint: Argument '{track}' not found in function call. "
-            msg += f"Received arguments: {kwargs}"
-            raise ValueError(msg)
+        return Path(kwargs[track]).with_suffix(".chk") if track and track in kwargs else _checkpoint or checkpoint_file
 
-        name = Path(kwargs[track]).with_suffix(".chk") if track and track in kwargs else _checkpoint or checkpoint_file
-
+    @functools.wraps(fn)
+    async def decorated_async(*args, **kwargs):
+        name = _get_checkpoint_path(kwargs)
         if name is None or not Path.exists(name):
             out = await fn(*args, **kwargs)
             if name is not None:
@@ -141,18 +145,7 @@ def checkpoint(fn: (Callable | None)=None,
 
     @functools.wraps(fn)
     def decorated(*args, **kwargs):
-        _checkpoint = kwargs.pop("_checkpoint", None)
-
-        if track and _checkpoint:
-            msg = "Cannot specify both 'track' and '_checkpoint' arguments"
-            raise ValueError(msg)
-
-        if track and track not in kwargs:
-            msg = f"Argument '{track}' not found in function call"
-            raise ValueError(msg)
-
-        name = Path(kwargs[track]).with_suffix(".chk") if track and track in kwargs else _checkpoint or checkpoint_file
-
+        name = _get_checkpoint_path(kwargs)
         if name is None or not Path.exists(name):
             out = fn(*args, **kwargs)
             if name is not None:
@@ -162,7 +155,6 @@ def checkpoint(fn: (Callable | None)=None,
 
     # Add the _checkpoint argument to the signature
     if track is None:
-        sig = inspect.signature(fn)
         params = list(sig.parameters.values())
         if "_checkpoint" not in sig.parameters:
             params.append(inspect.Parameter("_checkpoint", inspect.Parameter.KEYWORD_ONLY))

@@ -48,7 +48,8 @@ class AbstractActor(ABC):
         self,
         data: Path | pd.DataFrame,
         count: int | None = None,
-        output_file_path: (str | Path | None) = None
+        output_file_path: (str | Path | None) = None,
+        _random_seed_offset: int = 0,
     ) -> pd.DataFrame | None:
         if isinstance(data, Path):
             data = pd.read_csv(data)
