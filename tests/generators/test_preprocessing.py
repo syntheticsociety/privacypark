@@ -231,7 +231,7 @@ def ordinal_data_config() -> DomainConfig:
             "size": "ordinal",
             "quality": "ordinal",
         },
-        "features_ordinal_categories": {
+        "features_categories": {
             "size": ["small", "medium", "large"],
             "quality": ["low", "medium", "high", "premium"]
         },

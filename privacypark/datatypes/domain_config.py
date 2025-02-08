@@ -35,13 +35,13 @@ class DomainConfig(BaseModel):
     """
     Configuration for a domain, including:
         - features: Maps column names to feature types
-        - features_ordinal_categories: Maps ordinal columns to their ordered categories
+        - features_categories: Maps ordinal columns to their ordered categories
         - preprocessing: Configuration options including:
             - nominal_encoder: "OneHotEncoder" or "OrdinalEncoder"
             - missing_ordinal_categories: "warn", "ignore", "error" (default: "ignore")
     """
     features: dict[str, FeatureType]
-    features_ordinal_categories: dict[str, list[str]] | None = Field(default_factory=dict)
+    features_categories: dict[str, list[str]] | None = Field(default_factory=dict)
     preprocessing: PreprocessingConfig = Field(default_factory=PreprocessingConfig)
 
     @staticmethod
@@ -52,10 +52,10 @@ class DomainConfig(BaseModel):
         )
 
     @model_validator(mode="after")
-    def check_features_ordinal_keys(self):
-        missing_keys = set(self.features_ordinal_categories) - set(self.features)
+    def check_features_keys(self):
+        missing_keys = set(self.features_categories) - set(self.features)
         if missing_keys:
-            msg = f"[DomainConfig] Keys {missing_keys} in features_ordinal_categories are not present in features"
+            msg = f"[DomainConfig] Keys {missing_keys} in features_categories are not present in features"
             raise ValueError(msg)
         return self
 
@@ -63,7 +63,7 @@ class DomainConfig(BaseModel):
     def validate_ordinal_categories(self):
         missing_ordinal_cats = [
             col for col in self.features if self.features[col] == FeatureType.ordinal
-            and col not in self.features_ordinal_categories
+            and col not in self.features_categories
         ]
         if missing_ordinal_cats:
             msg = self._format_ordinal_categories_message(missing_ordinal_cats)

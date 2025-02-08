@@ -16,79 +16,80 @@ from privacypark.datatypes.domain_config import DomainConfig
 log = logging.getLogger(__name__)
 
 
-def make_preprocessor_from_domain_config(domain_conf: DomainConfig) -> ColumnTransformer:
+def make_preprocessor_from_domain_config(domain_conf: DomainConfig, nominal_encoder: str) -> ColumnTransformer:
     """Creates a column transformer preprocessor based on the provided domain configuration.
 
     Args:
         domain_conf (DomainConfig): The domain configuration object that specifies the features and their types.
+        nominal_encoder (str): Specifies how to encode nominal features. Must be one of
+                               'passthrough', 'OneHotEncoder', or 'OrdinalEncoder'.
 
     Returns:
         ColumnTransformer: Preprocessor that applies:
             - MinMaxScaler to continuous columns
-            - OrdinalEncoder to ordinal columns
+            - OrdinalEncoder to ordinal columns (manual and auto)
             - OneHotEncoder/OrdinalEncoder to nominal columns
-            - Passthrough for other columns
+            - Passthrough for any remaining columns not caught by the above.
     """
+    if nominal_encoder not in ("passthrough", "OneHotEncoder", "OrdinalEncoder"):
+        msg = f"Nominal encoder must be 'passthrough', 'OneHotEncoder', or 'OrdinalEncoder', but got {nominal_encoder}."
+        raise ValueError(msg)
 
-    # Extract preprocessing options
-    preprocessing_conf = domain_conf.preprocessing
-    _nominal_encoder = preprocessing_conf.nominal_encoder
-    _missing_ordinal_categories = preprocessing_conf.missing_ordinal_categories
-
-    # Get features by type
-    continuous_cols = [col for col, feat in domain_conf.features.items() if feat == "continuous"]
-    ordinal_cols = [col for col, feat in domain_conf.features.items() if feat == "ordinal"]
-
-    # Handle nominal encoder choice
-    if _nominal_encoder == "OneHotEncoder":
-        nominal_cols = [col for col, feat in domain_conf.features.items() if feat == "nominal"]
-    elif _nominal_encoder == "OrdinalEncoder":
-        nominal_cols = []
-        ordinal_cols += [col for col, feat in domain_conf.features.items() if feat == "nominal"]
-
-
-    # Create transformers
     transformers = []
+
+    # Continuous columns
+    continuous_cols = [col for col, feat in domain_conf.features.items() if feat == "continuous"]
     if continuous_cols:
         transformers.append(("minmax", MinMaxScaler(), continuous_cols))
 
-    features_order = domain_conf.features_ordinal_categories
-    manual_cols = [col for col in ordinal_cols if col in features_order]
-    auto_cols = [col for col in ordinal_cols if col not in features_order]
-    if manual_cols:
-        manual_categories = [features_order[col] for col in manual_cols]
-        encoder_manual = OrdinalEncoder(
-            categories=manual_categories,
-            dtype=int,
-            handle_unknown="use_encoded_value",
-            unknown_value=-1
-        )
-        transformers.append(("ordinal_manual", encoder_manual, manual_cols))
-    if auto_cols:
-        encoder_auto = OrdinalEncoder(
-            categories="auto",
-            dtype=int,
-            handle_unknown="use_encoded_value",
-            unknown_value=-1
-        )
-        transformers.append(("ordinal_auto", encoder_auto, auto_cols))
+    def add_ordinal_transformers(transformer_name, columns, features_order):
+        manual_ordinal_cols = [col for col in columns if col in features_order]
+        auto_ordinal_cols = [col for col in columns if col not in features_order]
 
+        if manual_ordinal_cols:
+            manual_categories = [features_order[col] for col in manual_ordinal_cols]
+            encoder_manual = OrdinalEncoder(categories=manual_categories, dtype=int,
+                                            handle_unknown="use_encoded_value", unknown_value=-1)
+            transformers.append((f"{transformer_name}_manual", encoder_manual, manual_ordinal_cols))
+        if auto_ordinal_cols:
+            encoder_auto = OrdinalEncoder(categories="auto", dtype=int,
+                                          handle_unknown="use_encoded_value", unknown_value=-1)
+            transformers.append((f"{transformer_name}_auto", encoder_auto, auto_ordinal_cols))
+
+    # Ordinal columns
+    ordinal_cols = [col for col, feat in domain_conf.features.items() if feat == "ordinal"]
+    add_ordinal_transformers("ordinal", ordinal_cols, domain_conf.features_categories)
+
+    # Nominal columns
+    nominal_cols = [col for col, feat in domain_conf.features.items() if feat == "nominal"]
     if nominal_cols:
-        transformers.append(
-            ("onehot", OneHotEncoder(dtype=int, drop="first", handle_unknown="ignore"), nominal_cols)
-        )
+        if nominal_encoder == "OneHotEncoder":
+            encoder_nominal = OneHotEncoder(dtype=int, drop="first", handle_unknown="ignore")
+            transformers.append(("nominal_onehot", encoder_nominal, nominal_cols))
+        elif nominal_encoder == "OrdinalEncoder":
+            add_ordinal_transformers("nominal_as_ordinal", nominal_cols, domain_conf.features_categories)
+        else:  # passthrough
+            transformers.append(("nominal_passthrough", "passthrough", nominal_cols))
 
-    return ColumnTransformer(transformers, remainder="passthrough")
+    # Ensure any column not caught by continuous, ordinal, or nominal goes through a passthrough.
+    processed_cols = set(continuous_cols) | set(ordinal_cols) | set(nominal_cols)
+    all_cols = list(domain_conf.features.keys())
+    leftover_cols = [col for col in all_cols if col not in processed_cols]
+    if leftover_cols:
+        transformers.append(("passthrough_extra", "passthrough", leftover_cols))
+
+    # When all columns are explicitly handled, set remainder to "drop"
+    return ColumnTransformer(transformers, remainder="drop")
 
 
-def transform_data(df: pd.DataFrame, domain_conf: DomainConfig) -> tuple[pd.DataFrame, ColumnTransformer]:
+def transform_data(df: pd.DataFrame, domain_conf: DomainConfig, nominal_encoder: str) -> tuple[pd.DataFrame, ColumnTransformer]:
     if df.shape[0] == 0:
         msg = "The provided DataFrame is empty and cannot be transformed by ColumnTransformer."
         raise ValueError(msg)
 
     check_overlap_dataset_domain(df, domain_conf)
 
-    processor = make_preprocessor_from_domain_config(domain_conf)
+    processor = make_preprocessor_from_domain_config(domain_conf, nominal_encoder)
     preprocessed_arr = processor.fit_transform(df)
     if scipy.sparse.issparse(preprocessed_arr):
         preprocessed_arr = preprocessed_arr.toarray()
@@ -113,8 +114,8 @@ def check_overlap_dataset_domain(df: pd.DataFrame, domain_conf: DomainConfig) ->
             msg += f" The following features are missing in the DataFrame: {domain_columns - df_columns}."
         raise ValueError(msg)
 
-    if domain_conf.features_ordinal_categories:
-        for col, categories in domain_conf.features_ordinal_categories.items():
+    if domain_conf.features_categories:
+        for col, categories in domain_conf.features_categories.items():
             unique_values = df[col].unique()
             if set(categories) != set(unique_values):
                 msg = (
