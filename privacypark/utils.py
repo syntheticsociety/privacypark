@@ -17,20 +17,19 @@ def to_iterator(obj_ids):
 
 def load_df(df: (pd.DataFrame | str | Path)) -> pd.DataFrame:
     if isinstance(df, str | Path):
-        import pandas
-        return pandas.read_csv(df)
+        import pandas as pd
+        return pd.read_csv(df)
     return df
 
 
 def load_int(i):
     if isinstance(i, str | Path):
-        with open(i) as valuefile:
-            return int(valuefile.read())
+        return int(Path(i).open().read())
     return i
 
 
 def save_int(filename, value):
-    with open(filename, "w") as valuefile:
+    with Path(filename).open("w") as valuefile:
         valuefile.write(repr(int(value)))
 
 
@@ -121,21 +120,36 @@ def checkpoint(fn: (Callable | None)=None,
         return lambda x: checkpoint(x, track=track, checkpoint_file=checkpoint_file)
 
     sig = inspect.signature(fn)
+
     if track and track not in sig.parameters:
         msg = f"checkpoint: Argument '{track}' not found in function signature."
         raise ValueError(msg)
 
-    def _get_checkpoint_path(kwargs):
-        _checkpoint = kwargs.pop("_checkpoint", None)
-        if track and _checkpoint:
-            msg = "Cannot specify both 'track' and '_checkpoint' arguments"
-            raise ValueError(msg)
+    # Find the index of the track parameter in the function signature
+    track_param_index = next((i for i, param in enumerate(sig.parameters) if param == track), None)
 
-        return Path(kwargs[track]).with_suffix(".chk") if track and track in kwargs else _checkpoint or checkpoint_file
+    def _get_checkpoint_path(args, kwargs):
+        _checkpoint = kwargs.pop("_checkpoint", None)
+        if _checkpoint and track:
+            raise ValueError("Cannot specify both 'track' and '_checkpoint' arguments")
+        if _checkpoint:
+            return _checkpoint
+        if track is None:
+            return checkpoint_file
+        if track in kwargs:
+            track_value = kwargs[track]
+        elif track_param_index is not None and track_param_index < len(args):
+            track_value = args[track_param_index]
+        else:
+            # Fallback if not found anywhere
+            return checkpoint_file
+
+        # Build path with suffix
+        return Path(track_value).with_suffix(".chk")
 
     @functools.wraps(fn)
     async def decorated_async(*args, **kwargs):
-        name = _get_checkpoint_path(kwargs)
+        name = _get_checkpoint_path(args, kwargs)
         if name is None or not Path.exists(name):
             out = await fn(*args, **kwargs)
             if name is not None:
@@ -145,7 +159,7 @@ def checkpoint(fn: (Callable | None)=None,
 
     @functools.wraps(fn)
     def decorated(*args, **kwargs):
-        name = _get_checkpoint_path(kwargs)
+        name = _get_checkpoint_path(args, kwargs)
         if name is None or not Path.exists(name):
             out = fn(*args, **kwargs)
             if name is not None:
@@ -153,7 +167,7 @@ def checkpoint(fn: (Callable | None)=None,
             return out
         return None
 
-    # Add the _checkpoint argument to the signature
+    # Add the _checkpoint argument to the signature if track is not specified
     if track is None:
         params = list(sig.parameters.values())
         if "_checkpoint" not in sig.parameters:
@@ -161,7 +175,6 @@ def checkpoint(fn: (Callable | None)=None,
             new_sig = sig.replace(parameters=params)
             decorated_async.__signature__ = new_sig
             decorated.__signature__ = new_sig
-            # Workaround for ray/actor.py#L423: methods are unwrapped. Add signature on original fn:
             fn.__signature__ = new_sig
 
     return decorated_async if inspect.iscoroutinefunction(fn) else decorated
