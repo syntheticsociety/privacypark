@@ -46,24 +46,32 @@ class GeneratorFlow:
             preprocessor_path,
             rep_number
         ):
-            synth_df_encoded_path = synth_df_path.with_suffix(".encoded.csv")
-
             # Load domain configuration
             from privacypark.datatypes.domain_config import DomainConfig
             json_string = domain_path.read_text()
             domain = DomainConfig.model_validate_json(json_string)
+
+            # Spin up the actor
+            actor = Provider.get_model_from_config(generator_config)
+            actor_classname = actor.__class__.__name__
+            nominal_encoder = (
+                "passthrough" if actor_classname in ("SDVActor", "SynthCityActor") else
+                "OneHotEncoder" if actor_classname == "DPartActor" else
+                "OrdinalEncoder"
+            )
+            logging.debug("Using nominal encoder %s for actor %s", nominal_encoder, actor_classname)
 
             # Preprocessing
             from privacypark.generators.preprocessing import inverse_transform_data, transform_data
             logging.info("Preprocessing %s", sample_df_path)
             sample_df_rep = pd.read_csv(sample_df_path)
             dtypes = sample_df_rep.dtypes
-            data, preprocessor = transform_data(sample_df_rep, domain)
+            data, preprocessor = transform_data(sample_df_rep, domain, nominal_encoder=nominal_encoder)
             joblib.dump(preprocessor, preprocessor_path, compress=1)
 
             # Generation
             logging.info("Generating synthetic data (%s)", generator_config.name)
-            actor = Provider.get_model_from_config(generator_config)
+            synth_df_encoded_path = synth_df_path.with_suffix(".encoded.csv")
             await actor.fit_and_generate.remote(
                 ray.put(data),
                 self.synth_count,
