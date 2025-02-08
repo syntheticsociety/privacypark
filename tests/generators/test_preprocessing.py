@@ -120,7 +120,7 @@ def test_dtype_preservation(mixed_data_config, mixed_data_df):
 
     for col in transformed_df.columns:
         if col.startswith(("onehotencoder__", "ordinalencoder__")):
-            assert transformed_df[col].dtype == np.uint8
+            assert transformed_df[col].dtype == int
         else:
             assert transformed_df[col].dtype == np.float64
 
@@ -219,3 +219,54 @@ def test_property_based_transformation(data):
     transformed_df, _ = transform_data(test_features_df, config)
     assert isinstance(transformed_df, pd.DataFrame)
     assert not transformed_df.empty
+
+
+# ---- Ordinal Encoding Tests ----
+
+@pytest.fixture
+def ordinal_data_config() -> DomainConfig:
+    """Config with ordinal columns that specify manual categories."""
+    return DomainConfig.model_validate({
+        "features": {
+            "size": "ordinal",
+            "quality": "ordinal",
+        },
+        "features_ordinal_categories": {
+            "size": ["small", "medium", "large"],
+            "quality": ["low", "medium", "high", "premium"]
+        },
+        "preprocessing": {
+            "nominal_encoder": "OrdinalEncoder",
+            "missing_ordinal_categories": "ignore"
+        }
+    })
+
+
+@pytest.fixture
+def ordinal_data_df() -> pd.DataFrame:
+    """DataFrame with valid ordinal categories, including some unknowns."""
+    return pd.DataFrame({
+        "size": ["small", "medium", "unknown", "large"],
+        "quality": ["low", "medium", "premium", "unknown"]
+    })
+
+
+def test_ordinal_manual_categories(ordinal_data_config, ordinal_data_df):
+    """Test that manual categories are used correctly for ordinal columns."""
+    transformed_df, _ = transform_data(ordinal_data_df, ordinal_data_config)
+    # Check that all ordinal columns have int dtype
+    assert all(transformed_df[col].dtype == int for col in transformed_df.columns), "Not all ordinal columns are int."
+
+    # Check that known categories are encoded consistently (unknown -> -1)
+    # Since an unknown category might appear as a clipped/invalid value, check for presence of -1
+    unique_vals = np.unique(transformed_df.to_numpy())
+    assert -1 in unique_vals, "Missing expected -1 for unknown categories."
+
+
+def test_ordinal_handling_of_nans(ordinal_data_config):
+    """Test the handling of NaNs in ordinal columns."""
+    df_with_nans = pd.DataFrame({"size": ["small", None, "medium"], "quality": [None, "high", "premium"]})
+    transformed_df, _ = transform_data(df_with_nans, ordinal_data_config)
+    # Ensure NaNs get encoded as -1
+    assert -1 in transformed_df["ordinal_manual__size"].unique()
+    assert -1 in transformed_df["ordinal_manual__quality"].unique()

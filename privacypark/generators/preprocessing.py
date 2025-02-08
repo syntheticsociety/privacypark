@@ -59,7 +59,7 @@ def make_preprocessor_from_domain_config(domain_conf: DomainConfig) -> ColumnTra
         manual_categories = [features_order[col] for col in manual_cols]
         encoder_manual = OrdinalEncoder(
             categories=manual_categories,
-            dtype=np.uint8,
+            dtype=int,
             handle_unknown="use_encoded_value",
             unknown_value=-1
         )
@@ -67,7 +67,7 @@ def make_preprocessor_from_domain_config(domain_conf: DomainConfig) -> ColumnTra
     if auto_cols:
         encoder_auto = OrdinalEncoder(
             categories="auto",
-            dtype=np.uint8,
+            dtype=int,
             handle_unknown="use_encoded_value",
             unknown_value=-1
         )
@@ -75,7 +75,7 @@ def make_preprocessor_from_domain_config(domain_conf: DomainConfig) -> ColumnTra
 
     if nominal_cols:
         transformers.append(
-            ("onehot", OneHotEncoder(dtype=np.uint8, drop="first", handle_unknown="ignore"), nominal_cols)
+            ("onehot", OneHotEncoder(dtype=int, drop="first", handle_unknown="ignore"), nominal_cols)
         )
 
     return ColumnTransformer(transformers, remainder="passthrough")
@@ -112,6 +112,17 @@ def check_overlap_dataset_domain(df: pd.DataFrame, domain_conf: DomainConfig) ->
         if domain_columns - df_columns:
             msg += f" The following features are missing in the DataFrame: {domain_columns - df_columns}."
         raise ValueError(msg)
+
+    if domain_conf.features_ordinal_categories:
+        for col, categories in domain_conf.features_ordinal_categories.items():
+            unique_values = df[col].unique()
+            if set(categories) != set(unique_values):
+                msg = (
+                    f"The ordinal categories for feature '{col}' in the domain configuration "
+                    f"do not match the unique values in the DataFrame. "
+                    f"Domain categories: {categories}, DataFrame unique values: {unique_values}."
+                )
+                raise ValueError(msg)
 
 
 def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> pd.DataFrame:
