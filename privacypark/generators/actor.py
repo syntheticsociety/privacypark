@@ -203,7 +203,12 @@ class CTABGANActor(AbstractActor):
     def fit_model(self, data: pd.DataFrame):
         model = self.get_model_instance()
         model.fit(data, categorical=list(range(data.shape[1])))
-        return model
+        return (model, data.columns)
+
+    def generate_data(self, model_columns, count: int):
+        model, columns = model_columns
+        arr = model.sample(count)
+        return pd.DataFrame(arr, columns=columns)
 
 
 @ray.remote(num_cpus=1, num_gpus=.1)

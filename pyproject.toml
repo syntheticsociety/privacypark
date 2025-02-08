@@ -32,7 +32,6 @@ gurobipy = "*"
 privacy-estimates = "*"
 ray = {version = "==2.41.0", extras = ["default"]}
 
-[tool.pixi.tasks]
 
 [tool.pixi.dependencies]
 python = "==3.10.0"
@@ -69,6 +68,8 @@ torchvision = {version = "==0.17.2", channel="pytorch"}
 numpy = ">=1.20,<2.0"
 networkx = ">2.0,<3.0"
 omegaconf = ">=2.3.0,<2.4"
+libxcrypt = ">=4.4.36,<5"
+libxcrypt1 = ">=4.4.36,<5"
 [tool.pixi.feature.feat-synthcity]
 target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "<2024.1"}
 pypi-dependencies = {ray = "==2.41.0", synthcity= "==0.2.11", privacypark = {path = ".", editable = true}}
@@ -85,6 +86,7 @@ scikit-learn = "==1.0.2"
 diffprivlib = "==0.5.1"
 omegaconf = ">=2.3.0,<2.4"
 tqdm = ">=4.66.4,<4.67"
+certifi = "*"  # for requests (to remove when dependency is fixed)
 [tool.pixi.feature.feat-dpart]
 pypi-dependencies = {ray = "==2.41.0", dpart = "==0.1.2", privacypark = {path = ".", editable = true}}
 
@@ -109,6 +111,7 @@ python = "==3.10.0"
 numpy = "*"
 scipy = "*"
 pandas = "*"
+tqdm = "*"
 joblib = "*" # for sklearn dump and load
 
 [tool.pixi.feature.feat-privatepgm.pypi-dependencies]
@@ -135,6 +138,8 @@ ignore = [
     "ERA",  # do not autoremove commented out code
     "N806", # do not enforce camelCase (for ML variables like X, y)
     "D",    # flake8-docstrings
+    "TRY003", # Exception must not use a string literal, assign to variable first
+    "EM101",
 ]
 extend-select = [
     "B",    # flake8-bugbear

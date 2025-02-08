@@ -1,4 +1,3 @@
-import json
 import logging
 from pathlib import Path
 
@@ -7,10 +6,6 @@ import pandas as pd
 import ray
 from tqdm.asyncio import tqdm
 
-from privacypark.generators.preprocessing import (
-    inverse_transform_data,
-    transform_data,
-)
 from privacypark.generators.provider import GeneratorConfig, Provider
 from privacypark.utils import checkpoint
 
@@ -53,9 +48,13 @@ class GeneratorFlow:
         ):
             synth_df_encoded_path = synth_df_path.with_suffix(".encoded.csv")
 
-            domain = json.load(domain_path.open())
+            # Load domain configuration
+            from privacypark.datatypes.domain_config import DomainConfig
+            json_string = domain_path.read_text()
+            domain = DomainConfig.model_validate_json(json_string)
 
             # Preprocessing
+            from privacypark.generators.preprocessing import inverse_transform_data, transform_data
             logging.info("Preprocessing %s", sample_df_path)
             sample_df_rep = pd.read_csv(sample_df_path)
             dtypes = sample_df_rep.dtypes

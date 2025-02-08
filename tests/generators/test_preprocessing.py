@@ -1,5 +1,3 @@
-from typing import Any
-
 from hypothesis import given
 from hypothesis import strategies as st
 import numpy as np
@@ -7,6 +5,7 @@ import pandas as pd
 import pytest
 from sklearn.preprocessing import MinMaxScaler, OneHotEncoder, OrdinalEncoder
 
+from privacypark.datatypes.domain_config import DomainConfig, NominalEncoderType, PreprocessingConfig
 from privacypark.generators.preprocessing import (
     inverse_transform_data,
     make_preprocessor_from_domain_config,
@@ -17,28 +16,28 @@ from privacypark.generators.preprocessing import (
 # ---- Fixtures ----
 
 @pytest.fixture
-def base_config() -> dict[str, Any]:
-    return {
+def base_config() -> DomainConfig:
+    return DomainConfig.model_validate({
         "features": {},
         "preprocessing": {"nominal_encoder": "OneHotEncoder"}
-    }
+    })
 
 @pytest.fixture(params=["OneHotEncoder", "OrdinalEncoder"])
 def encoder_type(request):
-    """ Fixture to parametrize tests with different encoder types."""
+    """Fixture to parametrize tests with different encoder types."""
     return request.param
 
 @pytest.fixture
-def mixed_data_config(base_config: dict[str, Any], encoder_type: str) -> dict[str, Any]:
-    config = base_config.copy()
-    config["features"] = {
-        "continuous": "continuous",
-        "ordinal": "ordinal",
-        "nominal": "nominal",
-        "continuous_with_nan": "continuous"
-    }
-    config["preprocessing"]["nominal_encoder"] = encoder_type
-    return config
+def mixed_data_config(encoder_type: str) -> DomainConfig:
+    return DomainConfig.model_validate({
+        "features": {
+            "continuous": "continuous",
+            "ordinal": "ordinal",
+            "nominal": "nominal",
+            "continuous_with_nan": "continuous"
+        },
+        "preprocessing": {"nominal_encoder": encoder_type}
+    })
 
 @pytest.fixture
 def mixed_data_df() -> pd.DataFrame:
@@ -57,9 +56,9 @@ def mixed_data_df() -> pd.DataFrame:
     ({"col1": "nominal"}, OneHotEncoder),
 ])
 def test_single_feature_preprocessor(base_config, feature_type, expected_transformer):
-    """ Test that the correct transformer is created for a single feature."""
-    base_config["features"] = feature_type
-    preprocessor = make_preprocessor_from_domain_config(base_config)
+    """Test that the correct transformer is created for a single feature."""
+    config = base_config.copy(update={"features": feature_type})
+    preprocessor = make_preprocessor_from_domain_config(config)
 
     # Check transformer type
     transformer_tuple = next(t for t in preprocessor.transformers if t[1] != "passthrough")
@@ -67,13 +66,13 @@ def test_single_feature_preprocessor(base_config, feature_type, expected_transfo
     assert transformer_tuple[2] == ["col1"]
 
 def test_mixed_features_preprocessor(mixed_data_config, mixed_data_df):
-    """ Test that the correct transformers are created for mixed feature types."""
+    """Test that the correct transformers are created for mixed feature types."""
     preprocessor = make_preprocessor_from_domain_config(mixed_data_config)
     preprocessor.fit(mixed_data_df)
 
     # Count transformers (excluding passthrough)
     active_transformers = [t for t in preprocessor.transformers_ if t[1] != "passthrough"]
-    expected_count = (3 if mixed_data_config["preprocessing"]["nominal_encoder"] == "OneHotEncoder" else 2)
+    expected_count = (3 if mixed_data_config.preprocessing.nominal_encoder == NominalEncoderType.OneHotEncoder else 2)
     assert len(active_transformers) == expected_count
 
 @pytest.mark.parametrize("invalid_config", [
@@ -83,17 +82,21 @@ def test_mixed_features_preprocessor(mixed_data_config, mixed_data_df):
     {"features": {"col1": "nominal"}, "preprocessing": {"nominal_encoder": "InvalidEncoder"}},
 ])
 def test_invalid_preprocessor_config(invalid_config):
-    """ Test that invalid configurations raise exceptions."""
-    with pytest.raises((ValueError, KeyError)):
-        make_preprocessor_from_domain_config(invalid_config)
+    """Test that invalid configurations raise exceptions."""
+    with pytest.raises((ValueError, KeyError, TypeError, AttributeError)):  # noqa: PT012
+        conf = DomainConfig.model_validate(invalid_config) if isinstance(invalid_config, dict) else invalid_config
+        make_preprocessor_from_domain_config(conf)
 
 @pytest.mark.parametrize("nominal_encoder", ["OneHotEncoder", "OrdinalEncoder"])
 def test_nominal_encoder_switching(base_config, nominal_encoder):
-    """ Test that the nominal encoder can be switched between OneHotEncoder and OrdinalEncoder."""
-    base_config["features"] = {"col1": "nominal"}
-    base_config["preprocessing"] = {"nominal_encoder": nominal_encoder}
-
-    preprocessor = make_preprocessor_from_domain_config(base_config)
+    """Test that the nominal encoder can be switched between OneHotEncoder and OrdinalEncoder."""
+    config = base_config.model_copy(
+        update={
+            "features": {"col1": "nominal"},
+            "preprocessing": PreprocessingConfig(nominal_encoder=nominal_encoder)
+        }
+    )
+    preprocessor = make_preprocessor_from_domain_config(config)
     preprocessor.fit(pd.DataFrame({"col1": ["a", "b", "c"]}))
     transformer_tuple = next(t for t in preprocessor.transformers_ if t[1] != "passthrough")
 
@@ -101,18 +104,18 @@ def test_nominal_encoder_switching(base_config, nominal_encoder):
     assert isinstance(transformer_tuple[1], expected_transformer)
 
 @pytest.mark.parametrize("invalid_config", [
-    None,
     {},
     {"features": None},
     {"features": {"col": "invalid_type"}},
 ])
 def test_invalid_configs(invalid_config, mixed_data_df):
-    """ Test that invalid configurations raise exceptions."""
-    with pytest.raises(ValueError, match="(Mismatched columns|must be provided as a dictionary)"):
-        transform_data(mixed_data_df, invalid_config)
+    """Test that invalid configurations raise exceptions."""
+    with pytest.raises(ValueError, match="(Mismatched columns|must be provided as a dictionary|validation error)"):  # noqa: PT012
+        conf = DomainConfig.model_validate(invalid_config) if isinstance(invalid_config, dict) else invalid_config
+        transform_data(mixed_data_df, conf)
 
 def test_dtype_preservation(mixed_data_config, mixed_data_df):
-    """ Test that the transformed dataframe has the correct data types."""
+    """Test that the transformed dataframe has the correct data types."""
     transformed_df, _ = transform_data(mixed_data_df, mixed_data_config)
 
     for col in transformed_df.columns:
@@ -127,15 +130,15 @@ def test_large_category_sets(n_categories, base_config):
     categories_df = pd.DataFrame({
         "nominal": [f"cat_{i}" for i in range(n_categories)]
     })
-    config = base_config.copy()
-    config["features"] = {"nominal": "nominal"}
+    config = base_config.copy(update={"features": {"nominal": "nominal"}})
 
     transformed_df, _ = transform_data(categories_df, config)
 
     # Verify the transformation
     assert isinstance(transformed_df, pd.DataFrame)
+    # OneHotEncoder with drop="first" creates n_categories - 1 columns.
     assert transformed_df.shape[0] == categories_df.shape[0]
-    assert transformed_df.shape[1] == n_categories - 1  # -1 because OneHotEncoder drops first category
+    assert transformed_df.shape[1] == n_categories - 1
     assert not transformed_df.isna().any().any()
 
 @pytest.mark.parametrize(("test_input", "expected"), [
@@ -143,18 +146,17 @@ def test_large_category_sets(n_categories, base_config):
     (pd.DataFrame({"a": [1.0], "b": ["x"]}), "mixed_types"),
 ])
 def test_edge_cases(test_input, expected, base_config):
-    """ Test edge cases for the transformation function."""
+    """Test edge cases for the transformation function."""
     if expected == "empty_df":
         with pytest.raises(ValueError, match="The provided DataFrame is empty"):
             transform_data(test_input, base_config)
     elif expected == "mixed_types":
-        config = base_config.copy()
-        config["features"] = {"a": "continuous", "b": "nominal"}
+        config = base_config.copy(update={"features": {"a": "continuous", "b": "nominal"}})
         transformed_df, _ = transform_data(test_input, config)
         assert isinstance(transformed_df, pd.DataFrame)
 
 def test_unknown_categories(mixed_data_config, mixed_data_df):
-    """ Test handling of unknown categories during transformation."""
+    """Test handling of unknown categories during transformation."""
     _, processor = transform_data(mixed_data_df, mixed_data_config)
 
     # Add new category
@@ -165,7 +167,7 @@ def test_unknown_categories(mixed_data_config, mixed_data_df):
     assert isinstance(new_transformed_df, np.ndarray)
 
 def test_round_trip_transformation(mixed_data_config, mixed_data_df):
-    """ Test that the transformation and inverse transformation are consistent."""
+    """Test that the transformation and inverse transformation are consistent."""
     transformed_df, processor = transform_data(mixed_data_df, mixed_data_config)
     recovered_df = inverse_transform_data(transformed_df, processor)
 
@@ -183,20 +185,21 @@ def test_round_trip_transformation(mixed_data_config, mixed_data_df):
     np.array([1, 2, 3])
 ])
 def test_invalid_inverse_transform_inputs(invalid_input, mixed_data_config, mixed_data_df):
-    """ Test that invalid inputs to the inverse transformation raise exceptions."""
+    """Test that invalid inputs to the inverse transformation raise exceptions."""
     _, processor = transform_data(mixed_data_df, mixed_data_config)
     with pytest.raises(TypeError):
         inverse_transform_data(invalid_input, processor)
 
 # Property-based tests
 @given(st.data())
+@pytest.mark.filterwarnings("ignore:DomainConfig")
 def test_property_based_transformation(data):
-    """ Property-based test for the transformation function."""
+    """Property-based test for the transformation function."""
     # Generate random dataframe with supported types
     n_samples = data.draw(st.integers(min_value=1, max_value=10))
     continuous_data = data.draw(st.lists(st.floats(min_value=-1, max_value=1), min_size=n_samples, max_size=n_samples))
     ordinal_data = data.draw(st.lists(st.integers(min_value=0, max_value=5), min_size=n_samples, max_size=n_samples))
-    nominal_data = data.draw(st.lists(st.sampled_from(['a', 'b', 'c', 'd']), min_size=n_samples, max_size=n_samples))
+    nominal_data = data.draw(st.lists(st.sampled_from(["a", "b", "c", "d"]), min_size=n_samples, max_size=n_samples))
     df_dict = {
         "continuous": continuous_data,
         "ordinal": ordinal_data,
@@ -204,14 +207,14 @@ def test_property_based_transformation(data):
     }
     test_features_df = pd.DataFrame(df_dict)
 
-    config = {
-        "features": {
+    config = DomainConfig(
+        features={
             "continuous": "continuous",
             "ordinal": "ordinal",
             "nominal": "nominal"
         },
-        "preprocessing": {"nominal_encoder": "OneHotEncoder"}
-    }
+        preprocessing={"nominal_encoder": "OneHotEncoder"}
+    )
 
     transformed_df, _ = transform_data(test_features_df, config)
     assert isinstance(transformed_df, pd.DataFrame)
