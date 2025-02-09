@@ -53,7 +53,7 @@ class GeneratorFlow:
 
             # Spin up the actor
             actor = Provider.get_model_from_config(generator_config)
-            actor_classname = actor.__class__.__name__
+            actor_classname = await actor.get_class_name.remote()
             nominal_encoder = (
                 "passthrough" if actor_classname in ("SDVActor", "SynthCityActor") else
                 "OneHotEncoder" if actor_classname == "DPartActor" else
