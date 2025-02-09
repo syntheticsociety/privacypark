@@ -64,7 +64,7 @@ def make_preprocessor_from_domain_config(domain_conf: DomainConfig, nominal_enco
     nominal_cols = [col for col, feat in domain_conf.features.items() if feat == "nominal"]
     if nominal_cols:
         if nominal_encoder == "OneHotEncoder":
-            encoder_nominal = OneHotEncoder(dtype=int, drop="first", handle_unknown="ignore")
+            encoder_nominal = OneHotEncoder(dtype=int, drop="first", handle_unknown="ignore", sparse_output=False)
             transformers.append(("nominal_onehot", encoder_nominal, nominal_cols))
         elif nominal_encoder == "OrdinalEncoder":
             add_ordinal_transformers("nominal_as_ordinal", nominal_cols, domain_conf.features_categories)
@@ -79,7 +79,9 @@ def make_preprocessor_from_domain_config(domain_conf: DomainConfig, nominal_enco
         transformers.append(("passthrough_extra", "passthrough", leftover_cols))
 
     # When all columns are explicitly handled, set remainder to "drop"
-    return ColumnTransformer(transformers, remainder="drop")
+    preprocessor = ColumnTransformer(transformers, remainder="drop")
+    preprocessor.set_output(transform="pandas")
+    return preprocessor
 
 
 def transform_data(df: pd.DataFrame, domain_conf: DomainConfig, nominal_encoder: str) -> tuple[pd.DataFrame, ColumnTransformer]:
@@ -90,11 +92,7 @@ def transform_data(df: pd.DataFrame, domain_conf: DomainConfig, nominal_encoder:
     check_overlap_dataset_domain(df, domain_conf)
 
     processor = make_preprocessor_from_domain_config(domain_conf, nominal_encoder)
-    preprocessed_arr = processor.fit_transform(df)
-    if scipy.sparse.issparse(preprocessed_arr):
-        preprocessed_arr = preprocessed_arr.toarray()
-
-    preprocessed_df = pd.DataFrame(preprocessed_arr, columns=processor.get_feature_names_out(), index=df.index)
+    preprocessed_df = processor.fit_transform(df)
     preprocessed_df.convert_dtypes()
 
     return preprocessed_df, processor

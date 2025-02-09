@@ -1,11 +1,18 @@
 from abc import ABC, abstractmethod
+import logging
 from pathlib import Path
 import warnings
 
 import pandas as pd
 import ray
+from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import KBinsDiscretizer
 
+from privacypark.generators.privatepgm import AIMModel, MSTModel
 from privacypark.utils import checkpoint, deterministic
+
+
+logger = logging.getLogger(__name__)
 
 
 class ModelNotFoundError(Exception):
@@ -27,6 +34,9 @@ class AbstractActor(ABC):
     @abstractmethod
     def _get_model_cls(self, model_name: str):
         pass
+
+    def get_class_name(self):
+        return self.__class__.__name__
 
     def get_model_instance(self, **kwargs):
         model_cls = self._get_model_cls(self._model_name)
@@ -105,6 +115,13 @@ class SDVActor(AbstractActor):
         metadata._updated = False  # disable warning to save metadata to disk
         self._model_params["metadata"] = metadata
 
+        # Convert bool columns to int
+        for col in data.select_dtypes("bool"):
+            data[col] = data[col].astype(int)
+        # Convert category columns to object
+        for col in data.select_dtypes("category"):
+            data[col] = data[col].astype(object)
+
         return super().fit_model(data)
 
 
@@ -139,13 +156,13 @@ class DPartActor(AbstractActor):
     def get_bounds(self, data: pd.DataFrame):
         bounds = {}
         for col in data.columns:
-            if col.startswith("minmaxscaler"):
+            if col.startswith("minmax"):
                 bounds[col] = {"min": 0, "max": 1}  # MinMaxScaler default range
-            elif col.startswith("onehotencoder"):
+            elif col.startswith("nominal_onehot"):
                 bounds[col] = {"categories": [0, 1]}
-            elif col.startswith("ordinalencoder") or data[col].dtype == "object":
+            elif col.startswith(("nominal_as_ordinal", "ordinal")) or data[col].dtype == "object":
                 bounds[col] = {"categories": data[col].unique().tolist()}
-            elif data[col].dtype.name == "category":
+            elif data[col].dtype.name == "category" or col.startswith(("nominal_passthrough", "passthrough_extra")):
                 bounds[col] = {"categories": data[col].cat.categories.tolist()}
             elif data[col].dtype.name == "bool":
                 bounds[col] = {"categories": [False, True]}
@@ -214,7 +231,7 @@ class CTABGANActor(AbstractActor):
 @ray.remote(num_cpus=1, num_gpus=.1)
 class PrivatePGMActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
-        from privacypark.generators.privatepgm import AIMModel, MSTModel
+
 
         models = {
             "aim": AIMModel,
@@ -224,3 +241,26 @@ class PrivatePGMActor(AbstractActor):
         if model_name not in models:
             raise ModelNotFoundError(model_name)
         return models[model_name]
+
+    def fit_model(self, data: pd.DataFrame):
+        data = data.copy()
+
+        n_bins = self._model_params.get("n_bins", 32)
+        cols_to_discretize = [col for col in data.select_dtypes("number").columns if data[col].nunique() > n_bins]
+
+        encoder = KBinsDiscretizer(n_bins=n_bins, encode="ordinal", strategy="uniform")
+        transformer = ColumnTransformer([("discretizer", encoder, cols_to_discretize)], remainder="passthrough")
+        transformer.set_output(transform="pandas")
+        data_transformed = transformer.fit_transform(data)
+
+        model = super().fit_model(data_transformed)
+        model.column_transformer = transformer
+        return model
+
+    def generate_data(self, model, count: int):
+        df_transformed = model.sample(count, **self._gen_params)
+
+        # If the model has a column transformer, use it to inverse transform the discretized columns.
+        if hasattr(model, "column_transformer"):
+            return model.column_transformer.inverse_transform(df_transformed)
+        return df_transformed
