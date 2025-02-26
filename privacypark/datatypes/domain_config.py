@@ -1,6 +1,8 @@
 from enum import Enum
 import logging
 
+import pandas as pd
+
 from pydantic import BaseModel, Field, model_validator
 
 
@@ -18,17 +20,15 @@ class NominalEncoderType(str, Enum):
     OrdinalEncoder = "OrdinalEncoder"
 
 
-class MissingOrdinalCategories(str, Enum):
+class Action(str, Enum):
     warn = "warn"
     error = "error"
     ignore = "ignore"
 
 
 class PreprocessingConfig(BaseModel):
-    nominal_encoder: NominalEncoderType = Field(default=NominalEncoderType.OneHotEncoder)
-    missing_ordinal_categories: MissingOrdinalCategories = Field(
-        default=MissingOrdinalCategories.ignore
-    )
+    missing_ordinal_categories: Action = Field(default=Action.ignore)
+    missing_ordinal_categories_in_data: Action = Field(default=Action.error)
 
 
 class DomainConfig(BaseModel):
@@ -37,8 +37,8 @@ class DomainConfig(BaseModel):
         - features: Maps column names to feature types
         - features_categories: Maps ordinal columns to their ordered categories
         - preprocessing: Configuration options including:
-            - nominal_encoder: "OneHotEncoder" or "OrdinalEncoder"
             - missing_ordinal_categories: "warn", "ignore", "error" (default: "ignore")
+            - missing_ordinal_categories_in_data: "warn", "ignore", "error" (default: "error")
     """
     features: dict[str, FeatureType]
     features_categories: dict[str, list[str]] | None = Field(default_factory=dict)
@@ -67,8 +67,42 @@ class DomainConfig(BaseModel):
         ]
         if missing_ordinal_cats:
             msg = self._format_ordinal_categories_message(missing_ordinal_cats)
-            if self.preprocessing.missing_ordinal_categories == MissingOrdinalCategories.error:
+            if self.preprocessing.missing_ordinal_categories == Action.error:
                 raise ValueError(msg)
-            if self.preprocessing.missing_ordinal_categories == MissingOrdinalCategories.warn:
+            if self.preprocessing.missing_ordinal_categories == Action.warn:
                 log.warning(msg)
         return self
+
+
+    def validate_dataset(self, df: pd.DataFrame) -> None:
+        """
+        Check that the columns in the DataFrame match the features in the domain configuration.
+        """
+        df_columns = set(df.columns)
+        domain_columns = set(self.features.keys())
+        if df_columns != domain_columns:
+            msg = (
+                f"The domain configuration ({len(domain_columns)} features) and DataFrame columns "
+                f"({len(df_columns)}) do not match. Mismatched columns: {df_columns.symmetric_difference(domain_columns)}."
+            )
+            if df_columns - domain_columns:
+                msg += f" The following features are missing in the domain configuration: {df_columns - domain_columns}."
+            if domain_columns - df_columns:
+                msg += f" The following features are missing in the DataFrame: {domain_columns - df_columns}."
+            raise ValueError(msg)
+
+        if self.features_categories:
+            for col, categories in self.features_categories.items():
+                unique_values = df[col].unique()
+                if set(categories) != set(unique_values):
+                    msg = (
+                        f"The ordinal categories for feature '{col}' in the domain configuration "
+                        f"do not match the unique values in the DataFrame. "
+                        f"Domain categories: {categories}, DataFrame unique values: {unique_values}."
+                    )
+                    if self.preprocessing.missing_ordinal_categories_in_data == Action.warn:
+                        log.warning(msg)
+                    elif self.preprocessing.missing_ordinal_categories_in_data == Action.ignore:
+                        continue
+                    else:
+                        raise ValueError(msg)

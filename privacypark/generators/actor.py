@@ -12,9 +12,6 @@ from privacypark.generators.privatepgm import AIMModel, MSTModel
 from privacypark.utils import checkpoint, deterministic
 
 
-logger = logging.getLogger(__name__)
-
-
 class ModelNotFoundError(Exception):
     def __init__(self, model_name):
         super().__init__(f"Model not found: {model_name}")
@@ -31,6 +28,10 @@ class AbstractActor(ABC):
         self._fit_params = fit_params or {}
         self._gen_params = gen_params or {}
 
+    def _log_debug(self, *args, **kwargs):
+        logger = logging.getLogger(__name__)
+        logger.info(*args, **kwargs)
+
     @abstractmethod
     def _get_model_cls(self, model_name: str):
         pass
@@ -42,14 +43,21 @@ class AbstractActor(ABC):
         model_cls = self._get_model_cls(self._model_name)
         p = self._model_params.copy()
         p.update(kwargs)
+
+        self._log_debug("[%s] Creating model instance %s with parameters %s",
+                  self.get_class_name(), model_cls.__name__, p)
         return model_cls(**self._model_params)
 
     def fit_model(self, data: pd.DataFrame):
+        self._log_debug("[%s] Fitting model with data shape %s and parameters %s",
+                  self.get_class_name(), data.shape, self._fit_params)
         model = self.get_model_instance()
         model.fit(data, **self._fit_params)
         return model
 
     def generate_data(self, model, count: int):
+        self._log_debug("[%s] Generating %d samples with parameters %s",
+                  self.get_class_name(), count, self._gen_params)
         return model.sample(count, **self._gen_params)
 
     @deterministic
@@ -135,6 +143,8 @@ class SynthCityActor(AbstractActor):
         return Plugins().get(self._model_name, **self._model_params)
 
     def generate_data(self, model, count: int):
+        self._log_debug("[%s] Generating %d samples with parameters %s",
+            self.get_class_name(), count, self._gen_params)
         return model.generate(count, **self._gen_params).dataframe()
 
 
@@ -204,6 +214,8 @@ class RAPActor(AbstractActor):
         return all_models[model_name]
 
     def generate_data(self, model, count: int):
+        self._log_debug("[%s] Generating %d samples with parameters %s",
+            self.get_class_name(), count, self._gen_params)
         return model.generate(count, **self._gen_params)
 
 

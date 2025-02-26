@@ -90,7 +90,7 @@ class EvaluationFlow:
         self.loop.run_until_complete(self.prepare_loop())
 
         # Generate a synthetic dataset for each repetition, model, etc.
-        logging.info("Generating synthetic data for module '%s'", "evaluation")
+        log.info("Generating synthetic data for module '%s'", "evaluation")
         asyncio.run(GeneratorFlow(self.cfg, "evaluation").run())
 
 

@@ -59,18 +59,18 @@ class GeneratorFlow:
                 "OneHotEncoder" if actor_classname == "DPartActor" else
                 "OrdinalEncoder"
             )
-            logging.debug("Using nominal encoder %s for actor %s", nominal_encoder, actor_classname)
+            log.debug("Using nominal encoder %s for actor %s", nominal_encoder, actor_classname)
 
             # Preprocessing
             from privacypark.generators.preprocessing import inverse_transform_data, transform_data
-            logging.info("Preprocessing %s", sample_df_path)
+            log.info("Preprocessing %s", sample_df_path)
             sample_df_rep = pd.read_csv(sample_df_path)
             dtypes = sample_df_rep.dtypes
             data, preprocessor = transform_data(sample_df_rep, domain, nominal_encoder=nominal_encoder)
             joblib.dump(preprocessor, preprocessor_path, compress=1)
 
             # Generation
-            logging.info("Generating synthetic data (%s)", generator_config.name)
+            log.info("Generating synthetic data (%s)", generator_config.name)
             synth_df_encoded_path = synth_df_path.with_suffix(".encoded.csv")
             await actor.fit_and_generate.remote(
                 ray.put(data),
