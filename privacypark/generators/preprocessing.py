@@ -2,7 +2,6 @@ import logging
 
 import numpy as np
 import pandas as pd
-import scipy
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import (
     MinMaxScaler,
@@ -89,39 +88,14 @@ def transform_data(df: pd.DataFrame, domain_conf: DomainConfig, nominal_encoder:
         msg = "The provided DataFrame is empty and cannot be transformed by ColumnTransformer."
         raise ValueError(msg)
 
-    check_overlap_dataset_domain(df, domain_conf)
+    # Validate the dataset against the domain configuration
+    domain_conf.validate_dataset(df)
 
     processor = make_preprocessor_from_domain_config(domain_conf, nominal_encoder)
     preprocessed_df = processor.fit_transform(df)
     preprocessed_df.convert_dtypes()
 
     return preprocessed_df, processor
-
-
-def check_overlap_dataset_domain(df: pd.DataFrame, domain_conf: DomainConfig) -> None:
-    df_columns = set(df.columns)
-    domain_columns = set(domain_conf.features.keys())
-    if df_columns != domain_columns:
-        msg = (
-            f"The domain configuration ({len(domain_columns)} features) and DataFrame columns "
-            f"({len(df_columns)}) do not match. Mismatched columns: {df_columns.symmetric_difference(domain_columns)}."
-        )
-        if df_columns - domain_columns:
-            msg += f" The following features are missing in the domain configuration: {df_columns - domain_columns}."
-        if domain_columns - df_columns:
-            msg += f" The following features are missing in the DataFrame: {domain_columns - df_columns}."
-        raise ValueError(msg)
-
-    if domain_conf.features_categories:
-        for col, categories in domain_conf.features_categories.items():
-            unique_values = df[col].unique()
-            if set(categories) != set(unique_values):
-                msg = (
-                    f"The ordinal categories for feature '{col}' in the domain configuration "
-                    f"do not match the unique values in the DataFrame. "
-                    f"Domain categories: {categories}, DataFrame unique values: {unique_values}."
-                )
-                raise ValueError(msg)
 
 
 def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> pd.DataFrame:
