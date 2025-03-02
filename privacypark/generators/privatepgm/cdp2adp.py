@@ -19,8 +19,7 @@
 # See https://arxiv.org/abs/2004.00010
 # - Thomas Steinke dgauss@thomas-steinke.net 2020
 
-import math
-import matplotlib.pyplot as plt
+import numpy as np
 
 
 # *********************************************************************
@@ -37,7 +36,7 @@ def cdp_delta_standard(rho, eps):
     if rho == 0:
         return 0  # degenerate case
     # https://arxiv.org/pdf/1605.02065.pdf#page=15
-    return math.exp(-((eps - rho) ** 2) / (4 * rho))
+    return np.exp(-((eps - rho) ** 2) / (4 * rho))
 
 
 # Our new bound:
@@ -62,14 +61,14 @@ def cdp_delta(rho, eps):
     amax = (eps + 1) / (2 * rho) + 2
     for i in range(1000):  # should be enough iterations
         alpha = (amin + amax) / 2
-        derivative = (2 * alpha - 1) * rho - eps + math.log1p(-1.0 / alpha)
+        derivative = (2 * alpha - 1) * rho - eps + np.log1p(-1.0 / alpha)
         if derivative < 0:
             amin = alpha
         else:
             amax = alpha
     # now calculate delta
-    delta = math.exp(
-        (alpha - 1) * (alpha * rho - eps) + alpha * math.log1p(-1 / alpha)
+    delta = np.exp(
+        (alpha - 1) * (alpha * rho - eps) + alpha * np.log1p(-1 / alpha)
     ) / (alpha - 1.0)
     return min(delta, 1.0)  # delta<=1 always
 
@@ -82,8 +81,8 @@ def cdp_eps(rho, delta):
     if delta >= 1 or rho == 0:
         return 0.0  # if delta>=1 or rho=0 then anything goes
     epsmin = 0.0  # maintain cdp_delta(rho,eps)>=delta
-    epsmax = rho + 2 * math.sqrt(
-        rho * math.log(1 / delta)
+    epsmax = rho + 2 * np.sqrt(
+        rho * np.log(1 / delta)
     )  # maintain cdp_delta(rho,eps)<=delta
     # to compute epsmax we use the standard bound
     for i in range(1000):

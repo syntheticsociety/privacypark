@@ -2,7 +2,8 @@
 Functions for converting between concentrated and approximate DP
 """
 
-import math
+import numpy as np
+
 
 """
 This function finds the optimal value of delta such that rho-CDP implies (eps, delta)-DP.
@@ -32,13 +33,13 @@ def cdp_delta(rho, eps, iterations=1000):
     alpha = None
     for i in range(iterations):
         alpha = (amin + amax) / 2
-        derivative = (2 * alpha - 1) * rho - eps + math.log1p(-1.0 / alpha)
+        derivative = (2 * alpha - 1) * rho - eps + np.log1p(-1.0 / alpha)
         if derivative < 0:
             amin = alpha
         else:
             amax = alpha
 
-    delta = math.exp((alpha - 1) * (alpha * rho - eps) + alpha * math.log1p(-1 / alpha)) / (
+    delta = np.exp((alpha - 1) * (alpha * rho - eps) + alpha * np.log1p(-1 / alpha)) / (
         alpha - 1.0
     )
     delta = min(delta, 1.0)  # delta <= 1
@@ -64,7 +65,7 @@ def cdp_eps(rho, delta, iterations=1000):
         return 0.0
 
     epsmin = 0.0  # maintain cdp_delta(rho,eps) >= delta
-    epsmax = rho + 2 * math.sqrt(rho * math.log(1 / delta))  # maintain cdp_delta(rho,eps) <= delta
+    epsmax = rho + 2 * np.sqrt(rho * np.log(1 / delta))  # maintain cdp_delta(rho,eps) <= delta
     for i in range(iterations):
         eps = (epsmin + epsmax) / 2
         if cdp_delta(rho, eps) <= delta:

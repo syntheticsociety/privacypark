@@ -5,8 +5,6 @@ import warnings
 
 import pandas as pd
 import ray
-from sklearn.compose import ColumnTransformer
-from sklearn.preprocessing import KBinsDiscretizer
 
 from privacypark.generators.privatepgm import AIMModel, MSTModel
 from privacypark.utils import checkpoint, deterministic
@@ -28,9 +26,24 @@ class AbstractActor(ABC):
         self._fit_params = fit_params or {}
         self._gen_params = gen_params or {}
 
-    def _log_debug(self, *args, **kwargs):
+    def _log(self, level, *args, **kwargs):
         logger = logging.getLogger(__name__)
-        logger.info(*args, **kwargs)
+        prefix = f"[{self.get_class_name()}]"
+        if args:
+            message = f"{prefix} {args[0]}"
+            new_args = (message,) + args[1:]
+        else:
+            new_args = (prefix,)
+        logger.log(level, *new_args, **kwargs)
+
+    def _log_debug(self, *args, **kwargs):
+        self._log(logging.DEBUG, *args, **kwargs)
+
+    def _log_info(self, *args, **kwargs):
+        self._log(logging.INFO, *args, **kwargs)
+
+    def _log_warning(self, *args, **kwargs):
+        self._log(logging.WARNING, *args, **kwargs)
 
     @abstractmethod
     def _get_model_cls(self, model_name: str):
@@ -44,20 +57,17 @@ class AbstractActor(ABC):
         p = self._model_params.copy()
         p.update(kwargs)
 
-        self._log_debug("[%s] Creating model instance %s with parameters %s",
-                  self.get_class_name(), model_cls.__name__, p)
+        self._log_debug("Creating model instance %s with parameters %s", p)
         return model_cls(**self._model_params)
 
     def fit_model(self, data: pd.DataFrame):
-        self._log_debug("[%s] Fitting model with data shape %s and parameters %s",
-                  self.get_class_name(), data.shape, self._fit_params)
+        self._log_debug("Fitting model with data shape %s and parameters %s", data.shape, self._fit_params)
         model = self.get_model_instance()
         model.fit(data, **self._fit_params)
         return model
 
     def generate_data(self, model, count: int):
-        self._log_debug("[%s] Generating %d samples with parameters %s",
-                  self.get_class_name(), count, self._gen_params)
+        self._log_debug("Generating %d samples with parameters %s", count, self._gen_params)
         return model.sample(count, **self._gen_params)
 
     @deterministic
@@ -79,9 +89,8 @@ class AbstractActor(ABC):
         synth_df = self.generate_data(model, count)
 
         if output_file_path:
-            synth_df.to_csv(output_file_path, index=False)
-        else:
-            return synth_df
+            return synth_df.to_csv(output_file_path, index=False)
+        return synth_df
 
 
 @ray.remote(num_cpus=1)
@@ -196,7 +205,7 @@ class DPartActor(AbstractActor):
         return model.sample(count)
 
 
-@ray.remote(num_cpus=1, num_gpus=.1)
+@ray.remote(num_cpus=1, num_gpus=1)
 class RAPActor(AbstractActor):
     """A Ray actor for generating synthetic data using RAP."""
 
@@ -214,8 +223,7 @@ class RAPActor(AbstractActor):
         return all_models[model_name]
 
     def generate_data(self, model, count: int):
-        self._log_debug("[%s] Generating %d samples with parameters %s",
-            self.get_class_name(), count, self._gen_params)
+        self._log_debug("Generating %d samples with parameters %s", count, self._gen_params)
         return model.generate(count, **self._gen_params)
 
 
@@ -243,8 +251,6 @@ class CTABGANActor(AbstractActor):
 @ray.remote(num_cpus=1, num_gpus=.1)
 class PrivatePGMActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
-
-
         models = {
             "aim": AIMModel,
             "mst": MSTModel
@@ -253,26 +259,3 @@ class PrivatePGMActor(AbstractActor):
         if model_name not in models:
             raise ModelNotFoundError(model_name)
         return models[model_name]
-
-    def fit_model(self, data: pd.DataFrame):
-        data = data.copy()
-
-        n_bins = self._model_params.get("n_bins", 32)
-        cols_to_discretize = [col for col in data.select_dtypes("number").columns if data[col].nunique() > n_bins]
-
-        encoder = KBinsDiscretizer(n_bins=n_bins, encode="ordinal", strategy="uniform")
-        transformer = ColumnTransformer([("discretizer", encoder, cols_to_discretize)], remainder="passthrough")
-        transformer.set_output(transform="pandas")
-        data_transformed = transformer.fit_transform(data)
-
-        model = super().fit_model(data_transformed)
-        model.column_transformer = transformer
-        return model
-
-    def generate_data(self, model, count: int):
-        df_transformed = model.sample(count, **self._gen_params)
-
-        # If the model has a column transformer, use it to inverse transform the discretized columns.
-        if hasattr(model, "column_transformer"):
-            return model.column_transformer.inverse_transform(df_transformed)
-        return df_transformed
