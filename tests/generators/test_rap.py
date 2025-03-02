@@ -21,7 +21,7 @@ class TestRAPActor(AbstractActorTest):
 
     @pytest.mark.parametrize("epsilon", [0.1, 1.0, 10.0])
     def test_different_epsilons(self, ray_init, sample_data, epsilon):
-        actor = self.create_actor("rapsoftmax", fit_params={"epsilon": epsilon})
+        actor = self.create_actor("rapsoftmax", fit_params={"epsilon": epsilon, "T": 2})
         data = ray.get(actor.fit_and_generate.remote(sample_data, count=100))
 
         assert isinstance(data, pd.DataFrame)

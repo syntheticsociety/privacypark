@@ -267,12 +267,10 @@ class KWayMarginalQMTorch(KWayMarginalQM):
         answers = []
         for queries_batch in queries_iterable:
             answers_batch = data_onehot[:, queries_batch]
-            # answers_batch[:, queries_batch == -1] = True
-            # answers_batch = answers_batch.all(axis=-1)
-            answers_batch[:, queries_batch == -1] = 1
-            answers_batch = answers_batch.prod(axis=-1)
-            answers_batch = answers_batch * weights
-            answers_batch = answers_batch.sum(0)
+            mask = (queries_batch.unsqueeze(0) == -1)
+            answers_batch = torch.where(mask, torch.ones_like(answers_batch), answers_batch)
+            prod = answers_batch.prod(dim=-1)
+            answers_batch = (prod * weights).sum(dim=0)
             answers.append(answers_batch)
         answers = torch.cat(answers)
         return answers

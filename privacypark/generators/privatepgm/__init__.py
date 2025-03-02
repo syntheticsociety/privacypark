@@ -13,7 +13,7 @@ class MSTModel:
         self.undo_compress_fn = None
 
     def fit(self, data: pd.DataFrame):
-        from mbi import Dataset, Domain, estimation   # noqa: I001
+        from mbi import Dataset, Domain, estimation  # noqa: I001
         from privacypark.generators.privatepgm.cdp2adp import cdp_rho
         from privacypark.generators.privatepgm.mst import compress_domain, measure, select
 
@@ -31,10 +31,9 @@ class MSTModel:
         self.model = estimation.mirror_descent(data.domain, log1 + log2, iters=10000)
         self.undo_compress_fn = undo_compress_fn
 
-    def sample(self, size:int | None = None):
+    def sample(self, size: int | None = None):
         synth = self.model.synthetic_data(size)
         return self.undo_compress_fn(synth).df
-
 
 
 class AIMModel:
@@ -44,17 +43,25 @@ class AIMModel:
 
         self.est = None
 
-    def fit(self, data: pd.DataFrame, kways: int = 3):
+    def fit(
+        self,
+        data: pd.DataFrame,
+        kways: int = 2,
+        max_cells: int = 10_000,
+        max_model_size: int = 80,
+        max_iters: int = 1_000,
+    ):
         from mbi import Dataset, Domain  # noqa: I001
         from privacypark.generators.privatepgm.aim import AIM
 
         data = Dataset(data, Domain.fromdict({col: len(data[col].unique()) for col in data.columns}))
 
         workload = list(itertools.combinations(data.domain, kways))
+        workload = [cl for cl in workload if data.domain.size(cl) <= max_cells]
         workload = [(cl, 1.0) for cl in workload]
 
-        aim = AIM(self.epsilon, self.delta)
+        aim = AIM(self.epsilon, self.delta, max_model_size=max_model_size, max_iters=max_iters)
         self.model = aim.run(data, workload)
 
-    def sample(self, size:int | None = None):
+    def sample(self, size: int | None = None):
         return self.model.synthetic_data(size).df
