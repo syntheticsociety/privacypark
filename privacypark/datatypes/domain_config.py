@@ -29,6 +29,7 @@ class Action(str, Enum):
 class PreprocessingConfig(BaseModel):
     missing_ordinal_categories: Action = Field(default=Action.ignore)
     missing_ordinal_categories_in_data: Action = Field(default=Action.error)
+    continuous_binning: int = 32
 
 
 class DomainConfig(BaseModel):
@@ -39,6 +40,7 @@ class DomainConfig(BaseModel):
         - preprocessing: Configuration options including:
             - missing_ordinal_categories: "warn", "ignore", "error" (default: "ignore")
             - missing_ordinal_categories_in_data: "warn", "ignore", "error" (default: "error")
+            - continuous_binning: Number of bins for continuous features (default: 32)
     """
     features: dict[str, FeatureType]
     features_categories: dict[str, list[str]] | None = Field(default_factory=dict)
