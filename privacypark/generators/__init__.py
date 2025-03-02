@@ -60,13 +60,19 @@ class GeneratorFlow:
                 "OrdinalEncoder"
             )
             log.debug("Using nominal encoder %s for actor %s", nominal_encoder, actor_classname)
+            # add an ordinal encoder to kbin discretizer for privatepgm and rap
+            continuous_encoder = (
+                "kbindiscretizer" if actor_classname in ("PrivatePGMActor", "RapActor") else
+                "minmax"
+            )
+            log.debug("Using continuous encoder %s for actor %s", continuous_encoder, actor_classname)
 
             # Preprocessing
             from privacypark.generators.preprocessing import inverse_transform_data, transform_data
             log.info("Preprocessing %s", sample_df_path)
             sample_df_rep = pd.read_csv(sample_df_path)
             dtypes = sample_df_rep.dtypes
-            data, preprocessor = transform_data(sample_df_rep, domain, nominal_encoder=nominal_encoder)
+            data, preprocessor = transform_data(sample_df_rep, domain, nominal_encoder, continuous_encoder)
             joblib.dump(preprocessor, preprocessor_path, compress=1)
 
             # Generation
