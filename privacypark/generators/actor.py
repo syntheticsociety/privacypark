@@ -142,7 +142,7 @@ class SDVActor(AbstractActor):
         return super().fit_model(data)
 
 
-@ray.remote(num_cpus=1, num_gpus=.1)
+@ray.remote(num_cpus=1, num_gpus=.25)
 class SynthCityActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
         return NotImplemented
@@ -248,7 +248,7 @@ class CTABGANActor(AbstractActor):
         return pd.DataFrame(arr, columns=columns)
 
 
-@ray.remote(num_cpus=1, num_gpus=.1)
+@ray.remote(num_cpus=1, num_gpus=1)
 class PrivatePGMActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
         models = {

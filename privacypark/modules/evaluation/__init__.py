@@ -23,8 +23,9 @@ def create_symlink(origin_path, destination_path):
 
 
 class EvaluationFlow:
-    def __init__(self, cfg):
+    def __init__(self, cfg, ui):
         self.cfg = cfg
+        self.ui = ui
 
         self.output_path = Path(cfg.modules.evaluation.output_path)
         self.output_path.mkdir(parents=True, exist_ok=True)
@@ -49,8 +50,6 @@ class EvaluationFlow:
         if self.symlink_original and self.original_count is not None:
             msg = "Cannot create a symlink and sample the dataset at the same time."
             raise ValueError(msg)
-
-        self.loop = asyncio.get_event_loop()
 
     @deterministic
     async def prepare_original(self, *, output_dir: Path):
@@ -82,17 +81,20 @@ class EvaluationFlow:
             output_dir_rep.mkdir(parents=True, exist_ok=True)
             await self.prepare_original(output_dir=output_dir_rep, _random_seed_offset=i)
 
-        tqdm_desc = "evaluation: Prepare dataset for experiments"
-        await tqdm.gather(*[_prep(i) for i in range(self.reps)], desc=tqdm_desc)
+        await self.ui.update_task("evaluation", "preparation", 0, self.reps)
+        for i, fut in enumerate(asyncio.as_completed([_prep(i) for i in range(self.reps)])):
+            await fut
+            if self.ui:
+                await self.ui.update_task("evaluation", "preparation", i + 1, self.reps)
 
-    def run(self):
+    async def run(self):
         # Prepare the original dataset
-        self.loop.run_until_complete(self.prepare_loop())
+        await self.prepare_loop()
 
         # Generate a synthetic dataset for each repetition, model, etc.
         log.info("Generating synthetic data for module '%s'", "evaluation")
-        asyncio.run(GeneratorFlow(self.cfg, "evaluation").run())
+        await GeneratorFlow(self.cfg, "evaluation", self.ui).run()
 
 
-def run(cfg):
-    EvaluationFlow(cfg).run()
+async def run(cfg, ui):
+    await EvaluationFlow(cfg, ui).run()

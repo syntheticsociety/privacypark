@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from pathlib import Path
 
@@ -28,9 +29,10 @@ def generator_config_from_omegaconf(generator_name, generator):
 
 
 class GeneratorFlow:
-    def __init__(self, cfg, module_name):
+    def __init__(self, cfg, module_name, ui):
         self.cfg = cfg
         self.module_name = module_name
+        self.ui = ui
 
         self.reps = cfg.modules.get(module_name).reps
         self.synth_count = cfg.modules.get(module_name).synth_count
@@ -62,7 +64,7 @@ class GeneratorFlow:
             log.debug("Using nominal encoder %s for actor %s", nominal_encoder, actor_classname)
             # add an ordinal encoder to kbin discretizer for privatepgm and rap
             continuous_encoder = (
-                "kbindiscretizer" if actor_classname in ("PrivatePGMActor", "RapActor") else
+                "kbin" if actor_classname in ("PrivatePGMActor", "RAPActor") else
                 "minmax"
             )
             log.debug("Using continuous encoder %s for actor %s", continuous_encoder, actor_classname)
@@ -120,7 +122,12 @@ class GeneratorFlow:
                 )
                 futures.append(f)
 
-        if len(futures) != 0:
+        if self.ui:
+            await self.ui.update_task(self.module_name, generator_config.name, 0, self.reps)
+            for i, fut in enumerate(asyncio.as_completed(futures)):
+                await fut
+                await self.ui.update_task(self.module_name, generator_config.name, i + 1, self.reps)
+        else:
             tqdm_desc = f"privacypark.{self.module_name}: Generate synthetic dataset ({generator_config.name})"
             await tqdm.gather(*futures, desc=tqdm_desc)
 
@@ -129,8 +136,12 @@ class GeneratorFlow:
         Run synthetic data generation for the specified module, e.g.,
         privacy.attribute_inference or privacy.membership_inference.
         """
-        for generator_name, generator in self.cfg.generators.items():
-            await self.run_each(
-                generator_name,
-                generator_config_from_omegaconf(generator_name, generator),
+        # Run all generators in parallel
+        tasks = [
+            self.run_each(
+            generator_name,
+            generator_config_from_omegaconf(generator_name, generator),
             )
+            for generator_name, generator in self.cfg.generators.items()
+        ]
+        await asyncio.gather(*tasks)
