@@ -40,9 +40,9 @@ class RAPBase(ABC):
         qm = get_qm(data, self.marginal, device)
         model = get_model(qm, self.K, device, self.seed)
         self.generator = model["G"]
-        
+
         return data, qm, model
-    
+
     def generate(self, count):
         return self.generator.get_syndata(num_samples=count).df
 

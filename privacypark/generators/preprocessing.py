@@ -7,6 +7,7 @@ from sklearn.preprocessing import (
     MinMaxScaler,
     OneHotEncoder,
     OrdinalEncoder,
+    FunctionTransformer
 )
 
 from privacypark.datatypes.domain_config import DomainConfig
@@ -48,7 +49,7 @@ def make_preprocessor_from_domain_config(domain_conf: DomainConfig, nominal_enco
         if continuous_encoder == "minmax":
             transformers.append(("minmax", MinMaxScaler(), continuous_cols))
         else:  # continuous_encoder == "kbin"
-            n_bins = domain_conf.preprocessing.get("continuous_binning", 32)
+            n_bins = domain_conf.preprocessing.continuous_binning
             transformers.append(("kbin", KBinsDiscretizer(n_bins=n_bins, encode="ordinal", strategy="uniform"), continuous_cols))
 
     def add_ordinal_transformers(transformer_name, columns, features_order):
@@ -141,6 +142,7 @@ def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> 
         t_indices = list(range(slice_.start, slice_.stop, 1 if slice_.step is None else slice_.step))
         slice_data = data.iloc[:, t_indices].to_numpy()
 
+        inv_cols = None
         if t == "passthrough":
             inv_cols = pd.DataFrame(data.iloc[:, t_indices].values, columns=t_cols, index=data.index)
         elif isinstance(t, KBinsDiscretizer):
@@ -160,6 +162,11 @@ def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> 
 
             for i, col in enumerate(t_cols):
                 inv_cols[col] = inv_cols[col].astype(t.categories_[i].dtype)
+        elif isinstance(t, FunctionTransformer):
+            inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
+        else:
+            msg = f"Unsupported transformer type: {type(t)}"
+            raise ValueError(msg)
 
         if set(inv_cols.columns).issubset(inv_data.columns):
             inv_data[inv_cols.columns] = inv_cols
