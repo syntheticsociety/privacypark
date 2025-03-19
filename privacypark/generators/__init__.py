@@ -125,10 +125,10 @@ class GeneratorFlow:
                 futures.append(f)
 
         if self.ui:
-            await self.ui.update_progress(self.module_name, task=generator_config.name, progress=0, total=len(futures))
+            await self.ui.update_task(self.module_name, generator_config.name, 0, len(futures))
             for i, fut in enumerate(asyncio.as_completed(futures)):
                 await fut
-                await self.ui.update_progress(self.module_name, task=generator_config.name, progress=i + 1, total=len(futures))
+                await self.ui.update_task(self.module_name, generator_config.name, i + 1, len(futures))
         else:
             tqdm_desc = f"privacypark.{self.module_name}: Generate synthetic dataset ({generator_config.name})"
             await tqdm.gather(*futures, desc=tqdm_desc)
