@@ -27,13 +27,16 @@ async def run_modules(cfg, ui=None):
     for modpath in cfg.settings.modules:
         log.info("Starting module %s", modpath)
 
+        mod = importlib.import_module(f".{modpath}", package=__package__)
+        modname = mod.__name__
+        await ui.update_progress(modname, status="inprogress") if ui else None
+
         try:
-            mod = importlib.import_module(f".{modpath}", package=__package__)
-            await ui.update_module(modpath, "inprogress") if ui else None
             await mod.run(cfg, ui)
-            await ui.update_module(modpath, "complete") if ui else None
+            await ui.update_progress(modname, status="complete") if ui else None
         except Exception as e:
-            await ui.update_module(modpath, "failed") if ui else None
+            # how do we define modname without running the module?
+            await ui.update_progress(modname, status="failed") if ui else None
             log.exception("Module %s failed: %s", modpath, e)
             break
 
@@ -58,11 +61,9 @@ async def run_workflow(cfg, *, use_rich_ui=False, ray_dashboard=False, verbose=0
 
     # Initialize UI first if enabled to provide a user interface for monitoring the workflow progress
     from privacypark.interface import TextualUI
-    from textual._context import active_app
 
     async def callback():
         # Initialize environment
-        print("callback started...")
         log.warning("Initializing environment")
         await asyncio.sleep(5)
         import_list = cfg.settings.get("imports", [])
@@ -89,9 +90,5 @@ async def run_workflow(cfg, *, use_rich_ui=False, ray_dashboard=False, verbose=0
 
     ui = TextualUI(callback)
     t1 = asyncio.create_task(ui.run_async())
-    # t2 = asyncio.create_task(callback())
     await t1
-    # await t2
-    # await ui.run_async()
-    # await callback())
 
