@@ -81,11 +81,11 @@ class EvaluationFlow:
             output_dir_rep.mkdir(parents=True, exist_ok=True)
             await self.prepare_original(output_dir=output_dir_rep, _random_seed_offset=i)
 
-        await self.ui.update_task("evaluation", "preparation", 0, self.reps)
+        await self.ui.update_progress(__name__, task="preparation", progress=0, total=self.reps)
         for i, fut in enumerate(asyncio.as_completed([_prep(i) for i in range(self.reps)])):
             await fut
             if self.ui:
-                await self.ui.update_task("evaluation", "preparation", i + 1, self.reps)
+                await self.ui.update_progress(__name__, task="preparation", progress=i + 1, total=self.reps)
 
     async def run(self):
         # Prepare the original dataset
@@ -93,7 +93,7 @@ class EvaluationFlow:
 
         # Generate a synthetic dataset for each repetition, model, etc.
         log.info("Generating synthetic data for module '%s'", "evaluation")
-        await GeneratorFlow(self.cfg, "evaluation", self.ui).run()
+        await GeneratorFlow(self.cfg, __name__, self.ui).run()
 
 
 async def run(cfg, ui):

@@ -34,9 +34,11 @@ class GeneratorFlow:
         self.module_name = module_name
         self.ui = ui
 
-        self.reps = cfg.modules.get(module_name).reps
-        self.synth_count = cfg.modules.get(module_name).synth_count
-        self.output_path = Path(cfg.modules.get(module_name).output_path)
+        module_name_short = module_name.split(".")[-1]
+
+        self.reps = cfg.modules.get(module_name_short).reps
+        self.synth_count = cfg.modules.get(module_name_short).synth_count
+        self.output_path = Path(cfg.modules.get(module_name_short).output_path)
 
     @checkpoint(track="synth_df_path")
     async def _generate_sample(
@@ -123,10 +125,10 @@ class GeneratorFlow:
                 futures.append(f)
 
         if self.ui:
-            await self.ui.update_task(self.module_name, generator_config.name, 0, self.reps)
+            await self.ui.update_progress(self.module_name, task=generator_config.name, progress=0, total=len(futures))
             for i, fut in enumerate(asyncio.as_completed(futures)):
                 await fut
-                await self.ui.update_task(self.module_name, generator_config.name, i + 1, self.reps)
+                await self.ui.update_progress(self.module_name, task=generator_config.name, progress=i + 1, total=len(futures))
         else:
             tqdm_desc = f"privacypark.{self.module_name}: Generate synthetic dataset ({generator_config.name})"
             await tqdm.gather(*futures, desc=tqdm_desc)
