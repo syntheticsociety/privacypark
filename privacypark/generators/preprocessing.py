@@ -3,15 +3,9 @@ import logging
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
-from sklearn.preprocessing import (
-    MinMaxScaler,
-    OneHotEncoder,
-    OrdinalEncoder,
-    FunctionTransformer
-)
+from sklearn.preprocessing import FunctionTransformer, KBinsDiscretizer, MinMaxScaler, OneHotEncoder, OrdinalEncoder
 
 from privacypark.datatypes.domain_config import DomainConfig
-from sklearn.preprocessing import KBinsDiscretizer
 
 
 log = logging.getLogger(__name__)

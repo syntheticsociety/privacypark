@@ -4,9 +4,8 @@ import re
 
 from textual.app import App
 from textual.binding import Binding
-from textual.containers import Horizontal
 from textual.events import Print
-from textual.widgets import Footer, Header, RichLog, Static, Tree
+from textual.widgets import Footer, Header, RichLog, Static, TabbedContent, Tree
 
 
 # Configure logging
@@ -25,38 +24,31 @@ class ModuleProgress(Static):
     def on_mount(self) -> None:
         self.tree.root.expand_all()
 
-    async def update_progress(
-        self,
-        module: str,
-        task: str | None = None,
-        progress: int | None = None,
-        total: int | None = None,
-        status: str | None = None,
-    ) -> None:
-        # Create module node if it doesn't exist
-        if module not in self.modules:
-            node = self.tree.root.add(f"[bold]{module}[/bold]", expand=True)
-            self.modules[module] = {"node": node, "tasks": {}}
+    def get_module(self, module_name: str):
+        if module_name not in self.modules:
+            node = self.tree.root.add(f"[bold]{module_name}[/bold]", expand=True)
+            self.modules[module_name] = {"node": node, "tasks": {}}
+        return self.modules[module_name]
 
-        module_node = self.modules[module]["node"]
+    def get_task(self, task_name: str, module_name: str):
+        module = self.get_module(module_name)
+        if task_name not in module["tasks"]:
+            task_node = module["node"].add_leaf(task_name)
+            module["tasks"][task_name] = task_node
+        return module["tasks"][task_name]
 
-        # Update module status if provided
-        if status:
-            style = {"inprogress": "bold", "complete": "bold green", "failed": "bold red"}.get(status, "bold")
-            module_node.label = f"[{style}]{module}[/{style}]"
-            module_node.refresh()
-
-        # Update task progress if all required parameters are provided
-        if task and progress is not None and total is not None:
-            tasks = self.modules[module]["tasks"]
-            if task not in tasks:
-                tasks[task] = module_node.add_leaf(task)
-
-            task_node = tasks[task]
-            task_node.label = (
+    async def update_task(self, module: str, task: str, progress: int, total: int) -> None:
+        task_node = self.get_task(task, module)
+        task_node.label = (
                 f"[green]{task} ({progress}/{total})[/green]" if progress >= total else f"{task} ({progress}/{total})"
             )
-            task_node.refresh()
+        task_node.refresh()
+
+    async def update_status(self, module: str, status: str) -> None:
+        module_node = self.get_module(module)["node"]
+        style = {"inprogress": "bold", "complete": "bold green", "failed": "bold red"}.get(status, "bold")
+        module_node.label = f"[{style}]{module}[/{style}]"
+        module_node.refresh()
 
 
 class PrintLog(RichLog):
@@ -75,17 +67,6 @@ class TextualUI(App):
     #main-container {
         width: 100%;
         height: 100%;
-    }
-
-    #output-log {
-        width: 70%;
-        height: 100%;
-    }
-
-    #module-progress {
-        width: 30%;
-        height: 100%;
-        overflow-y: auto;
     }
     """
 
@@ -111,25 +92,19 @@ class TextualUI(App):
         """Define the widget composition."""
         yield Header()
 
-        with Horizontal(id="main-container"):
-            self.output_log = PrintLog(markup=True, id="output-log")
-            yield self.output_log
+        with TabbedContent("Progress", "Logs"):
             self.module_progress = ModuleProgress(id="module-progress")
             yield self.module_progress
+            self.output_log = PrintLog(markup=True, id="output-log")
+            yield self.output_log
 
         yield Footer()
 
         self.running_loop = asyncio.get_event_loop()
         self.call_callback_once()
 
-    async def update_progress(
-        self,
-        module: str,
-        task: str | None = None,
-        progress: int | None = None,
-        total: int | None = None,
-        status: str | None = None,
-    ) -> None:
-        await self.module_progress.update_progress(
-            module=module, task=task, progress=progress, total=total, status=status
-        )
+    async def update_status(self, module: str, status: str) -> None:
+        await self.module_progress.update_status(module, status)
+
+    async def update_task(self, module: str, task: str, progress: int, total: int) -> None:
+        await self.module_progress.update_task(module, task, progress, total)

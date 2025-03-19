@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import ClassVar
 
-from .actor import BuiltinActor, DPartActor, RAPActor, SDVActor, SynthCityActor, PrivatePGMActor, CTABGANActor
+from .actor import BuiltinActor, CTABGANActor, DPartActor, PrivatePGMActor, RAPActor, SDVActor, SynthCityActor
 
 
 @dataclass

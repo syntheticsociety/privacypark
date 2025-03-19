@@ -29,14 +29,14 @@ async def run_modules(cfg, ui=None):
 
         mod = importlib.import_module(f".{modpath}", package=__package__)
         modname = mod.__name__
-        await ui.update_progress(modname, status="inprogress") if ui else None
+        await ui.update_status(modname, "inprogress") if ui else None
 
         try:
             await mod.run(cfg, ui)
-            await ui.update_progress(modname, status="complete") if ui else None
+            await ui.update_status(modname, "complete") if ui else None
         except Exception as e:
             # how do we define modname without running the module?
-            await ui.update_progress(modname, status="failed") if ui else None
+            await ui.update_status(modname, "failed") if ui else None
             log.exception("Module %s failed: %s", modpath, e)
             break
 
