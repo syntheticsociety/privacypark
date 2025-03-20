@@ -22,7 +22,20 @@ class Provider:
         "rap": RAPActor,
         "dpart": DPartActor,
         "privatepgm": PrivatePGMActor,
-        "ctabgan": CTABGANActor
+        "ctabgan": CTABGANActor,
+    }
+
+    # Model-specific options dictionary
+    _model_options: ClassVar[dict] = {
+        "synthcity:great": {"num_gpus": 1},
+        "synthcity:pategan": {"num_gpus": 0.1},
+        "synthcity:ctgan": {"num_gpus": 0.1},
+        "synthcity:privbayes": {"num_gpus": 0.1},
+        "synthcity:rtvae": {"num_gpus": 0.1},
+
+        "sdv:CTGANSynthesizer": {"num_gpus": 0.1},
+        "sdv:TVAESynthesizer": {"num_gpus": 0.1},
+        "sdv:GaussianCopulaSynthesizer": {"num_gpus": 0.01},
     }
 
     @classmethod
@@ -34,9 +47,9 @@ class Provider:
 
         provider, model = name.split(":", 1)
         if provider in cls._providers:
-            if runtime_env is None:
-                return cls._providers[provider].remote(model, **(kwargs or {}))
-            return cls._providers[provider].options(runtime_env=runtime_env).remote(model, **(kwargs or {}))
+            options = {} if runtime_env is None else {"runtime_env": runtime_env}
+            options.update(cls._model_options.get(name, {}))
+            return cls._providers[provider].options(**options).remote(model, **(kwargs or {}))
 
         msg = f"Provider not defined: {provider}. The available providers are: {list(cls._providers.keys())}"
         raise KeyError(msg)
@@ -48,5 +61,5 @@ class Provider:
             runtime_env=g.runtime_env,
             model_params=g.model_params,
             fit_params=g.fit_params,
-            gen_params=g.gen_params
+            gen_params=g.gen_params,
         )

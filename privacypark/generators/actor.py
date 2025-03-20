@@ -113,7 +113,7 @@ class BuiltinActor(AbstractActor):
         return all_models[model_name]
 
 
-@ray.remote(num_cpus=1, num_gpus=0.1)
+@ray.remote(num_cpus=1)
 class SDVActor(AbstractActor):
     """A Ray actor for generating synthetic data using SDV (version 1.13)."""
 
@@ -123,6 +123,7 @@ class SDVActor(AbstractActor):
 
     def _get_model_cls(self, model_name):
         import sdv.single_table
+
         return getattr(sdv.single_table, model_name)
 
     def fit_model(self, data: pd.DataFrame):
@@ -143,13 +144,14 @@ class SDVActor(AbstractActor):
         return super().fit_model(data)
 
 
-@ray.remote(num_cpus=1, num_gpus=0.25)
+@ray.remote(num_cpus=1)
 class SynthCityActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
         return NotImplemented
 
     def get_model_instance(self):
         from synthcity.plugins import Plugins
+
         return Plugins().get(self._model_name, **self._model_params)
 
     def generate_data(self, model, count: int):
@@ -235,7 +237,7 @@ class CTABGANActor(AbstractActor):
         df: pd.DataFrame,
         mixed_high_frequency_threshold: float = 0.05,
         mixed_mode_max_ratio: float = 0.5,
-        cat_min_unique_threshold: int = 20,
+        cat_min_unique_threshold: int = 50,
         cat_min_unique_ratio: float = 0.1,
     ) -> dict:
         """
@@ -254,6 +256,9 @@ class CTABGANActor(AbstractActor):
         general = []  # Index of continuous columns that need simple normalization
         non_categorical = []  # Index of integer columns that should be treated as continuous
 
+        # Add logs for all dtypes before:
+        self._log_warning("Column dtypes before inference:\n%s", df.dtypes)
+
         # Analyze each column
         for i, col_name in enumerate(df.columns):
             col = df[col_name]
@@ -266,12 +271,10 @@ class CTABGANActor(AbstractActor):
             )
 
             # Categorical detection
-            if not is_numeric or (
-                is_integer and n_unique <= min(cat_min_unique_threshold, len(df) * cat_min_unique_ratio)
-            ):
+            if not is_numeric or (is_integer and n_unique <= cat_min_unique_threshold):
                 categorical.append(i)
                 category_reason = "non-numeric" if not is_numeric else f"integer with {n_unique} unique values"
-                self._log_debug(f"Column {i} ({col_name}): categorical - {category_reason}")
+                self._log_warning(f"Column {i} ({col_name}): categorical - {category_reason}")
                 continue
 
             # Mixed column detection - check for modal values in otherwise continuous data
@@ -282,21 +285,21 @@ class CTABGANActor(AbstractActor):
                 if len(modes) > 0 and len(modes) < n_unique * mixed_mode_max_ratio:
                     # This looks like a mixed column with modes
                     mixed[i] = modes
-                    self._log_debug(f"Column {i} ({col_name}): mixed - numeric with {len(modes)} modal values")
+                    self._log_warning(f"Column {i} ({col_name}): mixed - numeric with {len(modes)} modal values")
                     continue
 
             # Integer columns that should be treated as continuous
             if is_integer and n_unique > cat_min_unique_threshold:
                 categorical.append(i)  # Added to both 'categorical' and 'non_categorical', not 'general'
                 non_categorical.append(i)
-                self._log_debug(f"Column {i} ({col_name}): integer as continuous - {n_unique} unique values")
+                self._log_warning(f"Column {i} ({col_name}): integer as continuous - {n_unique} unique values")
                 continue
 
             # Everything else is considered a general continuous feature
             general.append(i)
-            self._log_debug(f"Column {i} ({col_name}): general continuous")
+            self._log_warning(f"Column {i} ({col_name}): general continuous")
 
-        self._log_debug(
+        self._log_warning(
             "Column type inference complete: %d categorical, %d mixed, %d general, %d non-categorical",
             len(categorical),
             len(mixed),

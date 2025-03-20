@@ -70,6 +70,10 @@ pytest-html = ">=4.1.1,<5"
 pytest = "*"
 pytest-cov = "*"
 pytest-xdist = "*"
+gputil = "*"
+psutil = "*"
+matplotlib = "*"
+
 
 [tool.pixi.feature.feat-synthcity.dependencies]
 python = "==3.10.0"
@@ -83,6 +87,10 @@ libxcrypt1 = ">=4.4.36,<5"
 [tool.pixi.feature.feat-synthcity]
 target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "<2024.1"}
 pypi-dependencies = {ray = "==2.41.0", synthcity= "==0.2.11", privacypark = {path = ".", editable = true}}
+
+[tool.pixi.feature.feat-synthcity.tasks]
+synthcity-compile-pykeops = {cmd= ["bash", "scripts/compile_pykeops.sh"]}
+synthcity-test-pykeops = {cmd= ["python", "-c", "import pykeops; pykeops.test_numpy_bindings()"]}
 
 [tool.pixi.feature.feat-sdv]
 dependencies = {grpcio = "*", pandas = "*"}
@@ -131,7 +139,6 @@ scalene = ">=1.5.41,<2"
 private-pgm = {git = "https://github.com/ryan112358/private-pgm.git"}
 ray = "==2.41.0"
 privacypark = {path = ".", editable = true}
-
 
 [tool.black]
 line-length = 120
