@@ -106,7 +106,7 @@ class DataTransformer:
 
             elif info["type"] == "mixed":
                 gm1 = BayesianGaussianMixture(
-                    self.n_clusters,
+                    n_components=self.n_clusters,
                     weight_concentration_prior_type="dirichlet_process",
                     weight_concentration_prior=0.001,
                     max_iter=100,
@@ -114,7 +114,7 @@ class DataTransformer:
                     random_state=42,
                 )
                 gm2 = BayesianGaussianMixture(
-                    self.n_clusters,
+                    n_components=self.n_clusters,
                     weight_concentration_prior_type="dirichlet_process",
                     weight_concentration_prior=0.001,
                     max_iter=100,
