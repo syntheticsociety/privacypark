@@ -153,6 +153,7 @@ ignore = [
     "D",    # flake8-docstrings
     "TRY003", # Exception must not use a string literal, assign to variable first
     "EM101",
+    "T201",
 ]
 extend-select = [
     "B",    # flake8-bugbear

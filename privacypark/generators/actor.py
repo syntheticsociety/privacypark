@@ -3,6 +3,7 @@ import logging
 from pathlib import Path
 import warnings
 
+import numpy as np
 import pandas as pd
 import ray
 
@@ -57,7 +58,7 @@ class AbstractActor(ABC):
         p = self._model_params.copy()
         p.update(kwargs)
 
-        self._log_debug("Creating model instance %s with parameters %s", p)
+        self._log_debug("Creating model instance with parameters %s", p)
         return model_cls(**self._model_params)
 
     def fit_model(self, data: pd.DataFrame):
@@ -112,7 +113,7 @@ class BuiltinActor(AbstractActor):
         return all_models[model_name]
 
 
-@ray.remote(num_cpus=1, num_gpus=.1)
+@ray.remote(num_cpus=1, num_gpus=0.1)
 class SDVActor(AbstractActor):
     """A Ray actor for generating synthetic data using SDV (version 1.13)."""
 
@@ -142,7 +143,7 @@ class SDVActor(AbstractActor):
         return super().fit_model(data)
 
 
-@ray.remote(num_cpus=1, num_gpus=.25)
+@ray.remote(num_cpus=1, num_gpus=0.25)
 class SynthCityActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
         return NotImplemented
@@ -152,8 +153,7 @@ class SynthCityActor(AbstractActor):
         return Plugins().get(self._model_name, **self._model_params)
 
     def generate_data(self, model, count: int):
-        self._log_debug("[%s] Generating %d samples with parameters %s",
-            self.get_class_name(), count, self._gen_params)
+        self._log_debug("[%s] Generating %d samples with parameters %s", self.get_class_name(), count, self._gen_params)
         return model.generate(count, **self._gen_params).dataframe()
 
 
@@ -162,11 +162,7 @@ class DPartActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
         from dpart.engines import DPsynthpop, Independent, PrivBayes
 
-        models = {
-            "privbayes": PrivBayes,
-            "independent": Independent,
-            "dpsynthpop": DPsynthpop
-        }
+        models = {"privbayes": PrivBayes, "independent": Independent, "dpsynthpop": DPsynthpop}
 
         if model_name not in models:
             raise ModelNotFoundError(model_name)
@@ -212,10 +208,7 @@ class RAPActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
         from .rap import RAPModel, RAPSoftmaxModel
 
-        all_models = {
-            "rap": RAPModel,
-            "rapsoftmax": RAPSoftmaxModel
-        }
+        all_models = {"rap": RAPModel, "rapsoftmax": RAPSoftmaxModel}
 
         if model_name not in all_models:
             raise ModelNotFoundError(model_name)
@@ -227,7 +220,7 @@ class RAPActor(AbstractActor):
         return model.generate(count, **self._gen_params)
 
 
-@ray.remote(num_cpus=1, num_gpus=.1)
+@ray.remote(num_cpus=1, num_gpus=1)
 class CTABGANActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
         from privacypark.generators.ctab_gan_plus_dp import CTABGANSynthesizer
@@ -237,9 +230,96 @@ class CTABGANActor(AbstractActor):
 
         return CTABGANSynthesizer
 
+    def infer_column_types(
+        self,
+        df: pd.DataFrame,
+        mixed_high_frequency_threshold: float = 0.05,
+        mixed_mode_max_ratio: float = 0.5,
+        cat_min_unique_threshold: int = 20,
+        cat_min_unique_ratio: float = 0.1,
+    ) -> dict:
+        """
+        Automatically infer column types for CTABGANSynthesizer's DataTransformer.
+
+        Returns:
+            dict: A dictionary with the following keys:
+                - "categorical": List of indices for columns that are categorical.
+                - "mixed": Dictionary mapping column indices to modal values for mixed-type columns.
+                - "general": List of indices for continuous columns requiring simple normalization.
+                - "non_categorical": List of indices for integer columns treated as continuous.
+        """
+
+        categorical = []  # Index of categorical columns
+        mixed = {}  # Dict mapping column index to modal values
+        general = []  # Index of continuous columns that need simple normalization
+        non_categorical = []  # Index of integer columns that should be treated as continuous
+
+        # Analyze each column
+        for i, col_name in enumerate(df.columns):
+            col = df[col_name]
+            n_unique = col.nunique()
+            is_numeric = pd.api.types.is_numeric_dtype(col)
+
+            # Check if column has integer values
+            is_integer = pd.api.types.is_integer_dtype(col) or (
+                is_numeric and np.all(col.dropna() == col.dropna().astype(int))
+            )
+
+            # Categorical detection
+            if not is_numeric or (
+                is_integer and n_unique <= min(cat_min_unique_threshold, len(df) * cat_min_unique_ratio)
+            ):
+                categorical.append(i)
+                category_reason = "non-numeric" if not is_numeric else f"integer with {n_unique} unique values"
+                self._log_debug(f"Column {i} ({col_name}): categorical - {category_reason}")
+                continue
+
+            # Mixed column detection - check for modal values in otherwise continuous data
+            if is_numeric:
+                value_counts = col.value_counts(normalize=True)
+                # Find values that appear with unusually high frequency (potential modes)
+                modes = value_counts[value_counts > mixed_high_frequency_threshold].index.tolist()
+                if len(modes) > 0 and len(modes) < n_unique * mixed_mode_max_ratio:
+                    # This looks like a mixed column with modes
+                    mixed[i] = modes
+                    self._log_debug(f"Column {i} ({col_name}): mixed - numeric with {len(modes)} modal values")
+                    continue
+
+            # Integer columns that should be treated as continuous
+            if is_integer and n_unique > cat_min_unique_threshold:
+                categorical.append(i)  # Added to both 'categorical' and 'non_categorical', not 'general'
+                non_categorical.append(i)
+                self._log_debug(f"Column {i} ({col_name}): integer as continuous - {n_unique} unique values")
+                continue
+
+            # Everything else is considered a general continuous feature
+            general.append(i)
+            self._log_debug(f"Column {i} ({col_name}): general continuous")
+
+        self._log_debug(
+            "Column type inference complete: %d categorical, %d mixed, %d general, %d non-categorical",
+            len(categorical),
+            len(mixed),
+            len(general),
+            len(non_categorical),
+        )
+
+        return {
+            "categorical": categorical,
+            "mixed": mixed,
+            "general": general,
+            "non_categorical": non_categorical,
+        }
+
     def fit_model(self, data: pd.DataFrame):
         model = self.get_model_instance()
-        model.fit(data, categorical=list(range(data.shape[1])))
+
+        if "infer_column_types" in self._fit_params:
+            column_types = self.infer_column_types(data)
+            model.fit(data, **column_types)
+        else:
+            model.fit(data, categorical=list(range(data.shape[1])))
+
         return (model, data.columns)
 
     def generate_data(self, model_columns, count: int):
@@ -251,10 +331,7 @@ class CTABGANActor(AbstractActor):
 @ray.remote(num_cpus=1, num_gpus=1)
 class PrivatePGMActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
-        models = {
-            "aim": AIMModel,
-            "mst": MSTModel
-        }
+        models = {"aim": AIMModel, "mst": MSTModel}
 
         if model_name not in models:
             raise ModelNotFoundError(model_name)

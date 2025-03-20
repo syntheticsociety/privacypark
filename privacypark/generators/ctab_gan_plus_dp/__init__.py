@@ -27,6 +27,10 @@ from .rdp_accountant import compute_rdp, get_privacy_spent
 from .transformer import DataTransformer, ImageTransformer
 
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 class Classifier(Module):
     def __init__(self, input_dim, dis_dims, st_ed):
         super(Classifier, self).__init__()
@@ -267,7 +271,7 @@ class Generator(Module):
 
 
 def determine_layers_disc(side, num_channels):
-    assert side >= 4 and side <= 64
+    assert side >= 4 and side <= 128
 
     layer_dims = [(1, side), (num_channels, side // 2)]
 
@@ -297,7 +301,7 @@ def determine_layers_disc(side, num_channels):
 
 
 def determine_layers_gen(side, random_dim, num_channels):
-    assert side >= 4 and side <= 64
+    assert side >= 4 and side <= 128
 
     layer_dims = [(1, side), (num_channels, side // 2)]
 
@@ -411,19 +415,35 @@ class CTABGANSynthesizer:
         data_dim = self.transformer.output_dim
         self.cond_generator = Cond(train_data, self.transformer.output_info)
 
-        sides = [4, 8, 16, 24, 32, 64]
+        sides = [4, 8, 16, 24, 32, 64, 128]
         col_size_d = data_dim + self.cond_generator.n_opt
         for i in sides:
             if i * i >= col_size_d:
                 self.dside = i
                 break
 
-        sides = [4, 8, 16, 24, 32, 64]
+        sides = [4, 8, 16, 24, 32, 64, 128]
         col_size_g = data_dim
         for i in sides:
             if i * i >= col_size_g:
                 self.gside = i
                 break
+
+        if self.dside is None:
+            raise ValueError(f"Data dimension (d) is too high: {col_size_d}")
+        if self.gside is None:
+            raise ValueError(f"Data dimension (g) is too high: {col_size_g}")
+
+        # Log model architecture and hyperparameters
+        logger.debug(
+            "Dimensions: data_dim=%d, cond_gen_n_opt=%d, d_side=%d (%d), g_side=%d (%d)",
+            data_dim, self.cond_generator.n_opt, self.dside, col_size_d, self.gside, col_size_g
+        )
+        logger.debug(
+            "Hyperparameters: private=%s, channels=%d, random_dim=%d, batch_size=%d, epochs=%d, l2scale=%f, clip_coeff=%f, sigma=%f, target_delta=%f",
+            self.private, self.num_channels, self.random_dim, self.batch_size, self.epochs, self.l2scale, self.clip_coeff, self.sigma, self.target_delta
+        )
+
 
         layers_G = determine_layers_gen(self.gside, self.random_dim + self.cond_generator.n_opt, self.num_channels)
         layers_D = determine_layers_disc(self.dside, self.num_channels)
