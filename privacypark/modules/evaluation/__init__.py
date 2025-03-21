@@ -2,8 +2,6 @@ import asyncio
 import logging
 from pathlib import Path
 
-from tqdm.asyncio import tqdm
-
 from privacypark.generators import GeneratorFlow
 from privacypark.utils import checkpoint, deterministic, load_df
 

@@ -1,7 +1,16 @@
 from dataclasses import dataclass
 from typing import ClassVar
 
-from .actor import BuiltinActor, CTABGANActor, DPartActor, PrivatePGMActor, RAPActor, SDVActor, SynthCityActor
+from .actor import (
+    AbstractActor,
+    BuiltinActor,
+    CTABGANActor,
+    DPartActor,
+    PrivatePGMActor,
+    RAPActor,
+    SDVActor,
+    SynthCityActor,
+)
 
 
 @dataclass
@@ -39,7 +48,7 @@ class Provider:
     }
 
     @classmethod
-    def get_model(cls, name, *, runtime_env, **kwargs):
+    def get_model(cls, name, *, runtime_env, **kwargs) -> AbstractActor:
         # check only one single ":" in name
         if name.count(":") != 1:
             msg = f"Model name must be in the format 'provider:model', but received: {name}"
@@ -55,7 +64,7 @@ class Provider:
         raise KeyError(msg)
 
     @classmethod
-    def get_model_from_config(cls, g: GeneratorConfig):
+    def get_model_from_config(cls, g: GeneratorConfig) -> AbstractActor:
         return cls.get_model(
             g.model,
             runtime_env=g.runtime_env,

@@ -1,130 +1,190 @@
 import asyncio
-import json
+import importlib
 import logging
 from pathlib import Path
 
+import numpy as np
 from omegaconf import OmegaConf
 import ray
-from tqdm import trange
-from tqdm.asyncio import tqdm
 
-from privacypark.generators import GeneratorFlow, generator_config_from_omegaconf
-from privacypark.utils import checkpoint, collect_all, deterministic, load_df, load_int, save_int, to_iterator
-
-from .attack import MIAAttack
-from .estimate_eps import PrivacyEstimatorFlow
-from .prepare import prepare
+from privacypark.datatypes.domain_config import DomainConfig
+from privacypark.generators import generator_config_from_omegaconf, spin_actor
+from privacypark.generators.preprocessing import make_preprocessor_from_domain_config
+from privacypark.modules.membership_inference.utils import (
+    featurize_df_ensemble,
+    get_histogram_domain,
+    select_vulnerable_records,
+)
+from privacypark.utils import deterministic, load_df, persist_checkpoint
 
 
 log = logging.getLogger(__name__)
 
 
+HISTOGRAM_BIN_COUNT = 5
+DEFAULT_TARGET_SIZE = 1000
+DEFAULT_TEST_SPLIT = 0.5
+
+
+def prepare_training_data(results):
+    X = []
+    y = []
+
+    for result in results:
+        X.extend([result["features_in"], result["features_out"]])
+        y.extend([1, 0])  # 1 for in, 0 for out
+
+    return np.array(X), np.array(y)
+
+
+def evaluate_attack(X, y, clf, random_state=None):
+    from sklearn.metrics import accuracy_score, roc_auc_score
+    from sklearn.model_selection import train_test_split
+
+    # Split into train/test sets
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=DEFAULT_TEST_SPLIT, random_state=random_state)
+
+    # Train and evaluate
+    clf.fit(X_train, y_train)
+    y_pred = clf.predict(X_test)
+
+    return {
+        "accuracy": accuracy_score(y_test, y_pred),
+        "auc": roc_auc_score(y_test, y_pred),
+        "train_size": len(X_train),
+        "test_size": len(X_test),
+    }
+
+
 class MIAFlow:
-    def __init__(self, cfg):
+    def __init__(self, cfg, ui):
         self.cfg = cfg
-        self.reps = cfg.modules.membership_inference.reps
+        self.ui = ui
         self.output_path = Path(cfg.modules.membership_inference.output_path)
         self.output_path.mkdir(parents=True, exist_ok=True)
 
-        self.classifier = OmegaConf.to_container(cfg.modules.membership_inference.classifier, resolve=True)
-
+        self.reps = cfg.modules.membership_inference.reps
+        self.target_size = cfg.modules.membership_inference.get("target_size", DEFAULT_TARGET_SIZE)
         self.synth_count = cfg.modules.membership_inference.synth_count
-        self.training_iterations = cfg.modules.membership_inference.training_iterations
 
-    # Prepare dataset for experiments
+        # Classifier configuration
+        classifier_config = OmegaConf.to_container(cfg.modules.membership_inference.classifier, resolve=True)
+        clf_pkg, clf_name = classifier_config["name"].rsplit(".", 1)
+        clf_mod = importlib.import_module(clf_pkg)
+        self.clf = getattr(clf_mod, clf_name)(**classifier_config.get("params", {}))
 
-    @checkpoint(track="output_path")
-    @deterministic
-    def rep_prepare(self, orig_df, output_path: Path):
-        count = self.cfg.modules.membership_inference.orig_count
-        ref_count = self.cfg.modules.membership_inference.ref_count
-        disjoint_ref = self.cfg.modules.membership_inference.get("disjoint_ref", False)
+        self.rng = np.random.default_rng(42)
 
-        df, ref, user, user_included = prepare(orig_df, count, ref_count, disjoint_ref)
+        # Load original data
+        self.orig_df = load_df(self.cfg.dataset.filename)
+        self.orig_domain = DomainConfig.model_validate_json(Path(self.cfg.dataset.domain).read_text())
+        self.orig_histogram_domain = get_histogram_domain(self.orig_df, HISTOGRAM_BIN_COUNT)
 
-        output_path.mkdir(parents=True, exist_ok=True)
-        df.to_csv(output_path / "orig_df.csv", index=False)
-        ref.to_csv(output_path / "ref_df.csv", index=False)
-        user.to_csv(output_path / "user.csv", index=False)
-        save_int(output_path / "answer.txt", user_included)
+    async def _collect_futures_with_progress(self, futures, task_name):
+        results = []
+        await self.ui.update_task(__name__, task_name, 0, len(futures))
+        for i, future in enumerate(asyncio.as_completed(futures)):
+            results.append(await future)
+            await self.ui.update_task(__name__, task_name, i + 1, len(futures))
+        return results
 
-    def run_prepare(self):
-        orig_df = load_df(self.cfg.dataset.filename)
+    def find_vulnerable_record(self, *, debug=True) -> int:
+        if debug:
+            return 0
+        # Currently returns index of the first vulnerable record
+        # Could be enhanced to select multiple vulnerable records
+        return select_vulnerable_records(self.orig_df, nb_records=1)[0]
 
-        tqdm_desc = "privacy.attribute_inference: Prepare dataset for experiments"
-        for i in trange(self.reps, desc=tqdm_desc):
-            self.rep_prepare(orig_df, self.output_path / f"rep={i}")
+    def create_datasets(self, target_record_idx):
+        # Use sets for tracking indices
+        all_indices = set(self.orig_df.index)
+        target_record_set = {target_record_idx}
 
-    # Run membership inference attacks
+        if target_record_idx not in all_indices:
+            raise ValueError(f"Target record index {target_record_idx} not found in DataFrame")
 
-    @checkpoint(track="output")
-    async def rep_attack(
-        self,
-        ref,
-        ans,
-        synth,
-        gen_config,
-        user,
-        output: Path,
-    ):
-        mia_attack = MIAAttack(ref, self.synth_count, self.training_iterations, gen_config, user)
-        bit, score = await mia_attack.attack(synth, self.classifier)
+        # Select indices for target dataset (excluding the target record)
+        remaining_indices = list(all_indices - target_record_set)
+        if len(remaining_indices) < self.target_size - 1:
+            raise ValueError(f"Dataset size ({len(remaining_indices)}) too small for target size ({self.target_size})")
+        target_indices = set(self.rng.choice(remaining_indices, size=self.target_size - 1, replace=False))
 
-        ans = load_int(ans)
-        result = {"secret": ans, "bit": int(bit), "score": float(score)}
+        # Create target and non-target index sets
+        target_indices_with_record = target_indices | target_record_set
+        non_target_indices = all_indices - target_indices_with_record
 
-        output.write_text(json.dumps(result))
-
-
-    async def run_each_attack(self, name, generator):
-        gen_config = generator_config_from_omegaconf(name, generator)
-
-        futures = []
-        for i in range(self.reps):
-            rep_dir = self.output_path / f"rep={i}"
-            Path(rep_dir).mkdir(parents=True, exist_ok=True)
-
-            output_rep = rep_dir / f"model={name}/result.json"
-            output_rep.parent.mkdir(exist_ok=True)
-
-            futures.append(
-                self.rep_attack(
-                    ref=rep_dir / "ref_df.csv",
-                    ans=rep_dir / "answer.txt",
-                    synth=rep_dir / f"model={name}/synth_df.csv",
-                    gen_config=gen_config,
-                    user=rep_dir / "user.csv",
-                    output=output_rep,
-                )
-            )
-
-        tqdm_desc = f"privacy.membership_inference: Attack ({name})"
-        await tqdm.gather(*futures, total=self.reps, desc=tqdm_desc)
-
-
-    def run_attack(self):
-        asyncio.run(GeneratorFlow(self.cfg).run("membership_inference"))
-
-        # Run in sequence at present:
-        for name, generator in self.cfg.generators.items():
-            asyncio.run(self.run_each_attack(name, generator))
-
-        results_path = self.output_path / "results.csv"
-
-        collect_all(
-            self.output_path / "rep={rep}/model={model}/result.json",
-            results_path,
-            keys={"rep": range(self.reps),
-                "model": self.cfg.generators.keys()}
+        return (
+            self.orig_df.loc[list(target_indices_with_record)].reset_index(drop=True),
+            self.orig_df.loc[list(non_target_indices)].reset_index(drop=True),
         )
 
-    def run(self):
-        self.run_prepare()
-        self.run_attack()
+    @persist_checkpoint(path="generator={gen_config.name}/rep={rep}.pkl")
+    @deterministic
+    async def run_repetition(self, rep, target_df, remaining_df, gen_config):
+        # Create "out" version by replacing target record with random record
+        target_df_without_record = target_df.copy()
+        target_df_without_record.iloc[-1] = remaining_df.sample(1).iloc[0]
+
+        actor, nominal_encoder, continuous_encoder = await spin_actor(gen_config)
+        processor = make_preprocessor_from_domain_config(self.orig_domain, nominal_encoder, continuous_encoder)
+
+        async def _fit_and_generate(df, offset):
+            preprocessed_df = processor.fit_transform(df)
+            preprocessed_df.convert_dtypes()
+            return await actor.fit_and_generate.remote(
+                ray.put(preprocessed_df), self.synth_count, _random_seed_offset=offset
+            )
+
+        synth_in, synth_out = await asyncio.gather(
+            _fit_and_generate(target_df, rep * 2), _fit_and_generate(target_df_without_record, rep * 2 + 1)
+        )
+
+        # Extract features
+        features_in, features_out = [
+            featurize_df_ensemble(synth_df, HISTOGRAM_BIN_COUNT, self.orig_histogram_domain)
+            for synth_df in [synth_in, synth_out]
+        ]
+
+        return {"rep": rep, "features_in": features_in, "features_out": features_out}
+
+    @persist_checkpoint(path="generator={gen_config.name}/mia_results.json")
+    async def run_for_generator(self, gen_config, target_df, remaining_df):
+        futures = [self.run_repetition(rep, target_df, remaining_df, gen_config) for rep in range(self.reps)]
+
+        # Collect results
+        results = await self._collect_futures_with_progress(futures, f"attack_{gen_config.name}")
+
+        # Prepare data and evaluate
+        X, y = prepare_training_data(results)
+        metrics = evaluate_attack(X, y, self.clf, random_state=self.rng.integers(0, 2**32))
+        return {"generator": gen_config.name, **metrics}
+
+    @persist_checkpoint(path="mia_results.json")
+    async def run(self):
+        # Find target record
+        target_record_idx = self.find_vulnerable_record()
+        log.info("Selected target record index: %i", target_record_idx)
+
+        # Create datasets
+        target_df, remaining_df = self.create_datasets(target_record_idx)
+
+        # Run attacks sequentially
+        all_results = [
+            await self.run_for_generator(
+                generator_config_from_omegaconf(name, generator),
+                target_df,
+                remaining_df,
+            )
+            for name, generator in self.cfg.generators.items()
+        ]
+
+        return {
+            "target_record_idx": target_record_idx,
+            "target_size": self.target_size,
+            "reps": self.reps,
+            "results": all_results,
+        }
 
 
-def run(cfg):
-    MIAFlow(cfg).run()
-
-    OmegaConf.resolve(cfg)
-    # PrivacyEstimatorFlow(cfg).run()
+async def run(cfg, ui):
+    return await MIAFlow(cfg, ui).run()

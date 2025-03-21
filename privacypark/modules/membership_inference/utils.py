@@ -271,7 +271,8 @@ def featurize_df_corr(df):
 
 def featurize_df_ensemble(df, n_bins_hist_feat, histogram_domain):
     bb_na_data = featurize_df_naive(df)
-    bb_hi_data = featurize_df_histogram(df, n_bins_hist_feat, histogram_domain)
+    # bb_hi_data = featurize_df_histogram(df, n_bins_hist_feat, histogram_domain)
     bb_co_data = featurize_df_corr(df)
-    bb_en_data = np.concatenate((bb_na_data, bb_hi_data, bb_co_data))
+    # bb_en_data = np.concatenate((bb_na_data, bb_hi_data, bb_co_data))
+    bb_en_data = np.concatenate((bb_na_data, bb_co_data))
     return bb_en_data
