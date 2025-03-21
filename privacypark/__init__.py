@@ -5,24 +5,21 @@ import logging
 import ray
 
 from privacypark import utils
+from privacypark.datatypes import WorkflowConfig
 
 
 # Configure logging
 log = logging.getLogger(__name__)
 
 
-def initialize_environment(import_list, seed):
-    for mod in import_list:
-        importlib.import_module(mod, package=__package__)
+async def run_modules(cfg: WorkflowConfig, ui=None):
+    """Run workflow modules"""
 
+    seed = cfg.settings.seed
     if seed:
         log.info("Using random seed: %s", seed)
         utils.RANDOM_SEED = seed
         utils.seed_random(seed)
-
-
-async def run_modules(cfg, ui=None):
-    """Run workflow modules"""
 
     for modpath in cfg.settings.modules:
         log.info("Starting module %s", modpath)
@@ -43,7 +40,7 @@ async def run_modules(cfg, ui=None):
         log.info("Finished module %s", modpath)
 
 
-async def run_workflow(cfg, *, use_rich_ui=False, ray_dashboard=False, verbose=0):
+async def run_workflow(cfg: WorkflowConfig, *, no_rich_ui=False, ray_dashboard=False, verbose=0):
     # Configure logging
     # from rich.logging import RichHandler
 
@@ -56,39 +53,33 @@ async def run_workflow(cfg, *, use_rich_ui=False, ray_dashboard=False, verbose=0
         include_dashboard=ray_dashboard,
     )
 
-    if not use_rich_ui:
-        raise NotImplementedError("Rich UI is required for now")
+    if no_rich_ui:
+        await run_modules(cfg, None)
+        return
 
     # Initialize UI first if enabled to provide a user interface for monitoring the workflow progress
     from privacypark.interface import TextualUI
 
     async def callback():
-        # Initialize environment
-        log.warning("Initializing environment")
-        await asyncio.sleep(1)
-        import_list = cfg.settings.get("imports", [])
-        seed = cfg.settings.get("seed")
-        initialize_environment(import_list, seed)
-
-        # Run modules
-        from rich.logging import RichHandler
-
-        logging.basicConfig(
-            level=log_level,
-            format="%(message)s",
-            datefmt="[%X]",
-            handlers=[RichHandler(rich_tracebacks=False, markup=True, tracebacks_word_wrap=False, enable_link_path=False)],
-        )
-        log_ray = logging.getLogger("ray")
-        # Remove all handles and replace with RichHandler
-        for handler in log_ray.handlers:
-            log_ray.removeHandler(handler)
-        log_ray.addHandler(RichHandler(rich_tracebacks=False, markup=True, tracebacks_word_wrap=False, enable_link_path=False))
-        log_ray.handlers[0].setFormatter(logging.Formatter("%(message)s", datefmt="[%X]"))
-
+        await asyncio.sleep(0.5)
         await run_modules(cfg, ui)
 
     ui = TextualUI(callback)
-    t1 = asyncio.create_task(ui.run_async())
-    await t1
+
+    from rich.logging import RichHandler
+
+    logging.basicConfig(
+        level=log_level,
+        format="%(message)s",
+        datefmt="[%X]",
+        handlers=[RichHandler(rich_tracebacks=False, markup=True, tracebacks_word_wrap=False, enable_link_path=False)],
+    )
+    log_ray = logging.getLogger("ray")
+    # Remove all handles and replace with RichHandler
+    for handler in log_ray.handlers:
+        log_ray.removeHandler(handler)
+    log_ray.addHandler(RichHandler(rich_tracebacks=False, markup=True, tracebacks_word_wrap=False, enable_link_path=False))
+    log_ray.handlers[0].setFormatter(logging.Formatter("%(message)s", datefmt="[%X]"))
+
+    await ui.run_async()
 

@@ -30,7 +30,8 @@ privacypark = { path = ".", editable = true }
 gurobipy = "*"
 privacy-estimates = "*"
 ray = {version = "==2.41.0", extras = ["default"]}
-
+attrs = "*"
+cattrs = "*"
 
 [tool.pixi.dependencies]
 python = "==3.10.0"
@@ -51,12 +52,13 @@ pytorch-cuda = {version = "12.1.*", channel="pytorch"}
 libnvjitlink = {version = "*", channel="nvidia"}
 
 [tool.pixi.environments]
-env-synthcity = {features = ["feat-synthcity"], no-default-feature = true, solve-group = "grp-synthcity"}
-env-sdv = {features = ["feat-sdv"], no-default-feature = false}
-env-dpart = {features = ["feat-dpart"], no-default-feature = true, solve-group = "grp-dpart"}
-env-ctabgan = {features = ["feat-ctabgan"], no-default-feature = true, solve-group = "grp-ctabgan"}
-env-privatepgm = {features = ["feat-privatepgm"], no-default-feature = true, solve-group = "grp-privatepgm"}
-env-tests = {features = ["feat-tests"]}
+default = {features = ["feat-min-reqs"], no-default-feature = true}
+env-synthcity = {features = ["feat-synthcity", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-synthcity"}
+env-sdv = {features = ["feat-sdv", "feat-min-reqs"], no-default-feature = false}
+env-dpart = {features = ["feat-dpart", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-dpart"}
+env-ctabgan = {features = ["feat-ctabgan", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-ctabgan"}
+env-privatepgm = {features = ["feat-privatepgm", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-privatepgm"}
+env-tests = {features = ["feat-tests", "feat-min-reqs"]}
 
 [tool.pixi.feature.feat-tests.dependencies]
 memray = ">=1.15.0,<2"
@@ -75,10 +77,19 @@ psutil = "*"
 matplotlib = "*"
 
 
-[tool.pixi.feature.feat-synthcity.dependencies]
+[tool.pixi.feature.feat-min-reqs.dependencies]
 python = "==3.10.0"
+[tool.pixi.feature.feat-min-reqs.pypi-dependencies]
+ray = "==2.41.0"
+cattrs = "*"
+attrs = "*"
+privacypark = {path = ".", editable = true}
+
+
+[tool.pixi.feature.feat-synthcity.dependencies]
 pytorch = {version = "==2.2.2", channel="pytorch"}
-torchvision = {version = "==0.17.2", channel="pytorch"}
+torchvision = {version = "==0.17.2", channel="pytorch"} 
+transformers = ">=4.49,<4.50"
 numpy = ">=1.20,<2.0"
 networkx = ">2.0,<3.0"
 omegaconf = ">=2.3.0,<2.4"
@@ -86,7 +97,7 @@ libxcrypt = ">=4.4.36,<5"
 libxcrypt1 = ">=4.4.36,<5"
 [tool.pixi.feature.feat-synthcity]
 target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "<2024.1"}
-pypi-dependencies = {ray = "==2.41.0", synthcity= "==0.2.11", privacypark = {path = ".", editable = true}}
+pypi-dependencies = {synthcity= "==0.2.11", tsai = "==0.3.9", fastcore = "==1.7.29"}
 
 [tool.pixi.feature.feat-synthcity.tasks]
 synthcity-compile-pykeops = {cmd= ["bash", "scripts/compile_pykeops.sh"]}
@@ -97,7 +108,6 @@ dependencies = {grpcio = "*", pandas = "*"}
 pypi-dependencies = {sdv = ">=1.17.2,<1.18"}
 
 [tool.pixi.feature.feat-dpart.dependencies]
-python = "==3.10.0"
 numpy = "==1.22.3"
 pandas = "==1.4.2"
 scikit-learn = "==1.0.2"
@@ -106,13 +116,11 @@ omegaconf = ">=2.3.0,<2.4"
 tqdm = ">=4.66.4,<4.67"
 certifi = "*"  # for requests (to remove when dependency is fixed)
 [tool.pixi.feature.feat-dpart]
-pypi-dependencies = {ray = "==2.41.0", dpart = "==0.1.2", privacypark = {path = ".", editable = true}}
+pypi-dependencies = {dpart = "==0.1.2"}
 
 [tool.pixi.feature.feat-ctabgan]
 target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "*"}
-pypi-dependencies = {ray = "==2.41.0", privacypark = {path = ".", editable = true}}
 [tool.pixi.feature.feat-ctabgan.dependencies]
-python = "==3.10.0"
 numpy = "<2"
 pytorch = {version = "==2.1.0", channel="pytorch"}
 pandas = "*"
@@ -125,7 +133,6 @@ tqdm = "*"
 target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"} }
 target.linux-64.pypi-dependencies = {jax = {version = "*", extras = ["cuda12"] } }
 [tool.pixi.feature.feat-privatepgm.dependencies]
-python = "==3.10.0"
 numpy = "*"
 scipy = "*"
 pandas = "*"
@@ -137,8 +144,6 @@ scalene = ">=1.5.41,<2"
 
 [tool.pixi.feature.feat-privatepgm.pypi-dependencies]
 private-pgm = {git = "https://github.com/ryan112358/private-pgm.git"}
-ray = "==2.41.0"
-privacypark = {path = ".", editable = true}
 
 [tool.black]
 line-length = 120

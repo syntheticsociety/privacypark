@@ -1,32 +1,20 @@
 import asyncio
+from dataclasses import replace
+import io
 import logging
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
-import ray
 from tqdm.asyncio import tqdm
 
-from privacypark.datatypes.domain_config import DomainConfig
+from privacypark.datatypes import DomainConfig, WorkflowConfig
 from privacypark.generators.preprocessing import inverse_transform_data, transform_data
-from privacypark.generators.provider import GeneratorConfig, Provider
+from privacypark.generators.provider import Provider
 from privacypark.utils import checkpoint
 
 
 log = logging.getLogger(__name__)
-
-
-def generator_config_from_omegaconf(generator_name, generator):
-    from omegaconf import OmegaConf
-
-    generator = OmegaConf.to_container(generator, resolve=True)
-    return GeneratorConfig(
-        name=generator_name,
-        model=generator["model"],
-        model_params=generator.get("model_params", {}),
-        fit_params=generator.get("fit_params", {}),
-        gen_params=generator.get("gen_params", {}),
-        runtime_env=generator.get("runtime_env", {}),
-    )
 
 
 async def spin_actor(generator_config):
@@ -44,7 +32,10 @@ async def spin_actor(generator_config):
     # add an ordinal encoder to kbin discretizer for privatepgm and rap
     continuous_encoder = "kbin" if actor_classname in ("PrivatePGMActor", "RAPActor") else "minmax"
     log.debug("Using continuous encoder %s for actor %s", continuous_encoder, actor_classname)
-    return actor, nominal_encoder, continuous_encoder
+
+    np_version_mismatch = np.__version__ != await actor.get_numpy_version.remote()
+
+    return actor, nominal_encoder, continuous_encoder, np_version_mismatch
 
 
 async def generate_sample(
@@ -55,52 +46,65 @@ async def generate_sample(
     synth_count,
 ):
     # Transform the data into the format expected by the generator
-    actor, nominal_encoder, continuous_encoder = await spin_actor(generator_config)
+    actor, nominal_encoder, continuous_encoder, np_version_mismatch = await spin_actor(generator_config)
     data, preprocessor = transform_data(sample_df, domain, nominal_encoder, continuous_encoder)
 
     # Generation and inverse transformation
-    encoded_data = await actor.fit_and_generate.remote(ray.put(data), synth_count, _random_seed_offset=rep_number)
+    if np_version_mismatch:
+        log.warning("Encountered numpy version mismatch. Using CSV serialization as a fallback.")
+        # Serialize DataFrame to CSV in memory
+        csv_buffer = io.StringIO()
+        data.to_csv(csv_buffer, index=False)
+        csv_str = csv_buffer.getvalue()
+
+        encoded_data_str = await actor.fit_and_generate_csv_string.remote(
+            csv_str, synth_count, _random_seed_offset=rep_number
+        )
+        encoded_data = pd.read_csv(io.StringIO(encoded_data_str))
+    else:
+        encoded_data = await actor.fit_and_generate.remote(data, synth_count, _random_seed_offset=rep_number)
+
     # Decode the generated data
     synth_df = inverse_transform_data(encoded_data, preprocessor)
+    actor.__ray_terminate__.remote()
+
     for col in synth_df.columns:
         synth_df[col] = synth_df[col].astype(sample_df.dtypes[col], errors="ignore")
     return synth_df
 
 
 class GeneratorFlow:
-    def __init__(self, cfg, module_name, ui):
+    def __init__(self, cfg: WorkflowConfig, module_name, ui):
         self.cfg = cfg
         self.module_name = module_name
         self.ui = ui
 
         module_name_short = module_name.split(".")[-1]
+        module = getattr(cfg.modules, module_name_short)
 
-        self.reps = cfg.modules.get(module_name_short).reps
-        self.synth_count = cfg.modules.get(module_name_short).synth_count
-        self.output_path = Path(cfg.modules.get(module_name_short).output_path)
+        self.reps = module.reps
+        self.synth_count = module.synth_count
+        self.output_path = Path(module.output_path)
 
     @checkpoint(track="synth_df_path")
-    async def _generate_sample(
-        self, sample_df_path, synth_df_path, domain_path, generator_config, rep_number
-    ):
+    async def _generate_sample(self, sample_df_path, synth_df_path, domain_path, generator_config, rep_number):
         sample_df_rep = pd.read_csv(sample_df_path)
 
         # Load domain configuration
         json_string = domain_path.read_text()
-        domain = DomainConfig.model_validate_json(json_string)
+        domain = DomainConfig.from_json_string(json_string)
 
         synth_df = await generate_sample(sample_df_rep, domain, generator_config, rep_number, self.synth_count)
         synth_df.to_csv(synth_df_path, index=False)
 
     async def run_each(
         self,
-        generator_name,
         generator_config,
     ):
         futures = []
         for i in range(self.reps):
             rep_folder = self.output_path / f"rep={i}"
-            rep_model_folder = rep_folder / f"model={generator_name}"
+            rep_model_folder = rep_folder / f"model={generator_config.name}"
             rep_model_folder.mkdir(parents=True, exist_ok=True)
 
             all_sample_paths = sorted(rep_folder.glob("*.sample.csv"))
@@ -133,10 +137,7 @@ class GeneratorFlow:
         """
         # Run all generators in parallel
         tasks = [
-            self.run_each(
-                generator_name,
-                generator_config_from_omegaconf(generator_name, generator),
-            )
+            self.run_each(replace(generator, name=generator_name))
             for generator_name, generator in self.cfg.generators.items()
         ]
         await asyncio.gather(*tasks)
