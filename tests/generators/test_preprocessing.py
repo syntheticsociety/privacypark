@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from sklearn.preprocessing import MinMaxScaler, OneHotEncoder, OrdinalEncoder
 
-from privacypark.datatypes.domain_config import DomainConfig, NominalEncoderType
+from privacypark.datatypes import DomainConfig, NominalEncoderType
 from privacypark.generators.preprocessing import (
     inverse_transform_data,
     make_preprocessor_from_domain_config,
@@ -18,7 +18,7 @@ from privacypark.generators.preprocessing import (
 # Note: The 'preprocessing' now does not include a nominal_encoder key.
 @pytest.fixture
 def base_config() -> DomainConfig:
-    return DomainConfig.model_validate({
+    return DomainConfig.from_json_string({
         "features": {},
         "preprocessing": {}  # Removed nominal_encoder option.
     })
@@ -31,7 +31,7 @@ def encoder_type(request):
 # Domain config now does not contain a nominal_encoder value.
 @pytest.fixture
 def mixed_data_config(encoder_type: str) -> DomainConfig:
-    return DomainConfig.model_validate({
+    return DomainConfig.from_json_string({
         "features": {
             "continuous": "continuous",
             "ordinal": "ordinal",
@@ -112,7 +112,7 @@ def test_nominal_encoder_switching(base_config, nominal_encoder):
 def test_invalid_configs(invalid_config, mixed_data_df):
     """Test that invalid configurations raise exceptions."""
     with pytest.raises(ValueError, match="(Mismatched columns|must be provided as a dictionary|validation error)"):  # noqa: PT012
-        conf = DomainConfig.model_validate(invalid_config) if isinstance(invalid_config, dict) else invalid_config
+        conf = DomainConfig.from_json_string(invalid_config) if isinstance(invalid_config, dict) else invalid_config
         # Use a default nominal encoder.
         transform_data(mixed_data_df, conf, "OneHotEncoder")
 
@@ -231,7 +231,7 @@ def test_property_based_transformation(data):
 @pytest.fixture
 def ordinal_data_config() -> DomainConfig:
     """Config with ordinal columns that specify manual categories."""
-    return DomainConfig.model_validate({
+    return DomainConfig.from_json_string({
         "features": {
             "size": "ordinal",
             "quality": "ordinal",

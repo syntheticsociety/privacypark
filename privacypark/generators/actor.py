@@ -27,6 +27,9 @@ class AbstractActor(ABC):
         self._fit_params = fit_params or {}
         self._gen_params = gen_params or {}
 
+    def get_numpy_version(self):
+        return np.__version__
+
     def _log(self, level, *args, **kwargs):
         logger = logging.getLogger(__name__)
         prefix = f"[{self.get_class_name()}]"
@@ -93,6 +96,20 @@ class AbstractActor(ABC):
             return synth_df.to_csv(output_file_path, index=False)
         return synth_df
 
+    def fit_and_generate_safe(self, data: pd.DataFrame, count: int, _random_seed_offset: int = 0) -> ray.ObjectRef:
+        """ Failsafe method that uses in-memory DataFrames as input and output. """
+        synth_df = self.fit_and_generate(data, count, _random_seed_offset=_random_seed_offset)
+        return ray.put(synth_df)
+
+    def fit_and_generate_csv_string(self, csv_str: str, count: int, _random_seed_offset: int = 0) -> str:
+        """ Failsafe method that uses in-memory CSV strings as input and output. """
+        import io
+        data = pd.read_csv(io.StringIO(csv_str))
+        synth_df = self.fit_and_generate(data, count, _random_seed_offset=_random_seed_offset)
+
+        csv_buffer = io.StringIO()
+        synth_df.to_csv(csv_buffer, index=False)
+        return csv_buffer.getvalue()
 
 @ray.remote(num_cpus=1)
 class BuiltinActor(AbstractActor):

@@ -2,10 +2,12 @@ import asyncio
 import os
 from pathlib import Path
 
+import cattrs
 import click
 from omegaconf import OmegaConf
 
 from . import run_workflow
+from .datatypes import WorkflowConfig
 
 
 @click.command()
@@ -17,12 +19,14 @@ def main(config, verbose, dashboard, no_rich_ui):
     config = Path(config)
     # Add custom resolver for config parent folder path
     OmegaConf.register_new_resolver("workdir", lambda: config.parent)
-    cfg = OmegaConf.load(config)
+
+    dictionary_config = OmegaConf.to_container(OmegaConf.load(config), resolve=True)
+    cfg = cattrs.structure(dictionary_config, WorkflowConfig)
 
     # Add custom resolver for pixi plugin
     os.environ["RAY_RUNTIME_ENV_PLUGINS"] = '[{"class": "privacypark.ray_plugins.pixi:PixiPlugin"}]'
 
-    asyncio.run(run_workflow(cfg, use_rich_ui=not no_rich_ui, ray_dashboard=dashboard, verbose=verbose))
+    asyncio.run(run_workflow(cfg, no_rich_ui=no_rich_ui, ray_dashboard=dashboard, verbose=verbose))
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import FunctionTransformer, KBinsDiscretizer, MinMaxScaler, OneHotEncoder, OrdinalEncoder
 
-from privacypark.datatypes.domain_config import DomainConfig
+from privacypark.datatypes import DomainConfig
 
 
 log = logging.getLogger(__name__)

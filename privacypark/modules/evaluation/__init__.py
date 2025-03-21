@@ -78,8 +78,9 @@ class EvaluationFlow:
             output_dir_rep = self.output_path / f"rep={i}"
             output_dir_rep.mkdir(parents=True, exist_ok=True)
             await self.prepare_original(output_dir=output_dir_rep, _random_seed_offset=i)
-
-        await self.ui.update_task(__name__, "preparation", 0, self.reps)
+    
+        if self.ui:
+            await self.ui.update_task(__name__, "preparation", 0, self.reps)
         for i, fut in enumerate(asyncio.as_completed([_prep(i) for i in range(self.reps)])):
             await fut
             if self.ui:

@@ -1,14 +1,17 @@
+from abc import ABC
 import asyncio
 import importlib
 import logging
 from pathlib import Path
+from dataclasses import replace
+
 
 import numpy as np
 from omegaconf import OmegaConf
 import ray
 
-from privacypark.datatypes.domain_config import DomainConfig
-from privacypark.generators import generator_config_from_omegaconf, spin_actor
+from privacypark.datatypes import DomainConfig
+from privacypark.generators import spin_actor
 from privacypark.generators.preprocessing import make_preprocessor_from_domain_config
 from privacypark.modules.membership_inference.utils import (
     featurize_df_ensemble,
@@ -56,7 +59,21 @@ def evaluate_attack(X, y, clf, random_state=None):
     }
 
 
-class MIAFlow:
+class AbstractFlow(ABC)
+    def __init__(self, cfg, ui):
+        self.cfg = cfg
+        self.ui = ui
+
+    async def _collect_futures_with_progress(self, futures, task_name):
+        results = []
+        await self.ui.update_task(__name__, task_name, 0, len(futures))
+        for i, future in enumerate(asyncio.as_completed(futures)):
+            results.append(await future)
+            await self.ui.update_task(__name__, task_name, i + 1, len(futures))
+        return results
+
+
+class MIAFlow(AbstractFlow):
     def __init__(self, cfg, ui):
         self.cfg = cfg
         self.ui = ui
@@ -77,16 +94,10 @@ class MIAFlow:
 
         # Load original data
         self.orig_df = load_df(self.cfg.dataset.filename)
-        self.orig_domain = DomainConfig.model_validate_json(Path(self.cfg.dataset.domain).read_text())
+        self.orig_domain = DomainConfig.from_json_string(Path(self.cfg.dataset.domain).read_text())
         self.orig_histogram_domain = get_histogram_domain(self.orig_df, HISTOGRAM_BIN_COUNT)
 
-    async def _collect_futures_with_progress(self, futures, task_name):
-        results = []
-        await self.ui.update_task(__name__, task_name, 0, len(futures))
-        for i, future in enumerate(asyncio.as_completed(futures)):
-            results.append(await future)
-            await self.ui.update_task(__name__, task_name, i + 1, len(futures))
-        return results
+
 
     def find_vulnerable_record(self, *, debug=True) -> int:
         if debug:
@@ -170,11 +181,7 @@ class MIAFlow:
 
         # Run attacks sequentially
         all_results = [
-            await self.run_for_generator(
-                generator_config_from_omegaconf(name, generator),
-                target_df,
-                remaining_df,
-            )
+            await self.run_for_generator(replace(generator, name=name), target_df, remaining_df)
             for name, generator in self.cfg.generators.items()
         ]
 

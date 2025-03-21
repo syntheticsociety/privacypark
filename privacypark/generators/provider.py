@@ -1,5 +1,6 @@
-from dataclasses import dataclass
 from typing import ClassVar
+
+from privacypark.datatypes import Generator
 
 from .actor import (
     AbstractActor,
@@ -11,16 +12,6 @@ from .actor import (
     SDVActor,
     SynthCityActor,
 )
-
-
-@dataclass
-class GeneratorConfig:
-    name: str
-    model: str  # format = "provider:model"
-    model_params: dict
-    fit_params: dict
-    gen_params: dict
-    runtime_env: dict
 
 
 class Provider:
@@ -64,7 +55,7 @@ class Provider:
         raise KeyError(msg)
 
     @classmethod
-    def get_model_from_config(cls, g: GeneratorConfig) -> AbstractActor:
+    def get_model_from_config(cls, g: Generator) -> AbstractActor:
         return cls.get_model(
             g.model,
             runtime_env=g.runtime_env,
