@@ -3,34 +3,16 @@ import functools
 import inspect
 import itertools
 import json
+import logging
 from pathlib import Path
+import pickle
+import string
+from typing import Any
 
 import pandas as pd
-import ray
 
 
-def to_iterator(obj_ids):
-    while obj_ids:
-        done, obj_ids = ray.wait(obj_ids)
-        yield ray.get(done[0])
-
-
-def load_df(df: (pd.DataFrame | str | Path)) -> pd.DataFrame:
-    if isinstance(df, str | Path):
-        import pandas as pd
-        return pd.read_csv(df)
-    return df
-
-
-def load_int(i):
-    if isinstance(i, str | Path):
-        return int(Path(i).open().read())
-    return i
-
-
-def save_int(filename, value):
-    with Path(filename).open("w") as valuefile:
-        valuefile.write(repr(int(value)))
+log = logging.getLogger(__name__)
 
 
 def seed_random(seed):
@@ -89,11 +71,9 @@ def deterministic(fn: Callable):
     return decorated_async if inspect.iscoroutinefunction(fn) else decorated
 
 
-def checkpoint(fn: (Callable | None)=None,
-               *,
-               track: (str | None)=None,
-               checkpoint_file: (str | Path | None)=None
-    ):
+def checkpoint(
+    fn: (Callable | None) = None, *, track: (str | None) = None, checkpoint_file: (str | Path | None) = None
+):
     """
     Prevent redundant function execution by creating a checkpoint file. If the checkpoint file
     exists, the function is skipped; otherwise, the function runs and the checkpoint file is
@@ -209,3 +189,114 @@ def collect_all(result_path: Path, output_path: Path, keys: dict):
         results.append(df_result)
 
     pd.concat(results, ignore_index=True).to_csv(output_path, index=False)
+
+
+def _format_path_with_params(func, self, args, kwargs, path_template):
+    """Format a path template with function parameters."""
+    # Bind arguments to parameter names to make them available for path formatting
+    sig = inspect.signature(func)
+    bound_args = sig.bind(self, *args, **kwargs)
+    bound_args.apply_defaults()
+
+    # Extract the parameters as a dictionary for string formatting
+    # Skip the first param (self) since it's not needed for the template
+    params = {k: v for k, v in bound_args.arguments.items() if k != "self"}
+
+    # Format the path template with actual parameter values
+    try:
+        return string.Formatter().vformat(path_template, (), params)
+    except KeyError as e:
+        error_message = f"Missing parameter in path template: {e}"
+        raise ValueError(error_message) from e
+
+
+def detect_format(file_path, file_format=None):
+    if file_format is None:
+        if file_path.suffix.lower() in [".pkl", ".pickle"]:
+            file_format = "pickle"
+        elif file_path.suffix.lower() == ".json":
+            file_format = "json"
+        else:
+            file_format = "pickle"  # Default to pickle
+    return file_format
+
+
+class CheckpointManager:
+    """Handles checkpoint serialization and deserialization."""
+
+    @staticmethod
+    def detect_format(file_path: Path, file_format: str | None = None) -> str:
+        """Determine the format based on extension or specified format."""
+        if file_format is not None:
+            return file_format
+
+        match file_path.suffix.lower():
+            case ".json":
+                return "json"
+            case ".pkl" | ".pickle":
+                return "pickle"
+            case _:
+                return "pickle"  # Default to pickle
+
+    @staticmethod
+    def load(file_path: Path, file_format: str | None = None) -> Any:
+        """Load data from a checkpoint file."""
+        fmt = CheckpointManager.detect_format(file_path, file_format)
+
+        match fmt:
+            case "json":
+                return json.loads(file_path.read_text())
+            case "pickle":
+                return pickle.loads(file_path.read_bytes())
+            case _:
+                raise ValueError(f"Unsupported format: {fmt}")
+
+    @staticmethod
+    def save(data: Any, file_path: Path, file_format: str | None = None) -> None:
+        """Save data to a checkpoint file."""
+        fmt = CheckpointManager.detect_format(file_path, file_format)
+
+        match fmt:
+            case "json":
+                file_path.write_text(json.dumps(data, indent=2))
+            case "pickle":
+                file_path.write_bytes(pickle.dumps(data))
+            case _:
+                raise ValueError(f"Unsupported format: {fmt}")
+
+
+def persist_checkpoint(*, path: str | None = None, file_format: str | None = None, force: bool = False) -> Any:
+    """
+    Decorator that persists function results to disk and reuses them on subsequent calls.
+
+    Parameters:
+    - path: Template string for the path relative to self.output_path
+           Can include parameter placeholders like "folder/{param_name}/file.pkl"
+    - file_format: Override serialization format ("pickle" or "json")
+           If not specified, determined from file extension
+    - force: If True, always recompute regardless of cache
+    """
+
+    def decorator(func):
+        @functools.wraps(func)
+        async def wrapper(self, *args, **kwargs):
+            if force:  # skip cache
+                return await func(self, *args, **kwargs)
+
+            # Construct full path under output_path and create parent directories
+            relative_path = _format_path_with_params(func, self, args, kwargs, path)
+            file_path = Path(self.output_path) / relative_path
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+
+            # Check if result already exists
+            if file_path.exists():
+                return CheckpointManager.load(file_path, file_format)
+
+            # Otherwise compute and save the result
+            result = await func(self, *args, **kwargs)
+            CheckpointManager.save(result, file_path, file_format)
+            return result
+
+        return wrapper
+
+    return decorator

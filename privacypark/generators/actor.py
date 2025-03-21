@@ -238,7 +238,6 @@ class CTABGANActor(AbstractActor):
         mixed_high_frequency_threshold: float = 0.05,
         mixed_mode_max_ratio: float = 0.5,
         cat_min_unique_threshold: int = 50,
-        cat_min_unique_ratio: float = 0.1,
     ) -> dict:
         """
         Automatically infer column types for CTABGANSynthesizer's DataTransformer.

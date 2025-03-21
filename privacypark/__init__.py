@@ -65,7 +65,7 @@ async def run_workflow(cfg, *, use_rich_ui=False, ray_dashboard=False, verbose=0
     async def callback():
         # Initialize environment
         log.warning("Initializing environment")
-        await asyncio.sleep(5)
+        await asyncio.sleep(1)
         import_list = cfg.settings.get("imports", [])
         seed = cfg.settings.get("seed")
         initialize_environment(import_list, seed)
