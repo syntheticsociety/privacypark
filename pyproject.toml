@@ -22,7 +22,7 @@ build-backend = "hatchling.build"
 
 [tool.pixi.project]
 channels = ["nvidia", "conda-forge", "pytorch"]
-platforms = ["linux-64"]
+platforms = ["linux-64", "osx-arm64"]
 conda-pypi-map = { "conda-forge" = "https://raw.githubusercontent.com/prefix-dev/parselmouth/main/files/mapping_as_grayskull.json", "pytorch" = "local_mapping.json" }
 
 [tool.pixi.pypi-dependencies]
@@ -94,7 +94,6 @@ numpy = ">=1.20,<2.0"
 networkx = ">2.0,<3.0"
 omegaconf = ">=2.3.0,<2.4"
 libxcrypt = ">=4.4.36,<5"
-libxcrypt1 = ">=4.4.36,<5"
 [tool.pixi.feature.feat-synthcity]
 target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "<2024.1"}
 pypi-dependencies = {synthcity= "==0.2.11", tsai = "==0.3.9", fastcore = "==1.7.29"}
@@ -128,7 +127,6 @@ scikit-learn = "*"
 scipy = "*"
 tqdm = "*"
 
-
 [tool.pixi.feature.feat-privatepgm]
 target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"} }
 target.linux-64.pypi-dependencies = {jax = {version = "*", extras = ["cuda12"] } }
@@ -152,6 +150,7 @@ line-length = 120
 line-length = 120
 target-version = "py310"
 src = ["privacypark", "tests"]
+exclude = ["privacypark/vendors/"]
 
 select = ["ALL"]
 ignore = [
@@ -203,7 +202,6 @@ lines-after-imports = 2
 known-first-party = ["privacypark", "syntheval", "tests"]
 known-local-folder = ["privacypark", "syntheval", "tests"]
 
-
 [tool.pytest.ini_options]
 minversion = "6.0"
 addopts = "-ra -q --doctest-modules"
@@ -218,3 +216,4 @@ filterwarnings = [
 asyncio_mode = "auto"
 asyncio_fixture_loop_scope = "function"
 asyncio_default_fixture_loop_scope = "function"
+generate_report_on_test = true

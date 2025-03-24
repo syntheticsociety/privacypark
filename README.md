@@ -1,24 +1,26 @@
-**privacypark** is a Python tool for evaluating and comparing different privacy-preserving data generation techniques. It provides a flexible framework for running experiments with various synthetic data generators (in isolation) and evaluation metrics.
+# PrivacyPark
+
+**PrivacyPark** is a Python framework for evaluating and comparing different privacy-preserving data generation techniques. It provides a flexible environment for running experiments with various synthetic data generators and privacy evaluation metrics.
 
 ## Features
 
-- Support for multiple synthetic data generators (in their own separated Python environment)
-- Customizable evaluation modules
-- Easy-to-use configuration system
-- HPC and parallel processing
+- **Modular Architecture**: Core modules for workflow management, generators, and privacy evaluation
+- **Multiple Generators**: Support for various synthetic data generators in isolated environments
+- **Privacy Attacks**: Built-in membership inference and attribute inference attack modules
+- **Distributed Processing**: Ray-based parallel execution for scalable experiments
+- **Extensible Framework**: Easy to add new generators, attacks, and evaluation metrics
 
 ## Prerequisites
 
-Before installing privacypark, ensure you have the following:
+Before installing PrivacyPark, ensure you have:
 
 - [pixi](https://pixi.sh/latest/) package manager
 - Git
+- For GPU support: CUDA 12.1+ and compatible drivers
 
 ## Installation
 
-### Development installation
-
-To install privacypark for development, follow these steps:
+### Development Installation
 
 ```bash
 git clone https://github.com/synthetic-society/privacypark.git
@@ -26,22 +28,24 @@ cd privacypark
 pixi install --all
 ```
 
-> [!NOTE]
-> pixi will automatically create separate environments for two packages (sdv and synthcity) that have incompatible dependencies. The environments are called: env-sdv and env-synthcity, and must be specified in the workflow file.
-
-### Production installation
-
-Not yet implemented.
+> [!NOTE]  
+> Pixi creates separate environments for packages with incompatible dependencies:
+> - env-sdv: For SDV-based generators
+> - env-synthcity: For SynthCity-based generators
+> - env-dpart: For DPart-based generators
+> - env-ctabgan: For CTAB-GAN+ DP
+> - env-privatepgm: For Private PGM models
+> - env-tests: For running tests
 
 ## Usage
 
-Here's a quick example to start using privacypark:
+### Creating a Workflow
 
-1. Create a new directory for your workflow.
-2. Add your data files and a configuration file (workflow.yaml) to this directory.
-3. Run the workflow
+1. Create a new directory for your workflow
+2. Add your data files and a configuration file (workflow.yaml)
+3. Run the workflow using pixi
 
-### Folder structure
+### Example Folder Structure
 
 ```
 example-workflow/
@@ -51,9 +55,7 @@ example-workflow/
     df-domain.json
 ```
 
-### Running a workflow
-
-To run a workflow, use the following command:
+### Running a Workflow
 
 ```bash
 pixi run python -m privacypark -c example-workflow/workflow.yaml
@@ -61,19 +63,18 @@ pixi run python -m privacypark -c example-workflow/workflow.yaml
 
 ## Configuration
 
-The `workflow.yaml` file is the main configuration file for privacypark. It consists of several sections:
+The `workflow.yaml` file is the main configuration file, structured as follows:
 
 ### Settings
 
 ```yaml
 settings:
-  nprocs: 2
   seed: 12345678
   modules:
     - modules.evaluation
+    - modules.membership_inference
 ```
 
-- `nprocs`: Number of processes to use for parallel execution
 - `seed`: Random seed for reproducibility
 - `modules`: List of modules to run
 
@@ -88,7 +89,7 @@ dataset:
 ```
 
 - `filename`: Path to the input dataset
-- `secret_attr`: Name of the attribute containing sensitive information
+- `secret_attr`: Attribute containing sensitive information
 - `secret_val`: Value of the sensitive attribute to protect
 - `domain`: Path to the domain specification file
 
@@ -102,91 +103,104 @@ generators:
     gen_params:
       replace: true
 
-  # Gaussian copula and CTGAN from SDV
+  # Models from SDV (requires env-sdv environment)
   sdv-copula:
     model: sdv:GaussianCopulaSynthesizer
     runtime_env: {"pixi": {"env": "env-sdv"}}
-  sdv-ctgan:
-    model: sdv:CTGANSynthesizer
-    runtime_env: {"pixi": {"env": "env-sdv"}}
 
-  # PrivBayes from SynthCity
+  # Models from SynthCity (requires env-synthcity environment)
   synthcity-privbayes:
     model: synthcity:privbayes
+    model_params:
+      epsilon: 0.1
     runtime_env: {"pixi": {"env": "env-synthcity"}}
 
-  # ... other generators ...
+  # Differentially private histograms
+  rap-dp:
+    model: rap:rapsoftmax
+    fit_params:
+      epsilon: 1.0
+      T: 200
+    runtime_env: {"pixi": {"env": "env-rap"}}
 ```
 
-Examples of generators included:
+### Supported Generators
 
-| Module | Generator | Naming | Key parameters |
-|--------|-----------|--------| ---------------|
-| RAP    | RAP       | rap:rap | |
-| RAP    | RAP-DP    | rap:rapsoftmax | epsilon (fit_params) |
-| SDV    | CTGAN     | sdv:CTGANSynthesizer | |
-| SDV    | Gaussian Copula | sdv:GaussianCopulaSynthesizer | |
-| SDV    | TVAE | sdv:TVAESynthesizer | |
-| SDV    | Copula GAN | sdv:CopulaGANSynthesizer | |
-| synthcity | Bayesian Network (pgmpy) | synthcity:bayesian_network | |
+| Provider | Generator | Naming | Privacy Parameters |
+|----------|-----------|--------|-------------------|
+| builtin | Resample | builtin:resample | - |
+| builtin | Independent Histograms | builtin:indhist | - |
+| RAP | RAP | rap:rap | - |
+| RAP | RAP-DP | rap:rapsoftmax | epsilon (fit_params) |
+| SDV | CTGAN | sdv:CTGANSynthesizer | - |
+| SDV | GaussianCopula | sdv:GaussianCopulaSynthesizer | - |
+| SDV | TVAE | sdv:TVAESynthesizer | - |
 | synthcity | PrivBayes | synthcity:privbayes | epsilon (model_params) |
-| synthcity | ADS-GAN | synthcity:adsgan | |
-| synthcity | PATE-GAN | synthcity:pategan | |
-| synthcity | DP-GAN | synthcity:dpgan | |
-| synthcity | CTGAN | synthcity:ctgan | |
-| synthcity | TVAE | synthcity:tvae | |
-| synthcity | RTVAE | synthcity:rtvae | |
-| synthcity | GOGGLE | synthcity:goggle | |
-| synthcity | TabDDPM | synthcity:ddpm | |
-| synthcity | Adversarial Random Forests  | synthcity:arfpy | |
-| Private PGM | AIM | ppgm:aim | epsilon, delta (model_params) |
-| Private PGM | MST | ppgm:mst | epsilon, delta (model_params) |
-| dpart | privbayes | dpart:privbayes | epsilon (model_params) |
-| dpart | synthpop | dpart:synthpop | epsilon (model_params) |
-| dpart | independent | dpart:independent | |
+| synthcity | PATEGAN | synthcity:pategan | - |
+| PrivatePGM | AIM | ppgm:aim | epsilon, delta (model_params) |
+| PrivatePGM | MST | ppgm:mst | epsilon, delta (model_params) |
+| dpart | PrivBayes | dpart:privbayes | epsilon (model_params) |
+| dpart | DPSynthpop | dpart:dpsynthpop | epsilon (model_params) |
 | CTAB-GAN | CTAB-GAN+ DP | ctabgan:ctabganplusdp | clip_coeff, sigma (model_params) |
 
-
-This section defines the evaluation parameters and methods.
-
-### Modules
+### Modules Configuration
 
 ```yaml
 modules:
   evaluation:
     reps: 1  # number of repetitions
-    symlink_orig: false  # symlink the original sample dataset in each synthetic folder (false to copy)
-    orig_count: 1000  # number of samples to use from the original dataset (null to use all)
-    synth_count: 1000  # number of samples to generate (null to use the same as the original dataset)
+    symlink_orig: false  # symlink vs. copy original data
+    orig_count: 1000  # samples from original dataset (null for all)
+    synth_count: 1000  # samples to generate
     output_path: ${workdir:}/evaluation/
+  
+  membership_inference:
+    reps: 3  # number of attack repetitions 
+    target_size: 200  # size of the target dataset
+    synth_count: 1000  # samples to generate for the attack
+    output_path: ${workdir:}/mia/
+    classifier:
+      name: sklearn.ensemble.RandomForestClassifier
+      params:
+        n_estimators: 100
 ```
 
-This section configures the evaluation module settings.
+## Architecture
+
+PrivacyPark follows a modular architecture:
+
+- **Core**: Central framework for registry, workflow execution, and configuration
+- **Generators**: Synthetic data generators with standardized interfaces
+- **Modules**: Privacy attacks and evaluation metrics
+- **Datatypes**: Configuration and domain specifications
+- **Utils**: Common utilities for logging, randomization, etc.
 
 ## Troubleshooting
 
-- **Supported OS and libraries:** privacypark has been tested on macOS and GNU/Linux, and currently supports GNU/Linux with CUDA. You may have to modify the dependencies in pyproject.toml in order to make it run in your system. 
-- **Adding new environments:** privacypark uses ray for multiprocessing, which requires each Python/conda/pixi environment to have the same Python version and ray version as the main environment. At the moment, each environment should therefore run Python 3.10 and ray 2.40.0.
+- **Supported OS and libraries:** PrivacyPark has been tested on macOS and GNU/Linux, with GPU support on GNU/Linux with CUDA 12.1+.
+- **Environment compatibility:** All environments use Python 3.10 and Ray 2.41.0 for compatibility.
+- **CUDA Issues:** If you encounter CUDA errors, check the compatibility of PyTorch/TensorFlow with your CUDA version.
 
 ## Contributing
 
-We welcome contributions to privacypark! Please follow these steps to contribute:
+We welcome contributions to PrivacyPark! Please follow these steps:
 
 1. Fork the repository
 2. Create a new branch for your feature or bug fix
-3. Make your changes and commit them with a clear commit message
-4. Push your changes to your fork
-5. Create a pull request to the main repository
+3. Make your changes with clear commit messages
+4. Push your changes and create a pull request
 
-For more detailed guidelines, please see our CONTRIBUTING.md file.
+Before submitting, please run the tests:
+
+```bash
+pixi run -e env-tests python -m pytest
+```
 
 ## License
 
-privacypark is released under the Apache License 2.0. See LICENSES/Apache-2.0.txt for the full text. Additional support and details are available for commercial uses.
+privacypark is released under the Apache License 2.0. See LICENSES/Apache-2.0.txt for the full text.
 
 ## Support
 
-If you encounter any issues or have questions about privacypark, please:
-
-- Check the [GitHub Issues](https://github.com/synthetic-society/privacypark/issues) for existing problems or to report a new one.
-- Contact the maintainers at x@y where x=luc.rocher and y=oii.ox.ac.uk for further assistance.
+- Check the [GitHub Issues](https://github.com/synthetic-society/privacypark/issues) for existing problems or report a new one
+- Contact the maintainers at luc.rocher@oii.ox.ac.uk for assistance

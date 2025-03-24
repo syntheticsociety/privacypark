@@ -12,4 +12,3 @@ def randomize_secret_bit(df: pd.DataFrame, secret_attr: str, inplace=False):
         new_df.loc[user, secret_attr] = secret
         return new_df, user, secret
     raise KeyError("No user has unique quasi-id")
-

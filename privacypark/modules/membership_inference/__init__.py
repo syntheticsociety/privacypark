@@ -1,18 +1,16 @@
-from abc import ABC
 import asyncio
+from dataclasses import replace
 import importlib
 import logging
 from pathlib import Path
-from dataclasses import replace
-
 
 import numpy as np
-from omegaconf import OmegaConf
 import ray
 
-from privacypark.datatypes import DomainConfig
+from privacypark.datatypes import DomainConfig, WorkflowConfig
 from privacypark.generators import spin_actor
 from privacypark.generators.preprocessing import make_preprocessor_from_domain_config
+from privacypark.modules.base.module import AbstractModule
 from privacypark.modules.membership_inference.utils import (
     featurize_df_ensemble,
     get_histogram_domain,
@@ -25,7 +23,6 @@ log = logging.getLogger(__name__)
 
 
 HISTOGRAM_BIN_COUNT = 5
-DEFAULT_TARGET_SIZE = 1000
 DEFAULT_TEST_SPLIT = 0.5
 
 
@@ -59,45 +56,34 @@ def evaluate_attack(X, y, clf, random_state=None):
     }
 
 
-class AbstractFlow(ABC)
-    def __init__(self, cfg, ui):
-        self.cfg = cfg
-        self.ui = ui
+class MIAFlow(AbstractModule):
+    def __init__(self, name: str, cfg: WorkflowConfig, ui=None):
+        super().__init__(name, cfg, ui)
 
-    async def _collect_futures_with_progress(self, futures, task_name):
-        results = []
-        await self.ui.update_task(__name__, task_name, 0, len(futures))
-        for i, future in enumerate(asyncio.as_completed(futures)):
-            results.append(await future)
-            await self.ui.update_task(__name__, task_name, i + 1, len(futures))
-        return results
-
-
-class MIAFlow(AbstractFlow):
-    def __init__(self, cfg, ui):
-        self.cfg = cfg
-        self.ui = ui
-        self.output_path = Path(cfg.modules.membership_inference.output_path)
+        self.output_path = Path(self.cfg_mia.output_path)
         self.output_path.mkdir(parents=True, exist_ok=True)
 
-        self.reps = cfg.modules.membership_inference.reps
-        self.target_size = cfg.modules.membership_inference.get("target_size", DEFAULT_TARGET_SIZE)
-        self.synth_count = cfg.modules.membership_inference.synth_count
-
         # Classifier configuration
-        classifier_config = OmegaConf.to_container(cfg.modules.membership_inference.classifier, resolve=True)
+        classifier_config = self.cfg_mia.classifier
         clf_pkg, clf_name = classifier_config["name"].rsplit(".", 1)
         clf_mod = importlib.import_module(clf_pkg)
-        self.clf = getattr(clf_mod, clf_name)(**classifier_config.get("params", {}))
+        self.classifier_config = getattr(clf_mod, clf_name)(**classifier_config.get("params", {}))
 
         self.rng = np.random.default_rng(42)
 
         # Load original data
-        self.orig_df = load_df(self.cfg.dataset.filename)
-        self.orig_domain = DomainConfig.from_json_string(Path(self.cfg.dataset.domain).read_text())
+        if cfg.dataset.domain is None:
+            raise ValueError("Domain configuration not found")
+        self.orig_df = load_df(cfg.dataset.filename)
+        self.orig_domain = DomainConfig.from_json_string(Path(cfg.dataset.domain).read_text())
         self.orig_histogram_domain = get_histogram_domain(self.orig_df, HISTOGRAM_BIN_COUNT)
 
+    @property
+    def cfg_mia(self):
+        if self.cfg.modules.membership_inference is None:
+            raise ValueError("Membership inference module configuration not found")
 
+        return self.cfg.modules.membership_inference
 
     def find_vulnerable_record(self, *, debug=True) -> int:
         if debug:
@@ -116,9 +102,9 @@ class MIAFlow(AbstractFlow):
 
         # Select indices for target dataset (excluding the target record)
         remaining_indices = list(all_indices - target_record_set)
-        if len(remaining_indices) < self.target_size - 1:
-            raise ValueError(f"Dataset size ({len(remaining_indices)}) too small for target size ({self.target_size})")
-        target_indices = set(self.rng.choice(remaining_indices, size=self.target_size - 1, replace=False))
+        if len(remaining_indices) < self.cfg_mia.target_size - 1:
+            raise ValueError(f"Dataset size ({len(remaining_indices)}) too small for target size ({self.cfg_mia.target_size})")
+        target_indices = set(self.rng.choice(remaining_indices, size=self.cfg_mia.target_size - 1, replace=False))
 
         # Create target and non-target index sets
         target_indices_with_record = target_indices | target_record_set
@@ -136,14 +122,14 @@ class MIAFlow(AbstractFlow):
         target_df_without_record = target_df.copy()
         target_df_without_record.iloc[-1] = remaining_df.sample(1).iloc[0]
 
-        actor, nominal_encoder, continuous_encoder = await spin_actor(gen_config)
+        actor, nominal_encoder, continuous_encoder, np_version_mismatch = await spin_actor(gen_config)
         processor = make_preprocessor_from_domain_config(self.orig_domain, nominal_encoder, continuous_encoder)
 
         async def _fit_and_generate(df, offset):
             preprocessed_df = processor.fit_transform(df)
             preprocessed_df.convert_dtypes()
             return await actor.fit_and_generate.remote(
-                ray.put(preprocessed_df), self.synth_count, _random_seed_offset=offset
+                ray.put(preprocessed_df), self.cfg_mia.synth_count, _random_seed_offset=offset
             )
 
         synth_in, synth_out = await asyncio.gather(
@@ -151,23 +137,23 @@ class MIAFlow(AbstractFlow):
         )
 
         # Extract features
-        features_in, features_out = [
+        features_in, features_out = (
             featurize_df_ensemble(synth_df, HISTOGRAM_BIN_COUNT, self.orig_histogram_domain)
             for synth_df in [synth_in, synth_out]
-        ]
+        )
 
         return {"rep": rep, "features_in": features_in, "features_out": features_out}
 
     @persist_checkpoint(path="generator={gen_config.name}/mia_results.json")
     async def run_for_generator(self, gen_config, target_df, remaining_df):
-        futures = [self.run_repetition(rep, target_df, remaining_df, gen_config) for rep in range(self.reps)]
+        futures = [self.run_repetition(rep, target_df, remaining_df, gen_config) for rep in range(self.cfg_mia.reps)]
 
         # Collect results
         results = await self._collect_futures_with_progress(futures, f"attack_{gen_config.name}")
 
         # Prepare data and evaluate
         X, y = prepare_training_data(results)
-        metrics = evaluate_attack(X, y, self.clf, random_state=self.rng.integers(0, 2**32))
+        metrics = evaluate_attack(X, y, self.classifier_config, random_state=self.rng.integers(0, 2**32))
         return {"generator": gen_config.name, **metrics}
 
     @persist_checkpoint(path="mia_results.json")
@@ -187,11 +173,12 @@ class MIAFlow(AbstractFlow):
 
         return {
             "target_record_idx": target_record_idx,
-            "target_size": self.target_size,
-            "reps": self.reps,
+            "target_size": self.cfg_mia.target_size,
+            "reps": self.cfg_mia.reps,
             "results": all_results,
         }
 
 
+# Module entry point
 async def run(cfg, ui):
-    return await MIAFlow(cfg, ui).run()
+    return await MIAFlow("membership_inference", cfg, ui).run()

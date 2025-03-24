@@ -3,6 +3,7 @@ import logging
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
+from sklearn.base import BaseEstimator
 from sklearn.preprocessing import FunctionTransformer, KBinsDiscretizer, MinMaxScaler, OneHotEncoder, OrdinalEncoder
 
 from privacypark.datatypes import DomainConfig
@@ -11,7 +12,9 @@ from privacypark.datatypes import DomainConfig
 log = logging.getLogger(__name__)
 
 
-def make_preprocessor_from_domain_config(domain_conf: DomainConfig, nominal_encoder: str, continuous_encoder: str) -> ColumnTransformer:
+def make_preprocessor_from_domain_config(
+    domain_conf: DomainConfig, nominal_encoder: str, continuous_encoder: str
+) -> ColumnTransformer:
     """Creates a column transformer preprocessor based on the provided domain configuration.
 
     Args:
@@ -44,7 +47,9 @@ def make_preprocessor_from_domain_config(domain_conf: DomainConfig, nominal_enco
             transformers.append(("minmax", MinMaxScaler(), continuous_cols))
         else:  # continuous_encoder == "kbin"
             n_bins = domain_conf.preprocessing.continuous_binning
-            transformers.append(("kbin", KBinsDiscretizer(n_bins=n_bins, encode="ordinal", strategy="uniform"), continuous_cols))
+            transformers.append(
+                ("kbin", KBinsDiscretizer(n_bins=n_bins, encode="ordinal", strategy="uniform"), continuous_cols)
+            )
 
     def add_ordinal_transformers(transformer_name, columns, features_order):
         manual_ordinal_cols = [col for col in columns if col in features_order]
@@ -52,12 +57,14 @@ def make_preprocessor_from_domain_config(domain_conf: DomainConfig, nominal_enco
 
         if manual_ordinal_cols:
             manual_categories = [features_order[col] for col in manual_ordinal_cols]
-            encoder_manual = OrdinalEncoder(categories=manual_categories, dtype=int,
-                                            handle_unknown="use_encoded_value", unknown_value=-1)
+            encoder_manual = OrdinalEncoder(
+                categories=manual_categories, dtype=int, handle_unknown="use_encoded_value", unknown_value=-1
+            )
             transformers.append((f"{transformer_name}_manual", encoder_manual, manual_ordinal_cols))
         if auto_ordinal_cols:
-            encoder_auto = OrdinalEncoder(categories="auto", dtype=int,
-                                          handle_unknown="use_encoded_value", unknown_value=-1)
+            encoder_auto = OrdinalEncoder(
+                categories="auto", dtype=int, handle_unknown="use_encoded_value", unknown_value=-1
+            )
             transformers.append((f"{transformer_name}_auto", encoder_auto, auto_ordinal_cols))
 
     # Ordinal columns
@@ -88,7 +95,9 @@ def make_preprocessor_from_domain_config(domain_conf: DomainConfig, nominal_enco
     return preprocessor
 
 
-def transform_data(df: pd.DataFrame, domain_conf: DomainConfig, nominal_encoder: str, continuous_encoder: str) -> tuple[pd.DataFrame, ColumnTransformer]:
+def transform_data(
+    df: pd.DataFrame, domain_conf: DomainConfig, nominal_encoder: str, continuous_encoder: str
+) -> tuple[pd.DataFrame, ColumnTransformer]:
     if df.shape[0] == 0:
         msg = "The provided DataFrame is empty and cannot be transformed by ColumnTransformer."
         raise ValueError(msg)
@@ -97,7 +106,7 @@ def transform_data(df: pd.DataFrame, domain_conf: DomainConfig, nominal_encoder:
     domain_conf.validate_dataset(df)
 
     processor = make_preprocessor_from_domain_config(domain_conf, nominal_encoder, continuous_encoder)
-    preprocessed_df = processor.fit_transform(df)
+    preprocessed_df: pd.DataFrame = processor.fit_transform(df)  # type: ignore
     preprocessed_df.convert_dtypes()
 
     return preprocessed_df, processor
@@ -136,31 +145,7 @@ def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> 
         t_indices = list(range(slice_.start, slice_.stop, 1 if slice_.step is None else slice_.step))
         slice_data = data.iloc[:, t_indices].to_numpy()
 
-        inv_cols = None
-        if t == "passthrough":
-            inv_cols = pd.DataFrame(data.iloc[:, t_indices].values, columns=t_cols, index=data.index)
-        elif isinstance(t, KBinsDiscretizer):
-            # For KBinsDiscretizer (used in "kbin" mode), we round the bin values and then invert.
-            slice_data = np.round(slice_data).astype(int)
-            inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
-        elif isinstance(t, MinMaxScaler):
-            slice_data = np.clip(slice_data, *t.feature_range)
-            inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
-        elif isinstance(t, OrdinalEncoder | OneHotEncoder):
-            # Clip the data to the number of categories if OrdinalEncoder or OneHotEncoder was used
-            for j, cats in enumerate(t.categories_):
-                slice_data[:, j] = np.clip(slice_data[:, j], 0, len(cats) - 1)
-            # And round to the nearest integer
-            slice_data = np.round(slice_data).astype(int)
-            inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
-
-            for i, col in enumerate(t_cols):
-                inv_cols[col] = inv_cols[col].astype(t.categories_[i].dtype)
-        elif isinstance(t, FunctionTransformer):
-            inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
-        else:
-            msg = f"Unsupported transformer type: {type(t)}"
-            raise ValueError(msg)
+        inv_cols = inverse_transform_columns(data, t, t_cols, t_indices, slice_data)
 
         if set(inv_cols.columns).issubset(inv_data.columns):
             inv_data[inv_cols.columns] = inv_cols
@@ -168,3 +153,34 @@ def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> 
             inv_data = pd.concat([inv_data, inv_cols], axis=1)
 
     return inv_data[processor.feature_names_in_]
+
+
+def inverse_transform_columns(
+    data: pd.DataFrame, t: str|BaseEstimator, t_cols: list, t_indices: list, slice_data: np.ndarray
+) -> pd.DataFrame:
+    inv_cols = None
+    if t == "passthrough":
+        inv_cols = pd.DataFrame(data.iloc[:, t_indices].values, columns=t_cols, index=data.index)
+    elif isinstance(t, KBinsDiscretizer):
+        # For KBinsDiscretizer (used in "kbin" mode), we round the bin values and then invert.
+        slice_data = np.round(slice_data).astype(int)
+        inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
+    elif isinstance(t, MinMaxScaler):
+        slice_data = np.clip(slice_data, *t.feature_range)
+        inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
+    elif isinstance(t, OrdinalEncoder | OneHotEncoder):
+        # Clip the data to the number of categories if OrdinalEncoder or OneHotEncoder was used
+        for j, cats in enumerate(t.categories_):
+            slice_data[:, j] = np.clip(slice_data[:, j], 0, len(cats) - 1)
+            # And round to the nearest integer
+        slice_data = np.round(slice_data).astype(int)
+        inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
+
+        for i, col in enumerate(t_cols):
+            inv_cols[col] = inv_cols[col].astype(t.categories_[i].dtype)
+    elif isinstance(t, FunctionTransformer):
+        inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
+    else:
+        msg = f"Unsupported transformer type: {type(t)}"
+        raise ValueError(msg)
+    return inv_cols

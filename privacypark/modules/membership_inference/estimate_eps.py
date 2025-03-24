@@ -46,6 +46,7 @@ class PrivacyEstimator:
         estimate_eps(): Estimates the privacy loss (epsilon) by evaluating the MIA.
         rep(output_rep): Runs the privacy estimation and saves the results to a specified file.
     """
+
     def __init__(self, df, count, vuln_record_idx, synth_count, generator_config, nb_all=100, bins_hist_features=5):
         self.df = df
         self.count = count
@@ -61,7 +62,6 @@ class PrivacyEstimator:
 
         self.generator_config = generator_config
         self.gen_actor_handle = Provider.get_model_from_config(generator_config)
-
 
     def generate_synthetic_data(self, ref: pd.DataFrame):
         return ray.get(self.gen_actor_handle.fit_and_generate.remote(ref, self.synth_count))
@@ -105,7 +105,9 @@ class PrivacyEstimator:
         if n_train == 0 or n_valid == 0 or n_test == 0:
             raise ValueError("Training, validation, and test sets must have at least one sample.")
 
-        bb_en_auc, emp_eps_approxdp_en = blackbox_auc_est_eps(features_0, features_1, n_train, n_valid, n_test, delta=1e-5)
+        bb_en_auc, emp_eps_approxdp_en = blackbox_auc_est_eps(
+            features_0, features_1, n_train, n_valid, n_test, delta=1e-5
+        )
 
         return bb_en_auc, emp_eps_approxdp_en
 
@@ -164,6 +166,5 @@ class PrivacyEstimatorFlow:
         collect_all(
             self.output_path / "rep={rep}/model={model}/result.json",
             results_path,
-            keys={"rep": range(self.modcfg.get("vulnerable_records", 1)),
-                  "model": self.cfg.generators.keys()},
+            keys={"rep": range(self.modcfg.get("vulnerable_records", 1)), "model": self.cfg.generators.keys()},
         )

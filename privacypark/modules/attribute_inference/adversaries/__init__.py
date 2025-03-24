@@ -4,14 +4,12 @@ import logging
 from pathlib import Path
 
 import numpy as np
+from omegaconf import DictConfig, OmegaConf
 import pandas as pd
 import ray
-
-from omegaconf import OmegaConf, DictConfig
 from tqdm import tqdm
 
-from privacypark.utils import to_iterator, checkpoint, deterministic, load_int
-from privacypark.utils import collect_all
+from privacypark.utils import checkpoint, collect_all, deterministic, load_int, to_iterator
 
 
 log = logging.getLogger(__name__)
@@ -29,13 +27,7 @@ def get_adversary(adversary):
 @checkpoint(track="results_path")
 @deterministic
 def rep_attack(
-    adversary,
-    orig_df: pd.DataFrame,
-    synth_df: pd.DataFrame,
-    results_path: str,
-    user_id,
-    secret_attr,
-    params=None
+    adversary, orig_df: pd.DataFrame, synth_df: pd.DataFrame, results_path: str, user_id, secret_attr, params=None
 ):
     attack_fn = get_adversary(adversary)
     bit, score = attack_fn(orig_df, synth_df, secret_attr, user_id, **(params or {}))
@@ -69,7 +61,7 @@ def run_each(name, adversary, use_queries, cfg, desc=None, params=None):
         user_path = output_path_rep / "user.txt"
         queries_path = output_path_rep / "queries.npy"
         results_path = output_path_rep / f"model={name}/adversary={adversary}/results.json"
-        
+
         # Load the original data into the Ray object store
         orig_sample_rep = pd.read_csv(orig_sample_path)
         orig_sample_rep = ray.put(orig_sample_rep)
@@ -124,7 +116,9 @@ def run(cfg):
     collect_all(
         output_path / "rep={rep}/model={generator}/adversary={adversary}/results.json",
         results_path,
-        keys={"rep": range(cfg.modules.attribute_inference.reps),
-              "generator": cfg.generators.keys(),
-              "adversary": cfg.modules.attribute_inference.adversaries.keys()},
+        keys={
+            "rep": range(cfg.modules.attribute_inference.reps),
+            "generator": cfg.generators.keys(),
+            "adversary": cfg.modules.attribute_inference.adversaries.keys(),
+        },
     )

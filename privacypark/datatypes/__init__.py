@@ -1,5 +1,10 @@
-from .domain_config import DomainConfig
-from .workflow_config import Generator, WorkflowConfig
+"""Data types for privacypark."""
+
+# Import domain configuration
+from .domain import DomainConfig
+
+# Import workflow configuration
+from .workflow import Generator, WorkflowConfig
 
 
 __all__ = ["DomainConfig", "Generator", "WorkflowConfig"]
