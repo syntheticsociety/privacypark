@@ -1,4 +1,5 @@
-from collections.abc import Callable
+from ast import Call
+from collections.abc import Awaitable, Callable
 import functools
 import inspect
 import itertools
@@ -7,54 +8,54 @@ import logging
 from pathlib import Path
 import pickle
 import string
-from typing import Any
+from typing import Any, Concatenate, ParamSpec, TypedDict, TypeVar, overload
 
 import pandas as pd
+
+from privacypark import utils  # TODO: Find a better way to import RANDOM_SEED
+from privacypark.utils.random import seed_random
 
 
 log = logging.getLogger(__name__)
 
 
-def seed_random(seed):
-    if seed is None:
-        return
-
-    import random
-    import numpy.random
-    import torch.random
-
-    random.seed(seed)
-    numpy.random.seed(seed)
-    torch.random.manual_seed(seed)
+T = TypeVar("T")
+P = ParamSpec("P")
 
 
-RANDOM_SEED = None
+class DeterministicParams(TypedDict):
+    _random_seed: int | None
+    _random_seed_offset: int | None
 
 
-def deterministic(fn: Callable):
-    """
-    Before calling fn, seed the random number generators.
+@overload
+def deterministic(fn: Callable[P, T]) -> Callable[Concatenate[DeterministicParams, P], T]: ...
 
-    Two extra parameters are added to fn:
-    - _random_seed: The value of the seed. If not set, defaults to the RANDOM_SEED variable in this module. Seeding is skipped if neither is present.
-    - _random_seed_offset: The value to add to the seed before seeding. This is useful in repetitions: pass in the repetition number here.
-    """
 
-    @functools.wraps(fn)
-    def decorated(*args, **kwargs):
-        _random_seed = kwargs.pop("_random_seed", RANDOM_SEED)
-        _random_seed_offset = kwargs.pop("_random_seed_offset", 0)
+@overload
+def deterministic(fn: Callable[P, Awaitable[T]]) -> Callable[Concatenate[DeterministicParams, P], Awaitable[T]]: ...
+
+
+def deterministic(fn: Callable[P, T | Awaitable[T]]) -> Callable[Concatenate[DeterministicParams, P], T | Awaitable[T]]:
+    """ Decorator to ensure deterministic behavior by seeding random number generators before function execution. """
+    def reset_seed(_random_seed: int | None = None, _random_seed_offset: int | None = None):
+        _random_seed = _random_seed or utils.random.RANDOM_SEED
+        _random_seed_offset = _random_seed_offset or 0
+        log.info("Seeding random number generators with seed %i", _random_seed + _random_seed_offset)
         if _random_seed:
             seed_random(_random_seed + _random_seed_offset)
+
+    @functools.wraps(fn)
+    def decorated(*args: Any, _random_seed: int | None = None, _random_seed_offset: int | None = None, **kwargs: Any):
+        reset_seed(_random_seed, _random_seed_offset)
         return fn(*args, **kwargs)
 
     @functools.wraps(fn)
-    async def decorated_async(*args, **kwargs):
-        _random_seed = kwargs.pop("_random_seed", RANDOM_SEED)
-        _random_seed_offset = kwargs.pop("_random_seed_offset", 0)
-        if _random_seed:
-            seed_random(_random_seed + _random_seed_offset)
-        return await fn(*args, **kwargs)
+    async def decorated_async(
+        *args: Any, _random_seed: int | None = None, _random_seed_offset: int | None = None, **kwargs: Any
+    ):
+        reset_seed(_random_seed, _random_seed_offset)
+        return await fn(*args, **kwargs) # type: ignore
 
     sig = inspect.signature(fn)
     params = list(sig.parameters.values())
@@ -62,18 +63,35 @@ def deterministic(fn: Callable):
         params.append(inspect.Parameter("_random_seed", inspect.Parameter.KEYWORD_ONLY, default=None))
     if "_random_seed_offset" not in sig.parameters:
         params.append(inspect.Parameter("_random_seed_offset", inspect.Parameter.KEYWORD_ONLY, default=0))
-    new_sig = sig.replace(parameters=params)
+    fn.__signature__ = sig.replace(parameters=params)
 
-    decorated.__signature__ = new_sig
-    decorated_async.__signature__ = new_sig
-    fn.__signature__ = new_sig  # Workaround if needed
+    if inspect.iscoroutinefunction(fn):
+        return decorated_async
+    return decorated
 
-    return decorated_async if inspect.iscoroutinefunction(fn) else decorated
+
+@overload
+def checkpoint(
+    fn: Callable[P, T], *, track: str | None = ..., checkpoint_file: Path | None = ...
+) -> Callable[P, T]: ...
+
+
+@overload
+def checkpoint(
+    fn: Callable[P, Awaitable[T]], *, track: str | None = ..., checkpoint_file: Path | None = ...
+) -> Callable[P, Awaitable[T]]: ...
+
+
+@overload
+def checkpoint(fn: None = ..., *, track: str | None = ..., checkpoint_file: Path | None = ...) -> Callable: ...
 
 
 def checkpoint(
-    fn: (Callable | None) = None, *, track: (str | None) = None, checkpoint_file: (str | Path | None) = None
-):
+    fn: (Callable[P, T] | Callable[P, Awaitable[T]] | None) = None,
+    *,
+    track: (str | None) = None,
+    checkpoint_file: (Path | None) = None,
+) -> Callable[P, T | Awaitable[T]] | Callable:
     """
     Prevent redundant function execution by creating a checkpoint file. If the checkpoint file
     exists, the function is skipped; otherwise, the function runs and the checkpoint file is
@@ -108,7 +126,7 @@ def checkpoint(
     # Find the index of the track parameter in the function signature
     track_param_index = next((i for i, param in enumerate(sig.parameters) if param == track), None)
 
-    def _get_checkpoint_path(args, kwargs):
+    def _get_checkpoint_path(args: tuple, kwargs: dict) -> Path | None:
         _checkpoint = kwargs.pop("_checkpoint", None)
         if _checkpoint and track:
             raise ValueError("Cannot specify both 'track' and '_checkpoint' arguments")
@@ -128,10 +146,10 @@ def checkpoint(
         return Path(track_value).with_suffix(".chk")
 
     @functools.wraps(fn)
-    async def decorated_async(*args, **kwargs):
+    async def decorated_async(*args: P.args, **kwargs: P.kwargs):
         name = _get_checkpoint_path(args, kwargs)
         if name is None or not Path.exists(name):
-            out = await fn(*args, **kwargs)
+            out = await fn(*args, **kwargs) # type: ignore
             if name is not None:
                 Path(name).touch()
             return out
@@ -153,8 +171,6 @@ def checkpoint(
         if "_checkpoint" not in sig.parameters:
             params.append(inspect.Parameter("_checkpoint", inspect.Parameter.KEYWORD_ONLY))
             new_sig = sig.replace(parameters=params)
-            decorated_async.__signature__ = new_sig
-            decorated.__signature__ = new_sig
             fn.__signature__ = new_sig
 
     return decorated_async if inspect.iscoroutinefunction(fn) else decorated
@@ -179,9 +195,10 @@ def collect_all(result_path: Path, output_path: Path, keys: dict):
     all_keys_names = list(keys.keys())
     for j, combination in enumerate(itertools.product(*keys.values())):
         # Create a mapping of keys to the current combination of values
-        mapping = dict(zip(all_keys_names, combination))
+        mapping = dict(zip(all_keys_names, combination, strict=False))
 
-        with open(str(result_path).format(**mapping)) as f:
+        result_path_complete = Path(str(result_path).format(**mapping))
+        with result_path_complete.open() as f:
             result = json.load(f)
 
         df_result = pd.DataFrame(result, index=[j])
@@ -247,7 +264,7 @@ class CheckpointManager:
             case "json":
                 return json.loads(file_path.read_text())
             case "pickle":
-                return pickle.loads(file_path.read_bytes())
+                return pickle.loads(file_path.read_bytes())  # noqa: S301
             case _:
                 raise ValueError(f"Unsupported format: {fmt}")
 

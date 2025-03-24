@@ -2,7 +2,9 @@ import asyncio
 import logging
 from pathlib import Path
 
+from privacypark.datatypes import WorkflowConfig
 from privacypark.generators import GeneratorFlow
+from privacypark.modules.base.module import AbstractModule
 from privacypark.utils import checkpoint, deterministic, load_df
 
 
@@ -20,21 +22,24 @@ def create_symlink(origin_path, destination_path):
     destination_path.symlink_to(origin_path.resolve())
 
 
-class EvaluationFlow:
-    def __init__(self, cfg, ui):
+class EvaluationFlow(AbstractModule):
+    def __init__(self, cfg: WorkflowConfig, ui):
+        super().__init__("evaluation")
         self.cfg = cfg
         self.ui = ui
+
+        if cfg.modules.evaluation is None:
+            raise ValueError("Evaluation module configuration is missing.")
+
+        if cfg.dataset.domain is None:
+            raise ValueError("Domain file is missing in the dataset configuration.")
 
         self.output_path = Path(cfg.modules.evaluation.output_path)
         self.output_path.mkdir(parents=True, exist_ok=True)
 
         # Glob expansion for dataset and domain
-        self.original_df_paths = sorted(
-            Path(cfg.dataset.filename).parent.glob(Path(cfg.dataset.filename).name)
-        )
-        self.original_domain_paths = sorted(
-            Path(cfg.dataset.domain).parent.glob(Path(cfg.dataset.domain).name)
-        )
+        self.original_df_paths = sorted(Path(cfg.dataset.filename).parent.glob(Path(cfg.dataset.filename).name))
+        self.original_domain_paths = sorted(Path(cfg.dataset.domain).parent.glob(Path(cfg.dataset.domain).name))
 
         if len(self.original_df_paths) == 0:
             raise FileNotFoundError(f"Dataset file {cfg.dataset.filename} not found.")
@@ -66,8 +71,10 @@ class EvaluationFlow:
         else:
             original_df = load_df(df_path)
             if self.original_count > len(original_df):
-                msg = (f"Impossible to sample {self.original_count} record(s) from file {df_path} "
-                           f"which has only {len(original_df)} record(s).")
+                msg = (
+                    f"Impossible to sample {self.original_count} record(s) from file {df_path} "
+                    f"which has only {len(original_df)} record(s)."
+                )
                 raise ValueError(msg)
             sample_df = original_df.sample(n=self.original_count, replace=False)
             log.info("Saving sampled DataFrame from %s to %s", df_path, sample_file)
@@ -78,13 +85,11 @@ class EvaluationFlow:
             output_dir_rep = self.output_path / f"rep={i}"
             output_dir_rep.mkdir(parents=True, exist_ok=True)
             await self.prepare_original(output_dir=output_dir_rep, _random_seed_offset=i)
-    
-        if self.ui:
-            await self.ui.update_task(__name__, "preparation", 0, self.reps)
+
+        await self.update_task("preparation", 0, self.reps, self.ui)
         for i, fut in enumerate(asyncio.as_completed([_prep(i) for i in range(self.reps)])):
             await fut
-            if self.ui:
-                await self.ui.update_task(__name__, "preparation", i + 1, self.reps)
+            await self.update_task("preparation", i + 1, self.reps, self.ui)
 
     async def run(self):
         # Prepare the original dataset
@@ -95,5 +100,8 @@ class EvaluationFlow:
         await GeneratorFlow(self.cfg, __name__, self.ui).run()
 
 
+
+# Module entry point
 async def run(cfg, ui):
-    await EvaluationFlow(cfg, ui).run()
+    module = EvaluationFlow(cfg, ui)
+    return await module.run()

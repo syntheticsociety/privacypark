@@ -37,7 +37,7 @@ def select_vulnerable_records(df, *, nb_records=1, kdtree_k=5):
     --------
     numpy.ndarray:
         Indices of the most vulnerable records.
-    
+
     Example:
     --------
     >>> import numpy as np
@@ -51,46 +51,48 @@ def select_vulnerable_records(df, *, nb_records=1, kdtree_k=5):
 
     tree = KDTree(scaled_arr, metric="l2", leaf_size=3)
     log.info("Computing distances to k nearest neighbors...")
-    dist, _ = tree.query(scaled_arr, k=kdtree_k+1)
+    dist, _ = tree.query(scaled_arr, k=kdtree_k + 1)
     vuln_dists = dist[:, 1:].mean(axis=1)
-        
+
     vuln_dists = np.argsort(vuln_dists)[::-1]
     return vuln_dists[:nb_records]
 
 
-
 def blackbox_auc_est_eps(out_data, in_data, n_train, n_valid, n_test, delta):
     # prepare train data
-    train_data = np.concatenate([out_data[: n_train], in_data[: n_train]])
+    train_data = np.concatenate([out_data[:n_train], in_data[:n_train]])
     train_labels = np.array([0] * n_train + [1] * n_train)
 
     # train classifier
     clf = RandomForestClassifier()
     clf.fit(train_data, train_labels)
 
-    mia_preds = np.concatenate([clf.predict_proba(out_data[n_train:])[:, 1],
-                                clf.predict_proba(in_data[n_train:])[:, 1]])
+    mia_preds = np.concatenate(
+        [clf.predict_proba(out_data[n_train:])[:, 1], clf.predict_proba(in_data[n_train:])[:, 1]]
+    )
     mia_labels = np.array([0] * (n_valid + n_test) + [1] * (n_valid + n_test))
     auc = roc_auc_score(mia_labels, mia_preds)
 
     # estimate epsilon
     scoress = np.concatenate([mia_preds.reshape(-1, 1), mia_labels.reshape(-1, 1)], axis=1)
-    emp_eps = estimate_eps(scoress, n_valid, alpha=0.1, delta=delta, method='cp', n_procs=1)
+    emp_eps = estimate_eps(scoress, n_valid, alpha=0.1, delta=delta, method="cp", n_procs=1)
     scoress_inv_thresh = np.concatenate([1 - mia_preds.reshape(-1, 1), mia_labels.reshape(-1, 1)], axis=1)
-    emp_eps_inv_thresh = estimate_eps(scoress_inv_thresh, n_valid, alpha=0.1, delta=delta, method='cp', n_procs=1)
+    emp_eps_inv_thresh = estimate_eps(scoress_inv_thresh, n_valid, alpha=0.1, delta=delta, method="cp", n_procs=1)
     emp_eps = max(emp_eps, emp_eps_inv_thresh)
 
     return auc, emp_eps
 
 
-def estimate_eps(scoress, n_valid, alpha=0.1, delta=0, method='all', n_procs=32):
+def estimate_eps(scoress, n_valid, alpha=0.1, delta=0, method="all", n_procs=32):
     from privacy_estimates import AttackResults
 
     # find optimal threshold using validation set
     scoress_in, scoress_out = scoress[scoress[:, 1] == 1], scoress[scoress[:, 1] == 0]
     mia_scores_valid = np.concatenate([scoress_in[:n_valid, 0], scoress_out[:n_valid, 0]])
     mia_labels_valid = np.concatenate([scoress_in[:n_valid, 1], scoress_out[:n_valid, 1]])
-    opt_t, _ = compute_eps_lower_from_mia(mia_scores_valid, mia_labels_valid, alpha=alpha, delta=delta, method=method, n_procs=n_procs)
+    opt_t, _ = compute_eps_lower_from_mia(
+        mia_scores_valid, mia_labels_valid, alpha=alpha, delta=delta, method=method, n_procs=n_procs
+    )
 
     # calculate epsilon based on optimal threshold on test set
     mia_scores_test = np.concatenate([scoress_in[n_valid:, 0], scoress_out[n_valid:, 0]])
@@ -104,7 +106,7 @@ def estimate_eps(scoress, n_valid, alpha=0.1, delta=0, method='all', n_procs=32)
     return compute_eps_lower_single(results, alpha, delta, method=method)
 
 
-def compute_eps_lower_from_mia(scores, labels, alpha, delta, method='all', n_procs=32):
+def compute_eps_lower_from_mia(scores, labels, alpha, delta, method="all", n_procs=32):
     """
     Compute lower bound for epsilon using privacy estimation procedure described in https://proceedings.mlr.press/v202/zanella-beguelin23a/zanella-beguelin23a.pdf
     Step 1: Fix a set of significant decision thresholds (from TAPAS)
@@ -126,9 +128,10 @@ def compute_eps_lower_from_mia(scores, labels, alpha, delta, method='all', n_pro
         results = AttackResults(FN=fn, FP=fp, TN=tn, TP=tp)
         resultss.append((t, results))
 
-    with concurrent.futures.ProcessPoolExecutor(max_workers=n_procs) as executor, \
-         tqdm(total=len(resultss), leave=False) as pbar:
-
+    with (
+        concurrent.futures.ProcessPoolExecutor(max_workers=n_procs) as executor,
+        tqdm(total=len(resultss), leave=False) as pbar,
+    ):
         futures = {}
         for results in resultss:
             t, curr_results = results
@@ -146,30 +149,30 @@ def compute_eps_lower_from_mia(scores, labels, alpha, delta, method='all', n_pro
     return max_t, max_eps_lo
 
 
-def compute_eps_lower_single(results, alpha, delta, method='all'):
+def compute_eps_lower_single(results, alpha, delta, method="all"):
     """
     Given TP, FP, TN, FN, estimate epsilon lower bound using different methods at a given significance level alpha and delta
     """
     from privacy_estimates import compute_eps_lo_hi
 
-    if method not in ('all', 'zb', 'cp', 'jeff', 'gdp'):
+    if method not in ("all", "zb", "cp", "jeff", "gdp"):
         raise ValueError(f"Invalid method: {method}")
 
-    if method == 'gdp':
+    if method == "gdp":
         return eps_l_gdp(results, alpha, delta)
 
     eps_lo_jb, eps_lo_b, eps_lo_j = -1, -1, -1
 
     # calculations can run into numerical errors hence wrapped around try, except blocks
-    if method == 'all' or method == 'zb':
+    if method == "all" or method == "zb":
         with contextlib.suppress(Exception):
             eps_lo_jb, _ = compute_eps_lo_hi(count=results, delta=delta, alpha=alpha, method="joint-beta")
 
-    if method == 'all' or method == 'cp':
+    if method == "all" or method == "cp":
         with contextlib.suppress(Exception):
             eps_lo_b, _ = compute_eps_lo_hi(count=results, delta=delta, alpha=alpha, method="beta")
 
-    if method == 'all' or method == 'jeff':
+    if method == "all" or method == "jeff":
         with contextlib.suppress(Exception):
             eps_lo_j, _ = compute_eps_lo_hi(count=results, delta=delta, alpha=alpha, method="jeffreys")
 
@@ -195,7 +198,7 @@ def eps_l_gdp(results, alpha, delta):
         def eq6(epsilon):
             return norm.cdf(-epsilon / mu_l + mu_l / 2) - np.exp(epsilon) * norm.cdf(-epsilon / mu_l - mu_l / 2) - delta
 
-        sol = root_scalar(eq6, bracket=[0, 50], method='brentq')
+        sol = root_scalar(eq6, bracket=[0, 50], method="brentq")
         eps_l = sol.root
     except Exception:
         eps_l = 0
@@ -204,6 +207,7 @@ def eps_l_gdp(results, alpha, delta):
 
 
 # Features
+
 
 def fix_dtypes(df, dtypes):
     if type(df) != pd.DataFrame:
@@ -228,11 +232,13 @@ def featurize_df_naive(df):
     features = np.zeros(5 * len(df.columns))
     for i, col in enumerate(df.columns):
         col_data = df[col]
-        features[i * 5: (i + 1) * 5] = [col_data.min(),
-                                        col_data.max(),
-                                        col_data.mean(),
-                                        col_data.median(),
-                                        col_data.var()]
+        features[i * 5 : (i + 1) * 5] = [
+            col_data.min(),
+            col_data.max(),
+            col_data.mean(),
+            col_data.median(),
+            col_data.var(),
+        ]
     return features
 
 
@@ -268,6 +274,7 @@ def featurize_df_corr(df):
     mask = np.triu_indices_from(corrs, k=1)
     features = corrs[mask]
     return features
+
 
 def featurize_df_ensemble(df, n_bins_hist_feat, histogram_domain):
     bb_na_data = featurize_df_naive(df)

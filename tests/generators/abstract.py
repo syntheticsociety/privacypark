@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 import ray
 
-from privacypark.generators.actor import ModelNotFoundError
+from privacypark.core.exceptions import ModelNotFoundError
 
 
 @pytest.fixture(scope="class")
@@ -24,12 +24,12 @@ def sample_data() -> pd.DataFrame:
     Returns:
         pd.DataFrame: Sample data with random integer columns.
     """
-    np.random.seed(42)  # Ensure reproducibility
+    rng = np.random.default_rng(42)
     return pd.DataFrame({
-        "a": np.random.randint(0, 10, size=100),
-        "b": np.random.randint(0, 10, size=100),
-        "c": np.random.randint(0, 10, size=100),
-        "d": np.random.randint(0, 10, size=100),
+        "a": rng.integers(0, 10, size=100),
+        "b": rng.integers(0, 10, size=100),
+        "c": rng.integers(0, 10, size=100),
+        "d": rng.integers(0, 10, size=100),
     })
 
 

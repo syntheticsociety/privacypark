@@ -7,16 +7,11 @@ import numpy as np
 import pandas as pd
 import ray
 
-from privacypark.generators.privatepgm import AIMModel, MSTModel
+from privacypark.core.exceptions import ModelNotFoundError
 from privacypark.utils import checkpoint, deterministic
 
 
-class ModelNotFoundError(Exception):
-    def __init__(self, model_name):
-        super().__init__(f"Model not found: {model_name}")
-
-
-class AbstractActor(ABC):
+class AbstractActor:
     """
     Extensible class for generating synthetic data using any model.
     """
@@ -97,13 +92,14 @@ class AbstractActor(ABC):
         return synth_df
 
     def fit_and_generate_safe(self, data: pd.DataFrame, count: int, _random_seed_offset: int = 0) -> ray.ObjectRef:
-        """ Failsafe method that uses in-memory DataFrames as input and output. """
+        """Failsafe method that uses in-memory DataFrames as input and output."""
         synth_df = self.fit_and_generate(data, count, _random_seed_offset=_random_seed_offset)
         return ray.put(synth_df)
 
     def fit_and_generate_csv_string(self, csv_str: str, count: int, _random_seed_offset: int = 0) -> str:
-        """ Failsafe method that uses in-memory CSV strings as input and output. """
+        """Failsafe method that uses in-memory CSV strings as input and output."""
         import io
+
         data = pd.read_csv(io.StringIO(csv_str))
         synth_df = self.fit_and_generate(data, count, _random_seed_offset=_random_seed_offset)
 
@@ -111,12 +107,13 @@ class AbstractActor(ABC):
         synth_df.to_csv(csv_buffer, index=False)
         return csv_buffer.getvalue()
 
+
 @ray.remote(num_cpus=1)
 class BuiltinActor(AbstractActor):
     """A Ray actor for generating synthetic data using baseline models."""
 
     def _get_model_cls(self, model_name):
-        from .builtin import HeadModel, IndHistModel, ResampleModel
+        from .builtin.models import HeadModel, IndHistModel, ResampleModel
 
         all_models = {
             "head": HeadModel,
@@ -164,7 +161,9 @@ class SDVActor(AbstractActor):
 @ray.remote(num_cpus=1)
 class SynthCityActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
-        return NotImplemented
+        from synthcity.plugins import Plugins
+
+        return Plugins().get_class(model_name)
 
     def get_model_instance(self):
         from synthcity.plugins import Plugins
@@ -225,7 +224,7 @@ class RAPActor(AbstractActor):
     """A Ray actor for generating synthetic data using RAP."""
 
     def _get_model_cls(self, model_name: str):
-        from .rap import RAPModel, RAPSoftmaxModel
+        from privacypark.vendors.rap import RAPModel, RAPSoftmaxModel
 
         all_models = {"rap": RAPModel, "rapsoftmax": RAPSoftmaxModel}
 
@@ -242,7 +241,7 @@ class RAPActor(AbstractActor):
 @ray.remote(num_cpus=1, num_gpus=1)
 class CTABGANActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
-        from privacypark.generators.ctab_gan_plus_dp import CTABGANSynthesizer
+        from privacypark.vendors.ctab_gan_plus_dp import CTABGANSynthesizer
 
         if model_name != "ctabganplusdp":
             raise ModelNotFoundError(model_name)
@@ -350,6 +349,8 @@ class CTABGANActor(AbstractActor):
 @ray.remote(num_cpus=1, num_gpus=1)
 class PrivatePGMActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
+        from privacypark.vendors.privatepgm import AIMModel, MSTModel
+
         models = {"aim": AIMModel, "mst": MSTModel}
 
         if model_name not in models:

@@ -3,10 +3,9 @@ Utility function to solve L1 minimization problem using Gurobi solver
 """
 
 import gurobipy
+from gurobipy import GRB
 import numpy as np
 import pandas as pd
-
-from gurobipy import GRB
 
 
 def l1_solve(A, noisy_result, nprocs=1):
@@ -89,7 +88,7 @@ def attack(
     queries,
     query_count=-1,
     nprocs=1,
-    cond=False
+    cond=False,
 ):
     if secret_attr in orig_df:
         orig_df = orig_df.drop(secret_attr, axis=1)

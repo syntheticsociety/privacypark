@@ -1,6 +1,8 @@
 from dataclasses import dataclass, field
 from typing import Any
 
+from yarl import Query
+
 
 @dataclass
 class Settings:
@@ -48,12 +50,26 @@ class MembershipInferenceModule:
     synth_count: int = 500
     output_path: str = "./membership_inference/"
     classifier: dict[str, Any] = field(default_factory=dict)
+    target_size: int = 1000
 
+
+@dataclass
+class QueryConfig:
+    k: int = 3
+    count: int = 1000
+
+@dataclass
+class AttributeInferenceModule:
+    orig_count: int = 1000
+    reps: int = 1
+    output_path: str = "./attribute_inference/"
+    queries: QueryConfig = field(default_factory=QueryConfig)
 
 @dataclass
 class Modules:
     evaluation: EvaluationModule | None = None
     membership_inference: MembershipInferenceModule | None = None
+    attribute_inference: AttributeInferenceModule | None = None
 
 
 @dataclass

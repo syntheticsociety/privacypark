@@ -1,3 +1,5 @@
+"""Command-line interface for privacypark."""
+
 import asyncio
 import os
 from pathlib import Path
@@ -6,8 +8,8 @@ import cattrs
 import click
 from omegaconf import OmegaConf
 
-from . import run_workflow
-from .datatypes import WorkflowConfig
+from privacypark.core.workflow import run_workflow
+from privacypark.datatypes import WorkflowConfig
 
 
 @click.command()
@@ -20,6 +22,7 @@ def main(config, verbose, dashboard, no_rich_ui):
     # Add custom resolver for config parent folder path
     OmegaConf.register_new_resolver("workdir", lambda: config.parent)
 
+    # Load workflow configuration
     dictionary_config = OmegaConf.to_container(OmegaConf.load(config), resolve=True)
     cfg = cattrs.structure(dictionary_config, WorkflowConfig)
 

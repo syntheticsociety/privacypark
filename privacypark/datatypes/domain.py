@@ -14,6 +14,7 @@ class FeatureType(str, Enum):
     ordinal = "ordinal"
     nominal = "nominal"
 
+
 class Action(str, Enum):
     warn = "warn"
     error = "error"

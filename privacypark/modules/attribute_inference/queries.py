@@ -17,7 +17,7 @@ def generate_all(k: int, df: pd.DataFrame, secret_attr: None | str):
     # Generate all combinations of attributes and values
     for attrs in combinations(df.columns, k - 1):
         for vals in product(*(uniq_vals[attr] for attr in attrs)):
-            query = dict(zip(attrs, vals))
+            query = dict(zip(attrs, vals, strict=False))
             if secret_attr is None:
                 queries.append(query)
             else:
@@ -28,6 +28,7 @@ def generate_all(k: int, df: pd.DataFrame, secret_attr: None | str):
                 query[secret_attr] = 1
                 queries.append(query)
     return queries
+
 
 @ray.remote
 def generate_queries(df: Path | pd.DataFrame, k: int, count: int, secret_attr: None | str):
@@ -52,7 +53,7 @@ def generate_queries(df: Path | pd.DataFrame, k: int, count: int, secret_attr: N
                 # Drop duplicates
                 continue
             seen.add((attrs, vals))
-            queries.append(dict(zip(attrs, vals)))
+            queries.append(dict(zip(attrs, vals, strict=False)))
         else:
             secret = np.random.randint(2)
 
@@ -60,7 +61,7 @@ def generate_queries(df: Path | pd.DataFrame, k: int, count: int, secret_attr: N
                 # Drop duplicates
                 continue
             seen.add((attrs, vals, secret))
-            query = dict(zip(attrs, vals))
+            query = dict(zip(attrs, vals, strict=False))
             query[secret_attr] = secret
             queries.append(query)
     return queries

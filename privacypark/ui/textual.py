@@ -1,12 +1,14 @@
+"""Textual UI implementation for PrivacyPark."""
+
 import asyncio
 import logging
 import re
+import threading
 
 from textual.app import App
 from textual.binding import Binding
 from textual.events import Print
 from textual.widgets import Footer, Header, RichLog, Static, TabbedContent, Tree
-import threading
 
 
 # Configure logging
@@ -41,8 +43,8 @@ class ModuleProgress(Static):
     async def update_task(self, module: str, task: str, progress: int, total: int) -> None:
         task_node = self.get_task(task, module)
         task_node.label = (
-                f"[green]{task} ({progress}/{total})[/green]" if progress >= total else f"{task} ({progress}/{total})"
-            )
+            f"[green]{task} ({progress}/{total})[/green]" if progress >= total else f"{task} ({progress}/{total})"
+        )
         task_node.refresh()
 
     async def update_status(self, module: str, status: str) -> None:
@@ -87,7 +89,9 @@ class TextualUI(App):
         if not self.callback_called:
             self.callback_called = True
             # Run the callback in a new thread to avoid blocking the UI
-            thread = threading.Thread(target=lambda: asyncio.run_coroutine_threadsafe(self.callback(), self.running_loop))
+            thread = threading.Thread(
+                target=lambda: asyncio.run_coroutine_threadsafe(self.callback(), self.running_loop)
+            )
             thread.daemon = True  # Make thread exit when main program exits
             thread.start()
 
