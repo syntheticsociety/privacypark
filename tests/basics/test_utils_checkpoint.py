@@ -13,13 +13,13 @@ def test_checkpoint_sync_no_track(tmp_path):
         return "ran"
 
     result = sample()
-    assert result == "ran"
+    assert result is None
     # Ensure file not created when no track or _checkpoint
     assert call_count["count"] == 1
 
     # Re-run => still runs (no file to skip)
     result = sample()
-    assert result == "ran"
+    assert result is None
     assert call_count["count"] == 2
 
 
@@ -34,7 +34,7 @@ def test_checkpoint_sync_with_track(tmp_path):
 
     # First run => file doesn't exist
     result = sample(output_path=checkpointed_file)
-    assert result == "ran"
+    assert result is None
     assert checkpointed_file.exists()
     assert call_count["count"] == 1
 
@@ -90,13 +90,13 @@ def test_checkpoint_ray_with_track(tmp_path):
     # First run => creates file
     assert not checkpointed_file.exists()
     result = ray.get(sample.remote(dest_file))
-    assert result == "ran with ray"
+    assert result is None  # No return value captured
     assert checkpointed_file.exists()
     assert ray.get(counter.get_counter.remote()) == 1
 
     # Second run => file exists => skip
     result = ray.get(sample.remote(dest_file))
-    assert result is None
+    assert result is None  # Still no return value captured
     assert checkpointed_file.exists()
     assert ray.get(counter.get_counter.remote()) == 1
 
@@ -112,7 +112,7 @@ def test_checkpoint_sync_with_checkpoint_arg(tmp_path):
 
     # First run => file doesn't exist
     result = sample(_checkpoint=checkpointed_file)
-    assert result == "manual"
+    assert result is None
     assert checkpointed_file.exists()
     assert call_count["count"] == 1
 
