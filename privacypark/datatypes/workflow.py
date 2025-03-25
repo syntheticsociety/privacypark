@@ -4,7 +4,8 @@ from typing import Any
 
 @dataclass
 class Settings:
-    nprocs: int = 1
+    num_cpus: int | None = None
+    num_gpus: int | None = None
     seed: int | None = None
     modules: list[str] = field(default_factory=list)
 

@@ -50,6 +50,8 @@ async def run_workflow(cfg: WorkflowConfig, *, no_rich_ui=False, ray_dashboard=F
         configure_logging=True,
         logging_level=log_level,
         include_dashboard=ray_dashboard,
+        num_cpus = cfg.settings.num_cpus,
+        num_gpus = cfg.settings.num_gpus,
     )
 
     if no_rich_ui:
