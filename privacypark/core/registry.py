@@ -6,7 +6,6 @@ from ray._private.worker import RemoteFunction0
 
 from privacypark.core.exceptions import ModelClassFormatError, ProviderNotFoundError
 from privacypark.datatypes import Generator
-from privacypark.generators.actor import AbstractActor
 
 
 class Registry:

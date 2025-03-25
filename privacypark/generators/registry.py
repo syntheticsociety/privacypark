@@ -3,7 +3,7 @@
 from typing import ClassVar
 
 from privacypark.core.registry import ModelRegistry
-from privacypark.generators import actor
+import privacypark.generators.actor as actor  # noqa: PLR0402
 
 
 class GeneratorRegistry(ModelRegistry):
@@ -16,7 +16,7 @@ class GeneratorRegistry(ModelRegistry):
         "dpart": actor.DPartActor,
         "rap": actor.RAPActor,
         "ctabgan": actor.CTABGANActor,
-        "ppgm": actor.PrivatePGMActor,
+        "privatepgm": actor.PrivatePGMActor,
     }
 
     # Model-specific options dictionary
@@ -32,6 +32,6 @@ class GeneratorRegistry(ModelRegistry):
         "rap:rap": {"num_gpus": 1},
         "rap:rapsoftmax": {"num_gpus": 1},
         "ctabgan:ctabganplusdp": {"num_gpus": 1},
-        "ppgm:aim": {"num_gpus": 0.5},
-        "ppgm:mst": {"num_gpus": 0.5},
+        "privatepgm:aim": {"num_gpus": 0.5},
+        "privatepgm:mst": {"num_gpus": 0.5},
     }

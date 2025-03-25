@@ -9,10 +9,12 @@ import ray
 from privacypark.core.exceptions import ModelNotFoundError
 
 
-@pytest.fixture(scope="class")
+@pytest.mark.xdist_group("ray")
+@pytest.fixture
 def ray_init():
+    """ Initialize Ray once per test session. """
     os.environ["RAY_RUNTIME_ENV_PLUGINS"] = '[{"class": "privacypark.ray_plugins.pixi:PixiPlugin"}]'
-    ray.init(ignore_reinit_error=False, num_cpus=4, num_gpus=1)
+    ray.init(ignore_reinit_error=True, num_cpus=4, num_gpus=1)
     yield
     ray.shutdown()
 

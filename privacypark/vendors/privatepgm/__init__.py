@@ -14,8 +14,8 @@ class MSTModel:
 
     def fit(self, data: pd.DataFrame):
         from mbi import Dataset, Domain, estimation  # noqa: I001
-        from privacypark.generators.privatepgm.cdp2adp import cdp_rho
-        from privacypark.generators.privatepgm.mst import compress_domain, measure, select
+        from privacypark.vendors.privatepgm.cdp2adp import cdp_rho
+        from privacypark.vendors.privatepgm.mst import compress_domain, measure, select
 
         data = Dataset(data, Domain.fromdict({col: len(data[col].unique()) for col in data.columns}))
 
@@ -52,7 +52,7 @@ class AIMModel:
         max_iters: int = 1_000,
     ):
         from mbi import Dataset, Domain  # noqa: I001
-        from privacypark.generators.privatepgm.aim import AIM
+        from privacypark.vendors.privatepgm.aim import AIM
 
         data = Dataset(data, Domain.fromdict({col: len(data[col].unique()) for col in data.columns}))
 

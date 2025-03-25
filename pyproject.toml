@@ -25,6 +25,9 @@ channels = ["nvidia", "conda-forge", "pytorch"]
 platforms = ["linux-64", "osx-arm64"]
 conda-pypi-map = { "conda-forge" = "https://raw.githubusercontent.com/prefix-dev/parselmouth/main/files/mapping_as_grayskull.json", "pytorch" = "local_mapping.json" }
 
+[tool.pixi.tasks]
+privacypark = {cmd = ["python", "-m", "privacypark"]}
+
 [tool.pixi.pypi-dependencies]
 privacypark = { path = ".", editable = true }
 gurobipy = "*"
@@ -52,7 +55,6 @@ pytorch-cuda = {version = "12.1.*", channel="pytorch"}
 libnvjitlink = {version = "*", channel="nvidia"}
 
 [tool.pixi.environments]
-default = {features = ["feat-min-reqs"], no-default-feature = true}
 env-synthcity = {features = ["feat-synthcity", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-synthcity"}
 env-sdv = {features = ["feat-sdv", "feat-min-reqs"], no-default-feature = false}
 env-dpart = {features = ["feat-dpart", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-dpart"}
@@ -75,6 +77,9 @@ pytest-xdist = "*"
 gputil = "*"
 psutil = "*"
 matplotlib = "*"
+
+[tool.pixi.feature.feat-tests.tasks]
+pytest = {cmd= ["python", "-m", "pytest"]}
 
 
 [tool.pixi.feature.feat-min-reqs.dependencies]

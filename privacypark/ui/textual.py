@@ -5,20 +5,48 @@ import logging
 import re
 import threading
 
+from ray.util.state import get_log, list_actors, summarize_tasks
+from ray.util.state.exception import RayStateApiException
 from textual.app import App
 from textual.binding import Binding
+from textual.containers import Horizontal, Vertical
 from textual.events import Print
-from textual.widgets import Footer, Header, RichLog, Static, TabbedContent, Tree
+from textual.widgets import DataTable, Footer, Header, RichLog, Static, TabbedContent, Tree
 
 
 # Configure logging
 log = logging.getLogger(__name__)
 
 
+def get_task_summary():
+    # namedtuple for running/pending tasks
+    from typing import NamedTuple
+    NT = NamedTuple("Task", func_or_class_name=str, type=str, state=str, count=int)  # noqa: UP014
+
+    try:
+        summary_data = summarize_tasks()
+    except (RayStateApiException, ConnectionError) as e:
+        return [NT("Error fetching task data", str(e), "", "")], 0, 0, 0
+    else:
+        cluster = summary_data.get("cluster", {})
+
+        running_pending_tasks = [
+            NT(details.get("func_or_class_name", "Unknown"), details.get("type", "Unknown"), state, count)
+            for details in cluster.get("summary", {}).values()
+            for state, count in details.get("state_counts", {}).items()
+            if state != "FINISHED"
+        ]
+        nb_running_tasks = sum(count for _, _, state, count in running_pending_tasks if state == "RUNNING")
+        nb_pending_tasks = sum(count for _, _, state, count in running_pending_tasks if state == "PENDING_NODE_ASSIGNMENT")
+        total_all_tasks = cluster.get("total_tasks", 0) + cluster.get("total_actor_tasks", 0)
+
+        return running_pending_tasks, nb_running_tasks, nb_pending_tasks, total_all_tasks
+
+
 class ModuleProgress(Static):
     """Right panel widget that displays all modules and their progress."""
 
-    tree = Tree("Modules")
+    tree: Tree = Tree("Modules")
 
     def compose(self):
         self.modules = {}
@@ -63,6 +91,103 @@ class PrintLog(RichLog):
         self.write(clean_text)
 
 
+class RayClusterView(Static):
+    """Widget to display Ray cluster information and actor logs."""
+
+    def compose(self):
+        with Horizontal():
+            with Vertical(id="ray-left-panel"):
+                with Vertical(id="task-summary-block", classes="section-block"):
+                    yield Static("Task Summary", classes="section-header")
+                    self.task_summary = DataTable(id="task-summary-table")
+                    yield self.task_summary
+
+                with Vertical(id="actors-block", classes="section-block"):
+                    yield Static("Actors", classes="section-header")
+                    self.actors_table = DataTable(id="actors-table")
+                    yield self.actors_table
+
+            with Vertical(id="ray-right-panel"):
+                yield Static("Actor Logs", classes="section-header")
+                self.actor_logs = RichLog(id="actor-logs", markup=True)
+                yield self.actor_logs
+
+    def on_mount(self) -> None:
+        self.set_interval(5, self.update_data)
+
+    def update_data(self) -> None:
+        """Update all Ray data."""
+        self.update_task_summary()
+        self.update_actors_list()
+ 
+    def update_task_summary(self) -> None:
+        """Update the task summary table with data from Ray."""
+        self.task_summary.clear()
+
+        if not self.task_summary.columns:
+            self.task_summary.add_columns("Function", "Type", "State", "Count")
+
+        running_pending_tasks, nb_running_tasks, nb_pending_tasks, total_all_tasks = get_task_summary()
+
+        for (func, task_type, state, count) in running_pending_tasks:
+            self.task_summary.add_row(func, task_type, state, str(count))
+
+        header = self.query_one("#ray-left-panel .section-header", Static)
+        header.update(f"Task Summary ({nb_running_tasks} running, {nb_pending_tasks} pending, {total_all_tasks} total)")
+
+    def update_actors_list(self) -> None:
+        """Update the actors table with data from Ray."""
+        self.actors_table.clear()
+
+        if not self.actors_table.columns:
+            self.actors_table.add_columns("ID", "Class", "State", "Name", "PID", "Node")
+            self.actors_table.cursor_type = "row"
+
+        try:
+            actors = list_actors()
+        except (RayStateApiException, ConnectionError) as e:
+            self.actors_table.add_row("Error", str(e), "", "", "", "")
+        else:
+            for actor in actors:
+                if actor.state != "DEAD":
+                    self.actors_table.add_row(
+                        f"{str(actor.actor_id)[:8]}...",
+                        actor.class_name,
+                        actor.state,
+                        actor.name or "-",
+                        str(actor.pid),
+                        f"{str(actor.node_id)[:8]}...",
+                    )
+
+    async def on_data_table_row_selected(self, event) -> None:
+        """Handle actor selection to show logs."""
+        if event.data_table.id != "actors-table":
+            return
+
+        try:
+            if (row_idx := event.cursor_row) >= 0 and row_idx < self.actors_table.row_count:
+                actors = list_actors()
+                if row_idx < len(actors):
+                    await self.show_actor_logs(actors[row_idx].actor_id)
+        except Exception as e:
+            self.actor_logs.clear()
+            self.actor_logs.write(f"[bold red]Error selecting actor:[/bold red]\n\n{e}")
+
+    async def show_actor_logs(self, actor_id: str) -> None:
+        """Show logs for the selected actor."""
+        self.actor_logs.clear()
+        try:
+            recent_logs = list(get_log(actor_id=actor_id, tail=100))
+        except RayStateApiException as e:
+            self.actor_logs.write(f"[bold red]Error fetching logs for actor {actor_id}:[/bold red]\n\n{e}")
+        else:
+            self.actor_logs.write(f"[bold]Logs for actor {actor_id}:[/bold]\n\n")
+            if len(recent_logs) > 0:
+                self.actor_logs.write("\n".join(recent_logs))
+            else:
+                self.actor_logs.write("[italic]No logs available for this actor[/italic]")
+
+
 class TextualUI(App):
     """Textual application UI with one right panel (module_progress)."""
 
@@ -70,6 +195,42 @@ class TextualUI(App):
     #main-container {
         width: 100%;
         height: 100%;
+    }
+
+    #ray-left-panel {
+        width: 60%;
+        height: 100%;
+        margin-right: 1;
+    }
+
+    #ray-right-panel {
+        width: 40%;
+        height: 100%;
+        margin-left: 1;
+    }
+
+    .section-header {
+        text-align: center;
+        background: $accent;
+        color: $text;
+        padding: 0;
+        text-style: bold;
+    }
+
+    .section-block {
+        height: 50%;
+        width: 100%;
+    }
+
+    #task-summary-table, #actors-table {
+        width: 100%;
+        height: 1fr;
+        padding-bottom: 1;
+    }
+
+    #actor-logs {
+        height: 100%;
+        overflow-y: scroll;
     }
     """
 
@@ -88,10 +249,17 @@ class TextualUI(App):
     def call_callback_once(self):
         if not self.callback_called:
             self.callback_called = True
-            # Run the callback in a new thread to avoid blocking the UI
-            thread = threading.Thread(
-                target=lambda: asyncio.run_coroutine_threadsafe(self.callback(), self.running_loop)
-            )
+
+            def run_callback():
+                try:
+                    loop = asyncio.new_event_loop()
+                    asyncio.set_event_loop(loop)
+                    loop.run_until_complete(self.callback())
+                    loop.close()
+                except Exception:
+                    log.exception("Error in callback")
+
+            thread = threading.Thread(target=run_callback)
             thread.daemon = True  # Make thread exit when main program exits
             thread.start()
 
@@ -99,11 +267,13 @@ class TextualUI(App):
         """Define the widget composition."""
         yield Header()
 
-        with TabbedContent("Progress", "Logs"):
+        with TabbedContent("Progress", "Logs", "Ray Cluster"):
             self.module_progress = ModuleProgress(id="module-progress")
             yield self.module_progress
             self.output_log = PrintLog(markup=True, id="output-log")
             yield self.output_log
+            self.ray_cluster_view = RayClusterView(id="ray-cluster-view")
+            yield self.ray_cluster_view
 
         yield Footer()
 

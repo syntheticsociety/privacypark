@@ -1,8 +1,6 @@
 from dataclasses import dataclass, field
 from typing import Any
 
-from yarl import Query
-
 
 @dataclass
 class Settings:
@@ -15,7 +13,7 @@ class Settings:
 class Dataset:
     filename: str = ""
     secret_attr: str | None = None
-    secret_val: int | str | None = None
+    secret_val: Any | None = None
     domain: str | None = None
 
 
@@ -34,16 +32,22 @@ class Generator:
 
 
 @dataclass
-class EvaluationModule:
+class BaseModule:
+    output_path: str
+    reps: int
+    synth_count: int | None = None
+
+
+@dataclass
+class EvaluationModule(BaseModule):
     reps: int = 1
     symlink_orig: bool = False
     orig_count: int | None = None
-    synth_count: int | None = None
     output_path: str = "./evaluation/"
 
 
 @dataclass
-class MembershipInferenceModule:
+class MembershipInferenceModule(BaseModule):
     reps: int = 1
     orig_count: int = 1000
     ref_count: int = 1000
@@ -59,7 +63,7 @@ class QueryConfig:
     count: int = 1000
 
 @dataclass
-class AttributeInferenceModule:
+class AttributeInferenceModule(BaseModule):
     orig_count: int = 1000
     reps: int = 1
     output_path: str = "./attribute_inference/"

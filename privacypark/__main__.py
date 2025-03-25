@@ -7,6 +7,7 @@ from pathlib import Path
 import cattrs
 import click
 from omegaconf import OmegaConf
+import ray
 
 from privacypark.core.workflow import run_workflow
 from privacypark.datatypes import WorkflowConfig
@@ -29,7 +30,11 @@ def main(config, verbose, dashboard, no_rich_ui):
     # Add custom resolver for pixi plugin
     os.environ["RAY_RUNTIME_ENV_PLUGINS"] = '[{"class": "privacypark.ray_plugins.pixi:PixiPlugin"}]'
 
-    asyncio.run(run_workflow(cfg, no_rich_ui=no_rich_ui, ray_dashboard=dashboard, verbose=verbose))
+    try:
+        asyncio.run(run_workflow(cfg, no_rich_ui=no_rich_ui, ray_dashboard=dashboard, verbose=verbose))
+    finally:
+        if ray.is_initialized():
+            ray.shutdown()
 
 
 if __name__ == "__main__":

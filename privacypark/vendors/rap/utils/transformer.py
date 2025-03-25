@@ -1,3 +1,7 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2022 @terranceliu
+# Modifications copyright (c) 2026 Luc Rocher
+
 import numpy as np
 import pandas as pd
 from sklearn.preprocessing import OneHotEncoder

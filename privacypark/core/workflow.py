@@ -27,8 +27,7 @@ async def run_modules(cfg: WorkflowConfig, ui=None):
         log.info("Starting module %s", modpath)
 
         mod = importlib.import_module(f".{modpath}", package="privacypark")
-        modname = mod.__name__
-        await ui.update_status(modname, "inprogress") if ui else None
+        await ui.update_status(mod.__name__, "inprogress") if ui else None
 
         try:
             await mod.run(cfg, ui)
@@ -40,7 +39,9 @@ async def run_modules(cfg: WorkflowConfig, ui=None):
 
 
 async def run_workflow(cfg: WorkflowConfig, *, no_rich_ui=False, ray_dashboard=False, verbose=0):
-    # Configure logging level
+    # Configure logging
+    from rich.logging import RichHandler
+
     log_level = logging.INFO if verbose == 1 else logging.DEBUG if verbose >= 2 else logging.WARNING
 
     ray.init(
@@ -52,6 +53,13 @@ async def run_workflow(cfg: WorkflowConfig, *, no_rich_ui=False, ray_dashboard=F
     )
 
     if no_rich_ui:
+        logging.basicConfig(level=log_level, format="%(message)s", datefmt="[%X]", handlers=[RichHandler()])
+        ray_logger = logging.getLogger("ray")
+        ray_logger.setLevel(log_level)
+        for handler in ray_logger.handlers:
+            ray_logger.removeHandler(handler)
+        ray_logger.addHandler(RichHandler())
+
         ui = None
         await run_modules(cfg, ui)
         return
@@ -64,8 +72,6 @@ async def run_workflow(cfg: WorkflowConfig, *, no_rich_ui=False, ray_dashboard=F
         await run_modules(cfg, ui)
 
     ui = TextualUI(callback)
-
-    from rich.logging import RichHandler
 
     logging.basicConfig(
         level=log_level,
@@ -81,5 +87,10 @@ async def run_workflow(cfg: WorkflowConfig, *, no_rich_ui=False, ray_dashboard=F
         RichHandler(rich_tracebacks=False, markup=True, tracebacks_word_wrap=False, enable_link_path=False)
     )
     log_ray.handlers[0].setFormatter(logging.Formatter("%(message)s", datefmt="[%X]"))
+
+    # Disable debug logging for ray.dashboard:
+    logging.getLogger("ray.dashboard").setLevel(logging.WARNING)
+    logging.getLogger("requests").setLevel(logging.WARNING)
+    logging.getLogger("urllib3").setLevel(logging.WARNING)
 
     await ui.run_async()

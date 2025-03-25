@@ -1,3 +1,7 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2022 @terranceliu
+# Modifications copyright (c) 2026 Luc Rocher
+
 import torch
 import numpy as np
 from scipy.special import softmax

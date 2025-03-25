@@ -30,28 +30,28 @@ class MockUI:
 class MockModule(AbstractModule):
     """Mock module for testing."""
 
-    def __init__(self, name, should_fail=False):
-        super().__init__(name)
+    def __init__(self, name, cfg, ui, should_fail=False):
+        super().__init__(name, cfg, ui)
         self.should_fail = should_fail
         self.called = False
 
-    async def run(self, cfg, ui=None):
+    async def run(self):
         self.called = True
-        await self.update_status("inprogress", ui)
+        await self.update_status("inprogress")
 
         if self.should_fail:
             raise ValueError("Mock module failure")
 
         await asyncio.sleep(0.1)  # Simulate work
-        await self.update_status("complete", ui)
+        await self.update_status("complete")
         return {"result": "success"}
 
 
 # Mock module that will be imported
 async def run(cfg, ui):
     """Mock module entry point for testing."""
-    module = MockModule("test_module")
-    return await module.run(cfg, ui)
+    module = MockModule("test_module", cfg, ui)
+    return await module.run()
 
 
 @pytest.mark.asyncio
@@ -91,8 +91,8 @@ async def test_run_modules_failure(mock_import):
 
     # Create a mock module that will fail
     async def failing_run(cfg, ui):
-        module = MockModule("test_module", should_fail=True)
-        return await module.run(cfg, ui)
+        module = MockModule("test_module", cfg, ui, should_fail=True)
+        return await module.run()
 
     # Mock the module import
     mock_module = mock.MagicMock()

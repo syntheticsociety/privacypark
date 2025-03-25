@@ -1,3 +1,7 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2022 @terranceliu
+# Modifications copyright (c) 2026 Luc Rocher
+
 """
 Functions for converting between concentrated and approximate DP
 """
