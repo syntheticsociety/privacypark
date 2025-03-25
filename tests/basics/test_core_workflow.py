@@ -16,6 +16,7 @@ class MockUI:
     def __init__(self):
         self.status_updates = []
         self.task_updates = []
+        self.running_loop = asyncio.new_event_loop()
 
     async def update_status(self, module_name, status):
         self.status_updates.append((module_name, status))
