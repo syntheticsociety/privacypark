@@ -1,11 +1,10 @@
-import asyncio
 import logging
 from pathlib import Path
 
 from privacypark.datatypes import WorkflowConfig
 from privacypark.generators import GeneratorFlow
 from privacypark.modules.base.module import AbstractModule
-from privacypark.utils import checkpoint, deterministic, load_df
+from privacypark.utils import checkpoint_new, deterministic, load_df
 
 
 log = logging.getLogger(__name__)
@@ -24,9 +23,7 @@ def create_symlink(origin_path, destination_path):
 
 class EvaluationFlow(AbstractModule):
     def __init__(self, cfg: WorkflowConfig, ui):
-        super().__init__("evaluation")
-        self.cfg = cfg
-        self.ui = ui
+        super().__init__(__name__, cfg, ui)
 
         if cfg.modules.evaluation is None:
             raise ValueError("Evaluation module configuration is missing.")
@@ -55,17 +52,25 @@ class EvaluationFlow(AbstractModule):
             raise ValueError(msg)
 
     @deterministic
-    async def prepare_original(self, *, output_dir: Path):
+    @checkpoint_new(relative_path="rep={rep}/.symlinks.chk")
+    async def prepare_original(self, *, rep: int):
+        output_dir = self.output_path / f"rep={rep}"
+        output_dir.mkdir(parents=True, exist_ok=True)
+
         for df_path in self.original_df_paths:
+            self.logger.debug("Preparing %s", df_path)
             sample_file = make_sample_path(output_dir, df_path)
             await self.prepare_single(df_path, sample_file)
 
         for domain_path in self.original_domain_paths:
+            self.logger.debug("Preparing %s", domain_path)
             domain_target = make_sample_path(output_dir, domain_path)
             create_symlink(domain_path, domain_target.with_suffix(".json"))
 
-    @checkpoint(track="sample_file")
-    async def prepare_single(self, df_path, sample_file):
+    @checkpoint_new(absolute_path="{sample_file}.chk")
+    async def prepare_single(self, df_path, sample_file) -> None:
+        self.logger.debug("Preparing %s (symlink=%s, count=%s)", df_path, self.symlink_original, self.original_count)
+
         if self.symlink_original or self.original_count is None:
             create_symlink(df_path, sample_file)
         else:
@@ -80,24 +85,14 @@ class EvaluationFlow(AbstractModule):
             log.info("Saving sampled DataFrame from %s to %s", df_path, sample_file)
             sample_df.to_csv(sample_file, index=False)
 
-    async def prepare_loop(self):
-        async def _prep(i):
-            output_dir_rep = self.output_path / f"rep={i}"
-            output_dir_rep.mkdir(parents=True, exist_ok=True)
-            await self.prepare_original(output_dir=output_dir_rep, _random_seed_offset=i)
-
-        await self.update_task("preparation", 0, self.reps, self.ui)
-        for i, fut in enumerate(asyncio.as_completed([_prep(i) for i in range(self.reps)])):
-            await fut
-            await self.update_task("preparation", i + 1, self.reps, self.ui)
-
     async def run(self):
         # Prepare the original dataset
-        await self.prepare_loop()
+        futures = [self.prepare_original(rep=i, _random_seed_offset=i) for i in range(self.reps)]
+        await self._collect_futures_with_progress(futures, "preparation")
 
         # Generate a synthetic dataset for each repetition, model, etc.
         log.info("Generating synthetic data for module '%s'", "evaluation")
-        await GeneratorFlow(self.cfg, __name__, self.ui).run()
+        await GeneratorFlow(self.name, self.cfg, self.ui).run()
 
 
 

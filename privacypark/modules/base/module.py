@@ -16,51 +16,40 @@ if typing.TYPE_CHECKING:
 class AbstractModule(ABC):
     """Base class for all privacypark modules."""
 
-    def __init__(self, name: str, cfg: WorkflowConfig, ui: UIType):
+    def __init__(self, name: str, cfg: WorkflowConfig, ui: "UIType"):
         self.name = name
         self.cfg = cfg
         self.ui = ui
         self.logger = logging.getLogger(f"privacypark.modules.{name}")
 
     @abstractmethod
-    async def run(self, config: WorkflowConfig, ui=None):
-        """Run the module with the given configuration.
+    async def run(self):
+        pass
 
-        Args:
-            config: The workflow configuration
-            ui: Optional UI instance for progress reporting
-        """
-
-    async def update_status(self, status: str, ui=None):
+    async def update_status(self, status: str):
         """Update the module status in the UI.
 
         Args:
             status: The new status ("inprogress", "complete", or "failed")
-            ui: The UI instance
         """
-        if ui:
-            await ui.update_status(self.name, status)
+        if self.ui:
+            ui_loop = self.ui.running_loop
+            asyncio.run_coroutine_threadsafe(self.ui.update_status(self.name, status), ui_loop)
         else:
             self.logger.info("Module %s is %s", self.name, status)
 
-    async def update_task(self, task: str, progress: int, total: int, ui=None):
-        """Update a task's progress in the UI.
-
-        Args:
-            task: The task name
-            progress: Current progress value
-            total: Total progress value
-            ui: The UI instance
-        """
-        if ui:
-            await ui.update_task(self.name, task, progress, total)
+    async def update_task(self, task: str, progress: int, total: int):
+        """ Update a task's progress in the UI. """
+        if self.ui:
+            ui_loop = self.ui.running_loop
+            asyncio.run_coroutine_threadsafe(self.ui.update_task(self.name, task, progress, total), ui_loop)
         else:
             self.logger.info("Module %s: %s %d/%d", self.name, task, progress, total)
 
     async def _collect_futures_with_progress(self, futures, task_name):
         results = []
-        await self.update_task(task_name, 0, len(futures), self.ui)
+        await self.update_task(task_name, 0, len(futures))
         for i, future in enumerate(asyncio.as_completed(futures)):
             results.append(await future)
-            await self.update_task(task_name, i + 1, len(futures), self.ui)
+            await self.update_task(task_name, i + 1, len(futures))
         return results

@@ -129,6 +129,7 @@ def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> 
     """
     if not isinstance(data, pd.DataFrame):
         msg = "The data to be inverted from a ColumnTransformer must be a Pandas DataFrame."
+        msg += f" Got {type(data)} instead."
         raise TypeError(msg)
 
     inv_data = data.copy()

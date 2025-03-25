@@ -2,11 +2,11 @@
 
 import logging
 
-from rich.logging import RichHandler
-
 
 def configure_logging(level=logging.INFO):
     """Configure logging with rich handler."""
+    from rich.logging import RichHandler
+
     logging.basicConfig(
         level=level,
         format="%(message)s",
@@ -17,6 +17,8 @@ def configure_logging(level=logging.INFO):
 
 def configure_ray_logging(level=logging.INFO):
     """Configure ray logging with rich handler."""
+    from rich.logging import RichHandler
+
     log_ray = logging.getLogger("ray")
     log_ray.setLevel(level)
 

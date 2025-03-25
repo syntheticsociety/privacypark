@@ -37,7 +37,8 @@ def deterministic(fn: Callable[P, Awaitable[T]]) -> Callable[Concatenate[Determi
 
 
 def deterministic(fn: Callable[P, T | Awaitable[T]]) -> Callable[Concatenate[DeterministicParams, P], T | Awaitable[T]]:
-    """ Decorator to ensure deterministic behavior by seeding random number generators before function execution. """
+    """Decorator to ensure deterministic behavior by seeding random number generators before function execution."""
+
     def reset_seed(_random_seed: int | None = None, _random_seed_offset: int | None = None):
         _random_seed = _random_seed or utils.random.RANDOM_SEED
         _random_seed_offset = _random_seed_offset or 0
@@ -55,7 +56,7 @@ def deterministic(fn: Callable[P, T | Awaitable[T]]) -> Callable[Concatenate[Det
         *args: Any, _random_seed: int | None = None, _random_seed_offset: int | None = None, **kwargs: Any
     ):
         reset_seed(_random_seed, _random_seed_offset)
-        return await fn(*args, **kwargs) # type: ignore
+        return await fn(*args, **kwargs)  # type: ignore
 
     sig = inspect.signature(fn)
     params = list(sig.parameters.values())
@@ -72,14 +73,14 @@ def deterministic(fn: Callable[P, T | Awaitable[T]]) -> Callable[Concatenate[Det
 
 @overload
 def checkpoint(
-    fn: Callable[P, T], *, track: str | None = ..., checkpoint_file: Path | None = ...
-) -> Callable[P, T]: ...
+    fn: Callable[P, None], *, track: str | None = ..., checkpoint_file: Path | None = ...
+) -> Callable[P, None]: ...
 
 
 @overload
 def checkpoint(
-    fn: Callable[P, Awaitable[T]], *, track: str | None = ..., checkpoint_file: Path | None = ...
-) -> Callable[P, Awaitable[T]]: ...
+    fn: Callable[P, Awaitable[None]], *, track: str | None = ..., checkpoint_file: Path | None = ...
+) -> Callable[P, Awaitable[None]]: ...
 
 
 @overload
@@ -87,11 +88,11 @@ def checkpoint(fn: None = ..., *, track: str | None = ..., checkpoint_file: Path
 
 
 def checkpoint(
-    fn: (Callable[P, T] | Callable[P, Awaitable[T]] | None) = None,
+    fn: (Callable[P, None] | Callable[P, Awaitable[None]] | None) = None,
     *,
     track: (str | None) = None,
     checkpoint_file: (Path | None) = None,
-) -> Callable[P, T | Awaitable[T]] | Callable:
+) -> Callable[P, None | Awaitable[None]] | Callable:
     """
     Prevent redundant function execution by creating a checkpoint file. If the checkpoint file
     exists, the function is skipped; otherwise, the function runs and the checkpoint file is
@@ -149,21 +150,17 @@ def checkpoint(
     async def decorated_async(*args: P.args, **kwargs: P.kwargs):
         name = _get_checkpoint_path(args, kwargs)
         if name is None or not Path.exists(name):
-            out = await fn(*args, **kwargs) # type: ignore
+            await fn(*args, **kwargs)  # type: ignore
             if name is not None:
                 Path(name).touch()
-            return out
-        return None
 
     @functools.wraps(fn)
     def decorated(*args, **kwargs):
         name = _get_checkpoint_path(args, kwargs)
         if name is None or not Path.exists(name):
-            out = fn(*args, **kwargs)
+            fn(*args, **kwargs)
             if name is not None:
                 Path(name).touch()
-            return out
-        return None
 
     # Add the _checkpoint argument to the signature if track is not specified
     if track is None:
@@ -248,6 +245,8 @@ class CheckpointManager:
             return file_format
 
         match file_path.suffix.lower():
+            case ".csv":
+                return "csv"
             case ".json":
                 return "json"
             case ".pkl" | ".pickle":
@@ -261,6 +260,8 @@ class CheckpointManager:
         fmt = CheckpointManager.detect_format(file_path, file_format)
 
         match fmt:
+            case "csv":
+                return pd.read_csv(file_path)
             case "json":
                 return json.loads(file_path.read_text())
             case "pickle":
@@ -274,6 +275,8 @@ class CheckpointManager:
         fmt = CheckpointManager.detect_format(file_path, file_format)
 
         match fmt:
+            case "csv":
+                data.to_csv(file_path, index=False)
             case "json":
                 file_path.write_text(json.dumps(data, indent=2))
             case "pickle":
@@ -282,7 +285,9 @@ class CheckpointManager:
                 raise ValueError(f"Unsupported format: {fmt}")
 
 
-def persist_checkpoint(*, path: str | None = None, file_format: str | None = None, force: bool = False) -> Any:
+def persist_checkpoint(
+    *, path: str | None = None, file_format: str | None = None, force: bool = False, no_reload: bool = False
+) -> Any:
     """
     Decorator that persists function results to disk and reuses them on subsequent calls.
 
@@ -294,25 +299,70 @@ def persist_checkpoint(*, path: str | None = None, file_format: str | None = Non
     - force: If True, always recompute regardless of cache
     """
 
-    def decorator(func):
-        @functools.wraps(func)
+    def decorator(fn):
+        @functools.wraps(fn)
         async def wrapper(self, *args, **kwargs):
             if force:  # skip cache
-                return await func(self, *args, **kwargs)
+                return await fn(self, *args, **kwargs)
 
             # Construct full path under output_path and create parent directories
-            relative_path = _format_path_with_params(func, self, args, kwargs, path)
+            relative_path = _format_path_with_params(fn, self, args, kwargs, path)
             file_path = Path(self.output_path) / relative_path
             file_path.parent.mkdir(parents=True, exist_ok=True)
 
             # Check if result already exists
             if file_path.exists():
+                if no_reload:
+                    return None
                 return CheckpointManager.load(file_path, file_format)
 
             # Otherwise compute and save the result
-            result = await func(self, *args, **kwargs)
+            result = await fn(self, *args, **kwargs)
             CheckpointManager.save(result, file_path, file_format)
             return result
+
+        return wrapper
+
+    return decorator
+
+
+def checkpoint_new(*, absolute_path: str | None = None, relative_path: str | None = None, force: bool = False):
+    """Decorator that prevents redundant function execution by creating a checkpoint file."""
+
+    if absolute_path is None and relative_path is None:
+        raise ValueError("Either absolute_path or relative_path must be provided.")
+    if absolute_path is not None and relative_path is not None:
+        raise ValueError("Only one of absolute_path or relative_path can be provided.")
+
+    def decorator(fn):
+        @functools.wraps(fn)
+        async def wrapper(self, *args, **kwargs) -> None:
+            if force:  # skip cache
+                return await fn(self, *args, **kwargs)
+
+            if absolute_path:
+                absolute_path_formatted = _format_path_with_params(fn, self, args, kwargs, absolute_path)
+                file_path = Path(absolute_path_formatted)
+            else:
+                relative_path_formatted = _format_path_with_params(fn, self, args, kwargs, relative_path)
+                file_path = Path(self.output_path) / relative_path_formatted
+
+            # Assert that file extension is chk:
+            if file_path.suffix != ".chk":
+                raise ValueError(f"Checkpoint file {file_path} must have a .chk extension")
+
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+
+            # Check if result already exists
+            if file_path.exists() and force is False:
+                return None
+
+            # Otherwise compute and save the checkpoint file
+            await fn(self, *args, **kwargs)
+
+            # Create the checkpoint file
+            file_path.touch()
+            return None
 
         return wrapper
 

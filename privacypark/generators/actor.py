@@ -1,4 +1,4 @@
-from abc import ABC, abstractmethod
+from abc import abstractmethod
 import logging
 from pathlib import Path
 import warnings
@@ -65,12 +65,11 @@ class AbstractActor:
         model.fit(data, **self._fit_params)
         return model
 
+    @deterministic
     def generate_data(self, model, count: int):
         self._log_debug("Generating %d samples with parameters %s", count, self._gen_params)
         return model.sample(count, **self._gen_params)
 
-    @deterministic
-    @checkpoint(track="output_file_path")
     def fit_and_generate(
         self,
         data: Path | pd.DataFrame,
@@ -87,7 +86,7 @@ class AbstractActor:
         model = self.fit_model(data)
         synth_df = self.generate_data(model, count)
 
-        if output_file_path:
+        if output_file_path is not None:
             return synth_df.to_csv(output_file_path, index=False)
         return synth_df
 
@@ -100,9 +99,11 @@ class AbstractActor:
         """Failsafe method that uses in-memory CSV strings as input and output."""
         import io
 
+        self._log_debug("Received CSV string of length %d", len(csv_str))
         data = pd.read_csv(io.StringIO(csv_str))
+        self._log_debug("Parsed CSV data with shape %s", data.shape)
         synth_df = self.fit_and_generate(data, count, _random_seed_offset=_random_seed_offset)
-
+        self._log_debug("Generated synthetic data with shape %s", synth_df.shape)
         csv_buffer = io.StringIO()
         synth_df.to_csv(csv_buffer, index=False)
         return csv_buffer.getvalue()

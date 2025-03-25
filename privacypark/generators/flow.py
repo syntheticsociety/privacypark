@@ -7,19 +7,18 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import ray
-from tqdm.asyncio import tqdm
 
-from privacypark.datatypes import DomainConfig, WorkflowConfig
+from privacypark.datatypes import DomainConfig, Generator, WorkflowConfig
 from privacypark.generators.preprocessing import inverse_transform_data, transform_data
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.modules.base.module import AbstractModule
-from privacypark.utils import checkpoint
+from privacypark.utils.decorators import persist_checkpoint
 
 
 log = logging.getLogger(__name__)
 
 
-async def spin_actor(generator_config):
+async def spin_actor(generator_config: Generator) -> tuple[ray.actor.ActorHandle, str, str, bool]:
     # Spin up the actor
     actor: ray.actor.ActorHandle = GeneratorRegistry.get_model_from_config(generator_config)
     actor_classname = await actor.get_class_name.remote()
@@ -41,12 +40,12 @@ async def spin_actor(generator_config):
 
 
 async def generate_sample(
-    sample_df,
-    domain,
-    generator_config,
-    rep_number,
-    synth_count,
-):
+    sample_df: pd.DataFrame,
+    domain: DomainConfig,
+    generator_config: Generator,
+    rep_number: int,
+    synth_count: int,
+) -> pd.DataFrame:
     # Transform the data into the format expected by the generator
     actor, nominal_encoder, continuous_encoder, np_version_mismatch = await spin_actor(generator_config)
     data, preprocessor = transform_data(sample_df, domain, nominal_encoder, continuous_encoder)
@@ -66,9 +65,15 @@ async def generate_sample(
     else:
         encoded_data = await actor.fit_and_generate.remote(data, synth_count, _random_seed_offset=rep_number)
 
+    done_ref = actor.__ray_terminate__.remote()
+    done, not_done = ray.wait([done_ref], timeout=2)
+    if not_done:
+        log.warning("Actor did not terminate in time. Forcing termination…")
+        ray.kill(actor)
+
+
     # Decode the generated data
     synth_df = inverse_transform_data(encoded_data, preprocessor)
-    actor.__ray_terminate__.remote()
 
     for col in synth_df.columns:
         synth_df[col] = synth_df[col].astype(sample_df.dtypes[col], errors="ignore")
@@ -86,16 +91,15 @@ class GeneratorFlow(AbstractModule):
         self.synth_count = module.synth_count
         self.output_path = Path(module.output_path)
 
-    @checkpoint(track="synth_df_path")
-    async def _generate_sample(self, sample_df_path, synth_df_path, domain_path, generator_config, rep_number):
-        sample_df_rep = pd.read_csv(sample_df_path)
-
+    @persist_checkpoint(
+        path="rep={rep_number}/model={generator_config.name}/{sample_df_path.stem}.synthetic.csv",
+        no_reload=True)
+    async def run_each_rep(self, sample_df_path, domain_path, generator_config, rep_number):
         # Load domain configuration
         json_string = domain_path.read_text()
         domain = DomainConfig.from_json_string(json_string)
 
-        synth_df = await generate_sample(sample_df_rep, domain, generator_config, rep_number, self.synth_count)
-        synth_df.to_csv(synth_df_path, index=False)
+        return await generate_sample(pd.read_csv(sample_df_path), domain, generator_config, rep_number, self.synth_count)
 
     async def run_each(
         self,
@@ -104,31 +108,15 @@ class GeneratorFlow(AbstractModule):
         futures = []
         for i in range(self.reps):
             rep_folder = self.output_path / f"rep={i}"
-            rep_model_folder = rep_folder / f"model={generator_config.name}"
-            rep_model_folder.mkdir(parents=True, exist_ok=True)
 
             all_sample_paths = sorted(rep_folder.glob("*.sample.csv"))
             all_domain_paths = sorted(rep_folder.glob("*.sample.json"))
 
             for sample_df_path, domain_path in zip(all_sample_paths, all_domain_paths, strict=True):
-                synth_df_path = rep_model_folder / (sample_df_path.name.replace(".sample.csv", ".synthetic.csv"))
-                f = self._generate_sample(
-                    sample_df_path,
-                    synth_df_path,
-                    domain_path,
-                    generator_config,
-                    i,
-                )
+                f = self.run_each_rep(sample_df_path, domain_path, generator_config, i)
                 futures.append(f)
 
-        if self.ui:
-            await self.ui.update_task(self.module_name, generator_config.name, 0, len(futures))
-            for i, fut in enumerate(asyncio.as_completed(futures)):
-                await fut
-                await self.ui.update_task(self.module_name, generator_config.name, i + 1, len(futures))
-        else:
-            tqdm_desc = f"privacypark.{self.module_name}: Generate synthetic dataset ({generator_config.name})"
-            await tqdm.gather(*futures, desc=tqdm_desc)
+        await self._collect_futures_with_progress(futures,  generator_config.name)
 
     async def run(self):
         """

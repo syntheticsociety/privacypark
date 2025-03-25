@@ -4,6 +4,7 @@ from typing import ClassVar
 
 import pytest
 
+from privacypark.core.exceptions import ModelClassFormatError, ProviderNotFoundError
 from privacypark.core.registry import ModelRegistry, Registry
 from privacypark.datatypes import Generator
 
@@ -80,10 +81,10 @@ class TestModelRegistry:
         assert model2 == "OtherActor(model2)"
 
         # Test error cases
-        with pytest.raises(ValueError, match="must be in the format"):
+        with pytest.raises(ModelClassFormatError, match="'provider:model', but received: invalid"):
             TestModelRegistry.get_model("invalid")
 
-        with pytest.raises(KeyError, match="Provider not defined: unknown"):
+        with pytest.raises(ProviderNotFoundError, match="Provider not found: unknown"):
             TestModelRegistry.get_model("unknown:model")
 
     def test_model_options(self):
