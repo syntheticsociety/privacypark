@@ -7,7 +7,7 @@
 - **Modular Architecture**: Core modules for workflow management, generators, and privacy evaluation
 - **Multiple Generators**: Support for various synthetic data generators in isolated environments
 - **Privacy Attacks**: Built-in membership inference and attribute inference attack modules
-- **Distributed Processing**: Ray-based parallel execution for scalable experiments
+- **Distributed Processing**: Ray-based parallel execution for scalable experiments across multiple CPUs/GPUs
 - **Extensible Framework**: Easy to add new generators, attacks, and evaluation metrics
 
 ## Prerequisites
@@ -29,7 +29,8 @@ pixi install --all
 ```
 
 > [!NOTE]  
-> Pixi creates separate environments for packages with incompatible dependencies:
+> Pixi creates separate Python environments for packages with incompatible dependencies:
+> - default: For core packages, as well as for builtin and RAP-based generators
 > - env-sdv: For SDV-based generators
 > - env-synthcity: For SynthCity-based generators
 > - env-dpart: For DPart-based generators
@@ -88,10 +89,10 @@ dataset:
   domain: ${workdir:}/data/df-domain.json
 ```
 
-- `filename`: Path to the input dataset
+- `filename`: Path to the input dataset(s) (use wildcard (*) for multiple files)
 - `secret_attr`: Attribute containing sensitive information
 - `secret_val`: Value of the sensitive attribute to protect
-- `domain`: Path to the domain specification file
+- `domain`: Path to the domain specification file(s) (if multiple input dataset, ensure the domains match the same order)
 
 ### Generators
 
@@ -121,13 +122,13 @@ generators:
     fit_params:
       epsilon: 1.0
       T: 200
-    runtime_env: {"pixi": {"env": "env-rap"}}
 ```
 
 ### Supported Generators
 
 | Provider | Generator | Naming | Privacy Parameters |
 |----------|-----------|--------|-------------------|
+| builtin | Head | builtin:head | - |
 | builtin | Resample | builtin:resample | - |
 | builtin | Independent Histograms | builtin:indhist | - |
 | RAP | RAP | rap:rap | - |
@@ -135,10 +136,17 @@ generators:
 | SDV | CTGAN | sdv:CTGANSynthesizer | - |
 | SDV | GaussianCopula | sdv:GaussianCopulaSynthesizer | - |
 | SDV | TVAE | sdv:TVAESynthesizer | - |
+| SDV | CopulaGAN | sdv:CopulaGANSynthesizer | - |
+| SDV | (any other model) | sdv:<model> | - |
 | synthcity | PrivBayes | synthcity:privbayes | epsilon (model_params) |
 | synthcity | PATEGAN | synthcity:pategan | - |
+| synthcity | CTGAN | synthcity:ctgan | - |
+| synthcity | RTVAE | synthcity:rtvae | - |
+| synthcity | GReaT | synthcity:great | - |
+| synthcity | (any other model) | synthcity:<model> | - |
 | PrivatePGM | AIM | ppgm:aim | epsilon, delta (model_params) |
 | PrivatePGM | MST | ppgm:mst | epsilon, delta (model_params) |
+| dpart | Independent | dpart:independent | - |
 | dpart | PrivBayes | dpart:privbayes | epsilon (model_params) |
 | dpart | DPSynthpop | dpart:dpsynthpop | epsilon (model_params) |
 | CTAB-GAN | CTAB-GAN+ DP | ctabgan:ctabganplusdp | clip_coeff, sigma (model_params) |
@@ -180,6 +188,11 @@ PrivacyPark follows a modular architecture:
 - **Supported OS and libraries:** PrivacyPark has been tested on macOS and GNU/Linux, with GPU support on GNU/Linux with CUDA 12.1+.
 - **Environment compatibility:** All environments use Python 3.10 and Ray 2.41.0 for compatibility.
 - **CUDA Issues:** If you encounter CUDA errors, check the compatibility of PyTorch/TensorFlow with your CUDA version.
+- **PyKeOps:** If you encounter compilation issues with PyKeOps using synthcity (including in the logs), try running the following commands to compile PyKeOps kernels for all your CUDA devices:
+  ```bash
+  pixi synthcity-compile-pykeops
+  pixi synthcity-test-pykeops
+  ```
 
 ## Contributing
 
@@ -190,10 +203,10 @@ We welcome contributions to PrivacyPark! Please follow these steps:
 3. Make your changes with clear commit messages
 4. Push your changes and create a pull request
 
-Before submitting, please run the tests:
+Before submitting, please ensure that tests are running, and add new tests to capture your changes.
 
 ```bash
-pixi run -e env-tests python -m pytest
+pixi run pytest
 ```
 
 ## License
