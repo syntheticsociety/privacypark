@@ -3,32 +3,41 @@ import itertools
 import numpy as np
 import pandas as pd
 
+def reset_jax_to_cpu():
+    import os
+    os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
+    os.environ["XLA_PLATFORM_NAME"] = "cpu"
+    os.environ["JAX_PLATFORMS"] = "cpu"
+
+    import jax
+    jax.config.update("jax_platform_name", "cpu")
+
 
 class MSTModel:
     def __init__(self, epsilon=1.0, delta=1e-9):
         self.epsilon = epsilon
         self.delta = delta
-
         self.model = None
         self.undo_compress_fn = None
+        reset_jax_to_cpu()
 
     def fit(self, data: pd.DataFrame):
         from mbi import Dataset, Domain, estimation  # noqa: I001
         from privacypark.vendors.privatepgm.cdp2adp import cdp_rho
         from privacypark.vendors.privatepgm.mst import compress_domain, measure, select
 
-        data = Dataset(data, Domain.fromdict({col: len(data[col].unique()) for col in data.columns}))
+        dataset = Dataset(data, Domain.fromdict({col: len(data[col].unique()) for col in data.columns}))
 
         rho = cdp_rho(self.epsilon, self.delta)
         sigma = np.sqrt(3 / (2 * rho))
-        cliques = [(col,) for col in data.domain]
+        cliques = [(col,) for col in dataset.domain]
 
-        log1 = measure(data, cliques, sigma)
-        data, log1, undo_compress_fn = compress_domain(data, log1)
-        cliques = select(data, rho / 3.0, log1)
-        log2 = measure(data, cliques, sigma)
+        log1 = measure(dataset, cliques, sigma)
+        dataset, log1, undo_compress_fn = compress_domain(dataset, log1)
+        cliques = select(dataset, rho / 3.0, log1)
+        log2 = measure(dataset, cliques, sigma)
 
-        self.model = estimation.mirror_descent(data.domain, log1 + log2, iters=10000)
+        self.model = estimation.mirror_descent(dataset.domain, log1 + log2, iters=10000)
         self.undo_compress_fn = undo_compress_fn
 
     def sample(self, size: int | None = None):
@@ -40,8 +49,7 @@ class AIMModel:
     def __init__(self, epsilon=1.0, delta=1e-9):
         self.epsilon = epsilon
         self.delta = delta
-
-        self.est = None
+        reset_jax_to_cpu()
 
     def fit(
         self,

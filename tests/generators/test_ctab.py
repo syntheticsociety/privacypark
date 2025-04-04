@@ -13,13 +13,13 @@ class TestCTABGANActor(AbstractActorTest):
     RUNTIME_ENV: dict = {}
     ACTOR_CLASS = CTABGANActor
 
-    @pytest.fixture(params=[("ctabganplusdp", {"epochs": 5})])
+    @pytest.fixture(params=[("ctabganplusdp", {"epochs": 5}, {"sigma": 1.})])
     def actor(self, request, ray_init):
-        model_name, model_params = request.param
-        return self.create_actor(model_name, model_params)
+        model_name, model_params, fit_params = request.param
+        return self.create_actor(model_name, model_params, fit_params)
 
     def test_fit_and_generate(self, ray_init, sample_data):
-        actor = self.create_actor("ctabganplusdp", {})
+        actor = self.create_actor("ctabganplusdp", {}, {"sigma": 1.})
         data = ray.get(actor.fit_and_generate.remote(sample_data, count=100))
         assert isinstance(data, pd.DataFrame)
         # The CTABGANActor returns the generated data with the same columns as the input.

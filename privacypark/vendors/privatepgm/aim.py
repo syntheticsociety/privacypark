@@ -9,10 +9,13 @@ Note that we assume in this file that the data has been appropriately preprocess
 
 import itertools
 
+from tqdm import tqdm
+
 from mbi import (
     LinearMeasurement,
     estimation,
     junction_tree,
+    Dataset
 )
 import numpy as np
 
@@ -54,7 +57,9 @@ def filter_candidates(candidates, model, size_limit):
     ans = {}
     free_cliques = downward_closure(model.cliques)
     for cl in candidates:
-        cond1 = hypothetical_model_size(model.domain, model.cliques + [cl]) <= size_limit
+        cond1 = (
+                    junction_tree.hypothetical_model_size(model.domain, model.cliques + [cl]) <= size_limit
+        )
         cond2 = cl in free_cliques
         if cond1 or cond2:
             ans[cl] = candidates[cl]
@@ -92,7 +97,7 @@ class AIM(Mechanism):
         max_sensitivity = max(sensitivity.values())  # if all weights are 0, could be a problem
         return self.exponential_mechanism(errors, eps, max_sensitivity)
 
-    def run(self, data, workload, initial_cliques=None):
+    def run(self, data: Dataset, workload, initial_cliques=None):
         rounds = self.rounds or 16 * len(data.domain)
         candidates = compile_workload(workload)
         answers = {cl: data.project(cl).datavector() for cl in candidates}
@@ -107,17 +112,20 @@ class AIM(Mechanism):
 
         measurements = []
         rho_used = len(oneway) * 0.5 / sigma**2
-        for cl in initial_cliques:
-            x = data.project(cl).datavector()
+        for cl in tqdm(initial_cliques, desc="Initializing model with one-way marginals"):
+            x = answers[cl]
             y = x + self.gaussian_noise(sigma, x.size)
             measurements.append(LinearMeasurement(y, cl, stddev=sigma))
 
         model = estimation.mirror_descent(data.domain, measurements, iters=self.max_iters, callback_fn=lambda *_: None)
 
-        t = 0
+        # Precompute domain sizes for all candidates
+        domain_sizes = {cl: data.domain.size(cl) for cl in candidates}
+
         terminate = False
-        while not terminate:
-            t += 1
+        for t in tqdm(range(rounds), desc="Running AIM iterations"):
+            if terminate:
+                break
             if self.rho - rho_used < 2 * (0.5 / sigma**2 + 1.0 / 8 * epsilon**2):
                 # Just use up whatever remaining budget there is for one last round
                 remaining = self.rho - rho_used
@@ -130,8 +138,12 @@ class AIM(Mechanism):
 
             small_candidates = filter_candidates(candidates, model, size_limit)
             cl = self.worst_approximated(small_candidates, answers, model, epsilon, sigma)
-            n = data.domain.size(cl)
-            x = data.project(cl).datavector()
+
+            if cl not in answers:
+                answers[cl] = data.project(cl).datavector()
+
+            n = domain_sizes[cl]
+            x = answers[cl]
             y = x + self.gaussian_noise(sigma, n)
             measurements.append(LinearMeasurement(y, cl, stddev=sigma))
             z = model.project(cl).datavector()
@@ -147,7 +159,7 @@ class AIM(Mechanism):
                 sigma /= 2
                 epsilon *= 2
 
-        return estimation.mirror_descent(data.domain, measurements, iters=self.max_iters)
+        return estimation.mirror_descent(data.domain, measurements, iters=self.max_iters, potentials=potentials)
 
 
 
