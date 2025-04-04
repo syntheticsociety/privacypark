@@ -103,7 +103,7 @@ class Mechanism:
             l1_sensitivity *= 2.0
         return l1_sensitivity / epsilon
 
-    def gaussian_noise(self, sigma, size):
+    def gaussian_noise(self, sigma, size) -> np.ndarray:
         """ Generate iid Gaussian noise  of a given scale and size """
         return self.prng.normal(0, sigma, size)
 

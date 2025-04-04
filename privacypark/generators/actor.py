@@ -1,6 +1,7 @@
 from abc import abstractmethod
 import logging
 from pathlib import Path
+import typing
 import warnings
 
 import numpy as np
@@ -8,7 +9,11 @@ import pandas as pd
 import ray
 
 from privacypark.core.exceptions import ModelNotFoundError
-from privacypark.utils import checkpoint, deterministic
+from privacypark.utils import deterministic
+
+
+if typing.TYPE_CHECKING:
+    from privacypark.vendors.ctab_gan_plus_dp import CTABGANSynthesizer
 
 
 class AbstractActor:
@@ -249,6 +254,46 @@ class CTABGANActor(AbstractActor):
 
         return CTABGANSynthesizer
 
+    def compute_sigma(self, model: "CTABGANSynthesizer", data: pd.DataFrame, target_eps: float, target_delta: float, tol=1e-6) -> float:
+        from scipy.optimize import minimize
+
+        from privacypark.vendors.ctab_gan_plus_dp.rdp_accountant import compute_rdp, get_privacy_spent
+
+        lmbds = [2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096]
+        q = model.micro_batch_size / data.shape[0]
+        if q <= 0 or q > 1:
+            raise ValueError(f"Sampling rate q must be between 0 and 1, but got {q}.")
+
+        steps_per_epoch = max(1, data.shape[0] // model.batch_size)
+        steps = model.epochs * steps_per_epoch
+
+        def calculate_eps(sigma):
+            rdp = compute_rdp(q, sigma, steps, lmbds)
+            eps, _, _ = get_privacy_spent(lmbds, rdp, target_delta=target_delta)
+            return eps
+
+        # Define objective function for Nelder-Mead (minimize absolute difference)
+        def objective_nm(sigma_log: np.ndarray) -> float:
+            eps = calculate_eps(10 ** sigma_log[0])
+            return (eps - target_eps)**2
+
+        # Use middle point as initial guess
+        initial_guess = [1.]
+        result = minimize(objective_nm, initial_guess, method="Nelder-Mead", tol=tol)
+        if not result.success:
+            raise RuntimeError(f"Optimization failed: {result.message}")
+
+        sigma = 10 ** float(result.x[0])
+        obtained_eps = calculate_eps(sigma)
+        self._log_info(
+            "DP Sigma optimization terminated with sigma=%f for eps=%f (target_eps=%f, delta=%f)",
+            sigma, calculate_eps(sigma), target_eps, target_delta
+        )
+        if abs(obtained_eps - target_eps) > tol:
+            self._log_warning("Optimization may not have converged: eps=%s, target_eps=%s.", obtained_eps, target_eps)
+        return sigma
+
+
     def infer_column_types(
         self,
         df: pd.DataFrame,
@@ -333,6 +378,16 @@ class CTABGANActor(AbstractActor):
     def fit_model(self, data: pd.DataFrame):
         model = self.get_model_instance()
 
+        model.target_delta = self._fit_params.get("delta", 1e-5)
+
+        if "eps" in self._fit_params:
+            eps = self._fit_params["eps"]
+            model.sigma = self.compute_sigma(model, data, eps, model.target_delta)
+        elif "sigma" in self._fit_params:
+            model.sigma = self._fit_params["sigma"]
+        else:
+            raise ValueError("Either 'eps' or 'sigma' must be provided in fit_params.")
+
         if "infer_column_types" in self._fit_params:
             column_types = self.infer_column_types(data)
             model.fit(data, **column_types)
@@ -347,7 +402,7 @@ class CTABGANActor(AbstractActor):
         return pd.DataFrame(arr, columns=columns)
 
 
-@ray.remote(num_cpus=1, num_gpus=1)
+@ray.remote(num_cpus=1, num_gpus=0, runtime_env={"env_vars": {"JAX_PLATFORMS": "cpu"}})
 class PrivatePGMActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
         from privacypark.vendors.privatepgm import AIMModel, MSTModel

@@ -32,6 +32,4 @@ class GeneratorRegistry(ModelRegistry):
         "rap:rap": {"num_gpus": 1},
         "rap:rapsoftmax": {"num_gpus": 1},
         "ctabgan:ctabganplusdp": {"num_gpus": 1},
-        "privatepgm:aim": {"num_gpus": 0.5},
-        "privatepgm:mst": {"num_gpus": 0.5},
     }
