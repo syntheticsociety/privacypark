@@ -1,6 +1,8 @@
 from abc import abstractmethod
 import logging
+import os
 from pathlib import Path
+import sys
 import typing
 import warnings
 
@@ -21,11 +23,16 @@ class AbstractActor:
     Extensible class for generating synthetic data using any model.
     """
 
+    MODEL_PARAMS: typing.ClassVar = {}
+    FIT_PARAMS: typing.ClassVar = {}
+    GEN_PARAMS: typing.ClassVar = {}
+
+
     def __init__(self, model_name: str, model_params=None, fit_params=None, gen_params=None):
         self._model_name = model_name
-        self._model_params = model_params or {}
-        self._fit_params = fit_params or {}
-        self._gen_params = gen_params or {}
+        self._model_params = {**self.MODEL_PARAMS, **(model_params or {})}
+        self._fit_params = {**self.FIT_PARAMS, **(fit_params or {})}
+        self._gen_params = {**self.GEN_PARAMS, **(gen_params or {})}
 
     def get_numpy_version(self):
         return np.__version__
@@ -254,15 +261,21 @@ class CTABGANActor(AbstractActor):
 
         return CTABGANSynthesizer
 
-    def compute_sigma(self, model: "CTABGANSynthesizer", data: pd.DataFrame, target_eps: float, target_delta: float, tol=1e-6) -> float:
+    def compute_sigma(
+        self, model: "CTABGANSynthesizer", data: pd.DataFrame, target_eps: float, target_delta: float, tol=1e-6
+    ) -> float:
         from scipy.optimize import minimize
 
         from privacypark.vendors.ctab_gan_plus_dp.rdp_accountant import compute_rdp, get_privacy_spent
 
         lmbds = [2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096]
         q = model.micro_batch_size / data.shape[0]
-        if q <= 0 or q > 1:
-            raise ValueError(f"Sampling rate q must be between 0 and 1, but got {q}.")
+        if q <= 0 or q >= 1:
+            model.micro_batch_size = max(1, int(0.1 * data.shape[0]))
+            self._log_warning(
+                "Sampling rate q must be between 0 and 1, but got %f. Setting q to 0.1. and micro_batch_size to %d",
+                q, model.micro_batch_size)
+            q = model.micro_batch_size / data.shape[0]
 
         steps_per_epoch = max(1, data.shape[0] // model.batch_size)
         steps = model.epochs * steps_per_epoch
@@ -275,10 +288,10 @@ class CTABGANActor(AbstractActor):
         # Define objective function for Nelder-Mead (minimize absolute difference)
         def objective_nm(sigma_log: np.ndarray) -> float:
             eps = calculate_eps(10 ** sigma_log[0])
-            return (eps - target_eps)**2
+            return (eps - target_eps) ** 2
 
         # Use middle point as initial guess
-        initial_guess = [1.]
+        initial_guess = [1.0]
         result = minimize(objective_nm, initial_guess, method="Nelder-Mead", tol=tol)
         if not result.success:
             raise RuntimeError(f"Optimization failed: {result.message}")
@@ -287,12 +300,14 @@ class CTABGANActor(AbstractActor):
         obtained_eps = calculate_eps(sigma)
         self._log_info(
             "DP Sigma optimization terminated with sigma=%f for eps=%f (target_eps=%f, delta=%f)",
-            sigma, calculate_eps(sigma), target_eps, target_delta
+            sigma,
+            calculate_eps(sigma),
+            target_eps,
+            target_delta,
         )
         if abs(obtained_eps - target_eps) > tol:
             self._log_warning("Optimization may not have converged: eps=%s, target_eps=%s.", obtained_eps, target_eps)
         return sigma
-
 
     def infer_column_types(
         self,
@@ -412,3 +427,67 @@ class PrivatePGMActor(AbstractActor):
         if model_name not in models:
             raise ModelNotFoundError(model_name)
         return models[model_name]
+
+
+@ray.remote(num_cpus=1, num_gpus=1)
+class TableDiffusionActor(AbstractActor):
+    COL_NUNIQUE_THRESHOLD = 50
+    MODEL_PARAMS: typing.ClassVar = {"mlflow_logging": False, "epoch_target": 5}
+
+    def _get_model_cls(self, model_name: str):
+
+        # Fix tablediffusion that doesn't have relative imports
+        tablediffusion_path = os.path.dirname(__import__("tablediffusion").__file__)
+        sys.path.insert(0, tablediffusion_path)
+
+        from tablediffusion.models.table_diffusion import TableDiffusion_Synthesiser
+
+        if model_name != "tablediffusion":
+            raise ModelNotFoundError(model_name)
+
+        return TableDiffusion_Synthesiser
+
+    def get_discrete_columns(self, data: pd.DataFrame):
+        discrete_columns = []
+        for col in data.columns:
+            if (
+                data[col].dtype in ("object", "category")
+                or pd.api.types.is_bool_dtype(data[col])
+                or (pd.api.types.is_integer_dtype(data[col]) and data[col].nunique() < type(self).COL_NUNIQUE_THRESHOLD)
+            ):
+                discrete_columns.append(col)
+        return discrete_columns
+
+    def fit_model(self, data: pd.DataFrame):
+
+        if "n_epochs" in self._fit_params:
+            self._log_warning(
+                "Ignoring n_epochs=%s in fit_params, using epoch_target=%s from model_params instead.",
+                self._fit_params["n_epochs"], self._model_params["epoch_target"])
+        if "epsilon" in self._fit_params:
+            self._log_warning(
+                "Ignoring epsilon=%s in fit_params, using epsilon_target=%s from model_params instead.",
+                self._fit_params["epsilon"], self._model_params["epsilon_target"])
+
+        model = self.get_model_instance()
+
+        discrete_columns = self.get_discrete_columns(data)
+        self._log_info("Identified discrete columns: %s", discrete_columns)
+
+        self._log_info(
+            "Training TableDiffusion with epsilon=%s, epochs=%s",
+            self._model_params["epsilon_target"], self._model_params["epoch_target"])
+
+        # Fit the model
+        model.fit(
+            data,
+            n_epochs=self._model_params.get("epoch_target"),
+            epsilon=self._model_params.get("epsilon_target"),
+            discrete_columns=discrete_columns,
+            verbose=self._fit_params.get("verbose", True),
+        )
+        return model
+
+    def generate_data(self, model, count: int):
+        self._log_info(f"Generating {count} samples with TableDiffusion")
+        return model.sample(n=count)

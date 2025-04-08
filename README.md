@@ -34,8 +34,9 @@ pixi install --all
 > - env-sdv: For SDV-based generators
 > - env-synthcity: For SynthCity-based generators
 > - env-dpart: For DPart-based generators
-> - env-ctabgan: For CTAB-GAN+ DP
-> - env-privatepgm: For Private PGM models
+> - env-ctabgan: For CTAB-GAN+ with differential privacy
+> - env-privatepgm: For Private-PGM models
+> - env-tablediffusion: For TableDiffusion models
 > - env-tests: For running tests
 
 ## Usage
@@ -149,7 +150,8 @@ generators:
 | dpart | Independent | dpart:independent | - |
 | dpart | PrivBayes | dpart:privbayes | epsilon (model_params) |
 | dpart | DPSynthpop | dpart:dpsynthpop | epsilon (model_params) |
-| CTAB-GAN | CTAB-GAN+ DP | ctabgan:ctabganplusdp | clip_coeff, sigma (model_params) |
+| CTAB-GAN | CTAB-GAN+ DP | ctabgan:ctabganplusdp | eps, delta, infer_column_types (fit_params) |
+| TableDiffusion | TableDiffusion | tablediffusion:tablediffusion | epsilon_target, delta (model_params) |
 
 ### Modules Configuration
 
