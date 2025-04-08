@@ -17,10 +17,12 @@ class GeneratorRegistry(ModelRegistry):
         "rap": actor.RAPActor,
         "ctabgan": actor.CTABGANActor,
         "privatepgm": actor.PrivatePGMActor,
-        "tablediffusion": actor.TableDiffusionActor
+        "tablediffusion": actor.TableDiffusionActor,
+        "tabpfn": actor.TabPFNActor
     }
 
     # Model-specific options dictionary
+    # Use only for models that override the default options
     _model_options: ClassVar = {
         "synthcity:great": {"num_gpus": 1},
         "synthcity:pategan": {"num_gpus": 0.1},
@@ -31,7 +33,4 @@ class GeneratorRegistry(ModelRegistry):
         "sdv:CTGANSynthesizer": {"num_gpus": 0.1},
         "sdv:TVAESynthesizer": {"num_gpus": 0.1},
         "sdv:GaussianCopulaSynthesizer": {"num_gpus": 0.01},
-        "rap:rap": {"num_gpus": 1},
-        "rap:rapsoftmax": {"num_gpus": 1},
-        "ctabgan:ctabganplusdp": {"num_gpus": 1},
     }

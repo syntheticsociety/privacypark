@@ -18,7 +18,7 @@ def sample(dist):
 def exponential_mech(scores, eps0, sensitivity):
     if eps0 == 0:  # for running iterative algo with EM (sample random query each round)
         idxs = np.arange(len(scores))
-        idxs = idxs[scores != -np.infty]
+        idxs = idxs[scores != -np.inf]
         return np.random.choice(idxs)
 
     if torch.is_tensor(scores):

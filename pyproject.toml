@@ -22,8 +22,7 @@ build-backend = "hatchling.build"
 
 [tool.pixi.project]
 channels = ["nvidia", "conda-forge", "pytorch"]
-platforms = ["linux-64", "osx-arm64"]
-conda-pypi-map = { "conda-forge" = "https://raw.githubusercontent.com/prefix-dev/parselmouth/main/files/mapping_as_grayskull.json", "pytorch" = "local_mapping.json" }
+platforms = ["linux-64"]
 
 [tool.pixi.tasks]
 privacypark = {cmd = ["python", "-m", "privacypark"]}
@@ -32,22 +31,23 @@ privacypark = {cmd = ["python", "-m", "privacypark"]}
 privacypark = { path = ".", editable = true }
 gurobipy = "*"
 privacy-estimates = "*"
-ray = {version = "==2.41.0", extras = ["default"]}
+ray = {version = "==2.44.1", extras = ["default"]}
 attrs = "*"
 cattrs = "*"
 
 [tool.pixi.dependencies]
 python = "==3.10.0"
-pytorch = {version = "2.3.1.*", channel="pytorch"}
-omegaconf = ">=2.3.0,<2.4"
-click = ">=8.1.7,<8.2"
-numpy = ">1.20,<2"
-scipy = ">=1.13.0,<1.15"
-pandas = ">=1.4,<2"
-tqdm = ">=4.66.4,<4.67"
-scikit-learn = {version = ">=1.2.0,<1.5", channel="conda-forge"}
-rich = ">=13.9.4,<14"
-textual = ">=2.1.2,<3"
+pytorch = { channel = "pytorch" }
+omegaconf = "*"
+click = "*"
+numpy = ">=2.0,<3.0"
+scipy = "*"
+pandas = "*"
+tqdm = "*"
+scikit-learn = { channel = "conda-forge" }
+rich = "*"
+textual = "*"
+
 
 [tool.pixi.target.linux-64.dependencies]
 cuda = {version = "12.1.*", channel="nvidia"}
@@ -61,6 +61,7 @@ env-dpart = {features = ["feat-dpart", "feat-min-reqs"], no-default-feature = tr
 env-ctabgan = {features = ["feat-ctabgan", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-ctabgan"}
 env-privatepgm = {features = ["feat-privatepgm", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-privatepgm"}
 env-tablediffusion = {features = ["feat-tablediffusion", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-tablediffusion"}
+env-tabpfn = {features = ["feat-tabpfn", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-tabpfn"}
 env-tests = {features = ["feat-tests", "feat-min-reqs"]}
 
 
@@ -89,23 +90,24 @@ pytest = {cmd= ["python", "-m", "pytest"]}
 
 [tool.pixi.feature.feat-min-reqs.dependencies]
 python = "==3.10.0"
+packaging = ">=20,<22"
+
 [tool.pixi.feature.feat-min-reqs.pypi-dependencies]
-ray = "==2.41.0"
+ray = "==2.44.1"
 cattrs = "*"
 attrs = "*"
 privacypark = {path = ".", editable = true}
 
-
+[tool.pixi.feature.feat-synthcity]
+target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "<2024.1"}
+pypi-dependencies = { synthcity = "==0.2.11" }
 [tool.pixi.feature.feat-synthcity.dependencies]
 pytorch = {version = "==2.2.2", channel="pytorch"}
-torchvision = {version = "==0.17.2", channel="pytorch"} 
+torchvision = {version = "==0.17.2", channel="pytorch"}
 transformers = ">=4.49,<4.50"
 numpy = ">=1.20,<2.0"
 networkx = ">2.0,<3.0"
 libxcrypt = ">=4.4.36,<5"
-[tool.pixi.feature.feat-synthcity]
-target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "<2024.1"}
-pypi-dependencies = {synthcity= "==0.2.11", tsai = "==0.3.9", fastcore = "==1.7.29"}
 [tool.pixi.feature.feat-synthcity.tasks]
 synthcity-compile-pykeops = {cmd= ["bash", "scripts/compile_pykeops.sh"]}
 synthcity-test-pykeops = {cmd= ["python", "-c", "import pykeops; pykeops.test_numpy_bindings()"]}
@@ -120,7 +122,7 @@ pandas = "==1.4.2"
 scikit-learn = "==1.0.2"
 diffprivlib = "==0.5.1"
 omegaconf = ">=2.3.0,<2.4"
-tqdm = ">=4.66.4,<4.67"
+tqdm = ">=4.67.1,<4.68"
 certifi = "*"  # for requests (to remove when dependency is fixed)
 [tool.pixi.feature.feat-dpart]
 pypi-dependencies = {dpart = "==0.1.2"}
@@ -128,7 +130,7 @@ pypi-dependencies = {dpart = "==0.1.2"}
 [tool.pixi.feature.feat-ctabgan]
 target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "*"}
 [tool.pixi.feature.feat-ctabgan.dependencies]
-numpy = "<2"
+numpy = ">=1.20,<2.0"
 pytorch = {version = "==2.1.0", channel="pytorch"}
 pandas = "*"
 scikit-learn = "*"
@@ -156,6 +158,14 @@ target.linux-64.dependencies = {cuda = {version = "11.7.*", channel="nvidia"}, p
 pytorch = {version = ">=1.13.0,<2.0", channel="pytorch"}
 [tool.pixi.feature.feat-tablediffusion.pypi-dependencies]
 TableDiffusion = {git = "https://github.com/gianlucatruda/TableDiffusion.git"}
+
+[tool.pixi.feature.feat-tabpfn]
+target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "*"}
+[tool.pixi.feature.feat-tabpfn.dependencies]
+pytorch = {version = ">=2.1,<3", channel="pytorch"}
+[tool.pixi.feature.feat-tabpfn.pypi-dependencies]
+tabpfn  = ">= 2.0.0,<2.1.0"
+tabpfn-extensions = {git = "https://github.com/PriorLabs/tabpfn-extensions.git", extras = ["all"]}
 
 
 ###############################################################################

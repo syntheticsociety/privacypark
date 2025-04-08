@@ -2,8 +2,8 @@ import logging
 
 import numpy as np
 import pandas as pd
-from sklearn.compose import ColumnTransformer
 from sklearn.base import BaseEstimator
+from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import FunctionTransformer, KBinsDiscretizer, MinMaxScaler, OneHotEncoder, OrdinalEncoder
 
 from privacypark.datatypes import DomainConfig
@@ -157,7 +157,7 @@ def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> 
 
 
 def inverse_transform_columns(
-    data: pd.DataFrame, t: str|BaseEstimator, t_cols: list, t_indices: list, slice_data: np.ndarray
+    data: pd.DataFrame, t: str | BaseEstimator, t_cols: list, t_indices: list, slice_data: np.ndarray
 ) -> pd.DataFrame:
     inv_cols = None
     if t == "passthrough":
@@ -185,3 +185,60 @@ def inverse_transform_columns(
         msg = f"Unsupported transformer type: {type(t)}"
         raise ValueError(msg)
     return inv_cols
+
+
+CONTINUOUS_PREFIXES = (
+    "minmax__",
+
+)
+
+CATEGORICAL_PREFIXES = (
+    "kbin__",
+    "nominal_onehot__",
+    "ordinal_manual__",
+    "ordinal_auto__",
+    "nominal_as_ordinal_manual__",
+    "nominal_as_ordinal_auto__",
+    "nominal_passthrough__",
+)
+
+
+def identify_continuous(df: pd.DataFrame) -> list[str]:
+    """ Identify columns that were likely processed as continuous features. """
+    continuous_cols = []
+
+    for col in df.columns:
+        if col.startswith(CONTINUOUS_PREFIXES):
+            continuous_cols.append(col)
+            continue
+        if col.startswith(CATEGORICAL_PREFIXES):
+            continue
+
+        if not col.startswith("passthrough_extra__"):
+            log.warning(
+                "Column %s does not start with any known prefix. It may not be processed correctly.", col)
+        if pd.api.types.is_float_dtype(df[col]):
+            continuous_cols.append(col)
+
+    return continuous_cols
+
+
+def identify_categorical(df: pd.DataFrame) -> list[str]:
+    """ Identify columns that were likely processed as categorical features (nominal or ordinal). """
+    categorical_cols = []
+
+    for col in df.columns:
+        # Check column name patterns from transformers
+        if col.startswith(CATEGORICAL_PREFIXES):
+            categorical_cols.append(col)
+            continue
+        if col.startswith(CONTINUOUS_PREFIXES):
+            continue
+
+        if col.startswith("passthrough_extra__"):
+            log.warning(
+                "Column %s does not start with any known prefix. It may not be processed correctly.", col)
+        if df[col].dtype.kind in "iOSU":  # integer, object, string, or Unicode
+            categorical_cols.append(col)
+
+    return categorical_cols

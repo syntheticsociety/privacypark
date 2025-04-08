@@ -6,11 +6,13 @@ import sys
 import typing
 import warnings
 
+from filelock import FileLock
 import numpy as np
 import pandas as pd
 import ray
 
 from privacypark.core.exceptions import ModelNotFoundError
+from privacypark.generators.preprocessing import identify_categorical, identify_continuous
 from privacypark.utils import deterministic
 
 
@@ -26,7 +28,6 @@ class AbstractActor:
     MODEL_PARAMS: typing.ClassVar = {}
     FIT_PARAMS: typing.ClassVar = {}
     GEN_PARAMS: typing.ClassVar = {}
-
 
     def __init__(self, model_name: str, model_params=None, fit_params=None, gen_params=None):
         self._model_name = model_name
@@ -161,6 +162,8 @@ class SDVActor(AbstractActor):
         metadata._updated = False  # disable warning to save metadata to disk
         self._model_params["metadata"] = metadata
 
+        data = data.infer_objects()  # Convert all columns to their best possible dtypes
+
         # Convert bool columns to int
         for col in data.select_dtypes("bool"):
             data[col] = data[col].astype(int)
@@ -274,7 +277,9 @@ class CTABGANActor(AbstractActor):
             model.micro_batch_size = max(1, int(0.1 * data.shape[0]))
             self._log_warning(
                 "Sampling rate q must be between 0 and 1, but got %f. Setting q to 0.1. and micro_batch_size to %d",
-                q, model.micro_batch_size)
+                q,
+                model.micro_batch_size,
+            )
             q = model.micro_batch_size / data.shape[0]
 
         steps_per_epoch = max(1, data.shape[0] // model.batch_size)
@@ -333,7 +338,7 @@ class CTABGANActor(AbstractActor):
         non_categorical = []  # Index of integer columns that should be treated as continuous
 
         # Add logs for all dtypes before:
-        self._log_warning("Column dtypes before inference:\n%s", df.dtypes)
+        self._log_debug("Column dtypes before inference:\n%s", df.dtypes)
 
         # Analyze each column
         for i, col_name in enumerate(df.columns):
@@ -350,7 +355,7 @@ class CTABGANActor(AbstractActor):
             if not is_numeric or (is_integer and n_unique <= cat_min_unique_threshold):
                 categorical.append(i)
                 category_reason = "non-numeric" if not is_numeric else f"integer with {n_unique} unique values"
-                self._log_warning(f"Column {i} ({col_name}): categorical - {category_reason}")
+                self._log_debug(f"Column {i} ({col_name}): categorical - {category_reason}")
                 continue
 
             # Mixed column detection - check for modal values in otherwise continuous data
@@ -361,21 +366,21 @@ class CTABGANActor(AbstractActor):
                 if len(modes) > 0 and len(modes) < n_unique * mixed_mode_max_ratio:
                     # This looks like a mixed column with modes
                     mixed[i] = modes
-                    self._log_warning(f"Column {i} ({col_name}): mixed - numeric with {len(modes)} modal values")
+                    self._log_debug(f"Column {i} ({col_name}): mixed - numeric with {len(modes)} modal values")
                     continue
 
             # Integer columns that should be treated as continuous
             if is_integer and n_unique > cat_min_unique_threshold:
                 categorical.append(i)  # Added to both 'categorical' and 'non_categorical', not 'general'
                 non_categorical.append(i)
-                self._log_warning(f"Column {i} ({col_name}): integer as continuous - {n_unique} unique values")
+                self._log_debug(f"Column {i} ({col_name}): integer as continuous - {n_unique} unique values")
                 continue
 
             # Everything else is considered a general continuous feature
             general.append(i)
-            self._log_warning(f"Column {i} ({col_name}): general continuous")
+            self._log_debug(f"Column {i} ({col_name}): general continuous")
 
-        self._log_warning(
+        self._log_info(
             "Column type inference complete: %d categorical, %d mixed, %d general, %d non-categorical",
             len(categorical),
             len(mixed),
@@ -391,6 +396,7 @@ class CTABGANActor(AbstractActor):
         }
 
     def fit_model(self, data: pd.DataFrame):
+        data = data.infer_objects()  # Convert all columns to their best possible dtypes
         model = self.get_model_instance()
 
         model.target_delta = self._fit_params.get("delta", 1e-5)
@@ -435,8 +441,6 @@ class TableDiffusionActor(AbstractActor):
     MODEL_PARAMS: typing.ClassVar = {"mlflow_logging": False, "epoch_target": 5}
 
     def _get_model_cls(self, model_name: str):
-
-        # Fix tablediffusion that doesn't have relative imports
         tablediffusion_path = os.path.dirname(__import__("tablediffusion").__file__)
         sys.path.insert(0, tablediffusion_path)
 
@@ -459,15 +463,18 @@ class TableDiffusionActor(AbstractActor):
         return discrete_columns
 
     def fit_model(self, data: pd.DataFrame):
-
         if "n_epochs" in self._fit_params:
             self._log_warning(
                 "Ignoring n_epochs=%s in fit_params, using epoch_target=%s from model_params instead.",
-                self._fit_params["n_epochs"], self._model_params["epoch_target"])
+                self._fit_params["n_epochs"],
+                self._model_params["epoch_target"],
+            )
         if "epsilon" in self._fit_params:
             self._log_warning(
                 "Ignoring epsilon=%s in fit_params, using epsilon_target=%s from model_params instead.",
-                self._fit_params["epsilon"], self._model_params["epsilon_target"])
+                self._fit_params["epsilon"],
+                self._model_params["epsilon_target"],
+            )
 
         model = self.get_model_instance()
 
@@ -476,7 +483,9 @@ class TableDiffusionActor(AbstractActor):
 
         self._log_info(
             "Training TableDiffusion with epsilon=%s, epochs=%s",
-            self._model_params["epsilon_target"], self._model_params["epoch_target"])
+            self._model_params["epsilon_target"],
+            self._model_params["epoch_target"],
+        )
 
         # Fit the model
         model.fit(
@@ -491,3 +500,94 @@ class TableDiffusionActor(AbstractActor):
     def generate_data(self, model, count: int):
         self._log_info(f"Generating {count} samples with TableDiffusion")
         return model.sample(n=count)
+
+
+@ray.remote(num_cpus=1, num_gpus=1)
+class TabPFNActor(AbstractActor):
+    """A Ray actor for generating synthetic data using TabPFN and TabPFN-Extensions."""
+
+    def _get_model_cls(self, model_name: str):
+        from tabpfn_extensions.unsupervised import TabPFNUnsupervisedModel
+
+        if model_name != "tabpfn_unsupervised":
+            raise ModelNotFoundError(model_name)
+
+        return TabPFNUnsupervisedModel
+
+    def download_models(self):
+        from tabpfn.model.loading import _user_cache_dir, download_all_models
+
+        cache_dir = _user_cache_dir(platform=sys.platform, appname="tabpfn")
+        model_file = cache_dir / "model.zip"
+
+        # If models already exist, return early
+        if model_file.exists():
+            self._log_info("TabPFN models already downloaded to %s", cache_dir)
+            return cache_dir
+
+        # Create cache directory if it doesn't exist
+        cache_dir.mkdir(parents=True, exist_ok=True)
+
+        # Use filelock for thread-safe downloads
+        lock_path = Path(cache_dir.parent) / ".tabpfn_download.lock"
+        with FileLock(lock_path, timeout=300):
+            # Check again in case another process downloaded while waiting
+            if not model_file.exists():
+                self._log_info("Downloading TabPFN models to %s", cache_dir)
+                download_all_models(cache_dir)
+
+        return cache_dir
+
+    def get_model_instance(self):
+        if len(self._model_params) > 0:
+            raise ValueError("TabPFN actor does not accept model parameters.")
+
+        self.download_models()
+        # Import TabPFNClassifier for categorical features and TabPFNRegressor for numerical features
+        from tabpfn import TabPFNClassifier, TabPFNRegressor
+        import torch
+
+        # log if GPU is available:
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        self._log_info("Instantiating TabPFN with torch using %s", device)
+
+        clf = TabPFNClassifier(n_estimators=3, device=device)
+        reg = TabPFNRegressor(n_estimators=3, device=device)
+        model_cls = self._get_model_cls(self._model_name)
+        return model_cls(tabpfn_clf=clf, tabpfn_reg=reg)
+
+    def fit_model(self, data: pd.DataFrame) -> tuple:
+        import torch
+
+        self._log_info(
+            "Training %s with %i samples of %i features", self.get_class_name(), data.shape[0], data.shape[1]
+        )
+        model = self.get_model_instance()
+
+        data = data.infer_objects()
+        cat_cols = set(identify_categorical(data))
+        con_cols = set(identify_continuous(data))
+        remain_cols = set(data.columns) - cat_cols - con_cols
+        if len(remain_cols) > 0:
+            self._log_warning(
+                "The following columns are neither categorical nor continuous: %s. They will be considered as categorical.",
+                remain_cols,
+            )
+            cat_cols.update(remain_cols)
+
+
+        model.set_categorical_features(cat_cols)
+
+        model.fit(torch.tensor(data.to_numpy(), dtype=torch.float32))
+        return (model, data.columns)
+
+    def generate_data(self, model_columns: tuple, count: int) -> pd.DataFrame:
+        self._log_info(f"Generating {count} samples with {self.get_class_name()}")
+
+        t = self._gen_params.get("t", 1.0)
+        n_permutations = self._gen_params.get("n_permutations", 3)
+
+        model, columns = model_columns
+        synthetic_arr = model.generate_synthetic_data(n_samples=count, t=t, n_permutations=n_permutations)
+        synthetic_arr = synthetic_arr.cpu().numpy()
+        return pd.DataFrame(synthetic_arr, columns=columns)
