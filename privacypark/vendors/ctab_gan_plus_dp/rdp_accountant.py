@@ -199,6 +199,9 @@ def _compute_rdp(q, sigma, alpha):
 
     if q == 1.0:
         return alpha / (2 * sigma**2)
+    
+    if q < 0 or q > 1:
+        raise ValueError("q must be between 0 and 1.")
 
     if np.isinf(alpha):
         return np.inf

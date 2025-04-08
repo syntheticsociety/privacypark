@@ -17,6 +17,7 @@ class GeneratorRegistry(ModelRegistry):
         "rap": actor.RAPActor,
         "ctabgan": actor.CTABGANActor,
         "privatepgm": actor.PrivatePGMActor,
+        "tablediffusion": actor.TableDiffusionActor
     }
 
     # Model-specific options dictionary
@@ -26,6 +27,7 @@ class GeneratorRegistry(ModelRegistry):
         "synthcity:ctgan": {"num_gpus": 0.1},
         "synthcity:privbayes": {"num_gpus": 0.1},
         "synthcity:rtvae": {"num_gpus": 0.1},
+        "synthcity:ddpm": {"num_gpus": 0.1},
         "sdv:CTGANSynthesizer": {"num_gpus": 0.1},
         "sdv:TVAESynthesizer": {"num_gpus": 0.1},
         "sdv:GaussianCopulaSynthesizer": {"num_gpus": 0.01},

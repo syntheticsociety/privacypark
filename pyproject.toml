@@ -60,7 +60,14 @@ env-sdv = {features = ["feat-sdv", "feat-min-reqs"], no-default-feature = false}
 env-dpart = {features = ["feat-dpart", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-dpart"}
 env-ctabgan = {features = ["feat-ctabgan", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-ctabgan"}
 env-privatepgm = {features = ["feat-privatepgm", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-privatepgm"}
+env-tablediffusion = {features = ["feat-tablediffusion", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-tablediffusion"}
 env-tests = {features = ["feat-tests", "feat-min-reqs"]}
+
+
+
+###############################################################################
+#                         Configuration for features                          #
+###############################################################################
 
 [tool.pixi.feature.feat-tests.dependencies]
 memray = ">=1.15.0,<2"
@@ -77,10 +84,8 @@ pytest-xdist = "*"
 gputil = "*"
 psutil = "*"
 matplotlib = "*"
-
 [tool.pixi.feature.feat-tests.tasks]
 pytest = {cmd= ["python", "-m", "pytest"]}
-
 
 [tool.pixi.feature.feat-min-reqs.dependencies]
 python = "==3.10.0"
@@ -97,12 +102,10 @@ torchvision = {version = "==0.17.2", channel="pytorch"}
 transformers = ">=4.49,<4.50"
 numpy = ">=1.20,<2.0"
 networkx = ">2.0,<3.0"
-omegaconf = ">=2.3.0,<2.4"
 libxcrypt = ">=4.4.36,<5"
 [tool.pixi.feature.feat-synthcity]
 target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "<2024.1"}
 pypi-dependencies = {synthcity= "==0.2.11", tsai = "==0.3.9", fastcore = "==1.7.29"}
-
 [tool.pixi.feature.feat-synthcity.tasks]
 synthcity-compile-pykeops = {cmd= ["bash", "scripts/compile_pykeops.sh"]}
 synthcity-test-pykeops = {cmd= ["python", "-c", "import pykeops; pykeops.test_numpy_bindings()"]}
@@ -144,9 +147,20 @@ joblib = "*" # for sklearn dump and load
 scikit-learn = ">=1.6.1,<2"
 memray = ">=1.15.0,<2"
 scalene = ">=1.5.41,<2"
-
 [tool.pixi.feature.feat-privatepgm.pypi-dependencies]
 private-pgm = {git = "https://github.com/ryan112358/private-pgm.git"}
+
+[tool.pixi.feature.feat-tablediffusion]
+target.linux-64.dependencies = {cuda = {version = "11.7.*", channel="nvidia"}, pytorch-cuda = {version = "11.7.*", channel="pytorch"}, mkl = "2024.0.*"}
+[tool.pixi.feature.feat-tablediffusion.dependencies]
+pytorch = {version = ">=1.13.0,<2.0", channel="pytorch"}
+[tool.pixi.feature.feat-tablediffusion.pypi-dependencies]
+TableDiffusion = {git = "https://github.com/gianlucatruda/TableDiffusion.git"}
+
+
+###############################################################################
+#                     Configuration for development tools                     #
+###############################################################################
 
 [tool.black]
 line-length = 120
