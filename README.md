@@ -150,8 +150,9 @@ generators:
 | dpart | Independent | dpart:independent | - |
 | dpart | PrivBayes | dpart:privbayes | epsilon (model_params) |
 | dpart | DPSynthpop | dpart:dpsynthpop | epsilon (model_params) |
-| CTAB-GAN | CTAB-GAN+ DP | ctabgan:ctabganplusdp | eps, delta, infer_column_types (fit_params) |
+| CTAB-GAN | CTAB-GAN+ DP | ctabgan:ctabganplusdp | eps, delta (fit_params) |
 | TableDiffusion | TableDiffusion | tablediffusion:tablediffusion | epsilon_target, delta (model_params) |
+| TabPFN | TabPFN | tabpfn:tabpfn_unsupervised | - |
 
 ### Modules Configuration
 

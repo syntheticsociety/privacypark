@@ -93,7 +93,7 @@ class IterAlgoBase(IterativeAlgorithmTorch):
 
 class IterAlgo(IterAlgoBase):
     def _sample(self, scores):
-        scores[self.past_query_idxs] = -np.infty
+        scores[self.past_query_idxs] = -np.inf
         scores = list(scores[x[0] : x[1]] for x in list(self.qm.workload_idxs))
         scores = np.array([x.max().item() for x in scores])
         max_workload_idx = exponential_mech(scores, self.alpha * self.eps0, self.qm.sensitivity)
