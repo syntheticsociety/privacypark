@@ -1,4 +1,5 @@
 from abc import abstractmethod
+import inspect
 import logging
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ from filelock import FileLock
 import numpy as np
 import pandas as pd
 import ray
+from torch import tensor
 
 from privacypark.core.exceptions import ModelNotFoundError
 from privacypark.generators.preprocessing import identify_categorical, identify_continuous
@@ -438,31 +440,42 @@ class PrivatePGMActor(AbstractActor):
 @ray.remote(num_cpus=1, num_gpus=1)
 class TableDiffusionActor(AbstractActor):
     COL_NUNIQUE_THRESHOLD = 50
-    MODEL_PARAMS: typing.ClassVar = {"mlflow_logging": False, "epoch_target": 5}
+    MODEL_PARAMS: typing.ClassVar = {"mlflow_logging": False, "epoch_target": 100}
 
     def _get_model_cls(self, model_name: str):
         tablediffusion_path = os.path.dirname(__import__("tablediffusion").__file__)
-        sys.path.insert(0, tablediffusion_path)
+        if tablediffusion_path not in sys.path:
+            sys.path.insert(0, tablediffusion_path)
 
-        from tablediffusion.models.table_diffusion import TableDiffusion_Synthesiser
+        import tablediffusion.models
 
-        if model_name != "tablediffusion":
-            raise ModelNotFoundError(model_name)
+        all_models = {
+            "dpattentionvae": tablediffusion.models.DPattentionVAE_Synthesiser,
+            "dpattentiongan": tablediffusion.models.DPattentionGAN_Synthesiser,
+            "dpautogan": tablediffusion.models.DPautoGAN_Synthesiser,
+            "wgan": tablediffusion.models.WGAN_Synthesiser,
+            "pategan": tablediffusion.models.PATEGAN_Synthesiser,
+            "saint": tablediffusion.models.SAINT_AE,
+            "tablediffusion": tablediffusion.models.TableDiffusion_Synthesiser,
+        }
 
-        return TableDiffusion_Synthesiser
+        if model_name in all_models:
+            return all_models[model_name]
+        raise ModelNotFoundError(model_name)
 
     def get_discrete_columns(self, data: pd.DataFrame):
-        discrete_columns = []
-        for col in data.columns:
-            if (
-                data[col].dtype in ("object", "category")
-                or pd.api.types.is_bool_dtype(data[col])
-                or (pd.api.types.is_integer_dtype(data[col]) and data[col].nunique() < type(self).COL_NUNIQUE_THRESHOLD)
-            ):
-                discrete_columns.append(col)
-        return discrete_columns
+        return [col for col in data.columns if (
+            data[col].dtype in ("object", "category")
+            or pd.api.types.is_bool_dtype(data[col])
+            or (pd.api.types.is_integer_dtype(data[col]) and data[col].nunique() < type(self).COL_NUNIQUE_THRESHOLD)
+        )]
 
     def fit_model(self, data: pd.DataFrame):
+        model = self.get_model_instance()
+        model_fit_params = inspect.signature(model.fit).parameters
+        def has_kwargs(kw):
+            return kw in model_fit_params
+
         if "n_epochs" in self._fit_params:
             self._log_warning(
                 "Ignoring n_epochs=%s in fit_params, using epoch_target=%s from model_params instead.",
@@ -476,11 +489,6 @@ class TableDiffusionActor(AbstractActor):
                 self._model_params["epsilon_target"],
             )
 
-        model = self.get_model_instance()
-
-        discrete_columns = self.get_discrete_columns(data)
-        self._log_info("Identified discrete columns: %s", discrete_columns)
-
         self._log_info(
             "Training TableDiffusion with epsilon=%s, epochs=%s",
             self._model_params["epsilon_target"],
@@ -488,18 +496,27 @@ class TableDiffusionActor(AbstractActor):
         )
 
         # Fit the model
-        model.fit(
-            data,
-            n_epochs=self._model_params.get("epoch_target"),
-            epsilon=self._model_params.get("epsilon_target"),
-            discrete_columns=discrete_columns,
-            verbose=self._fit_params.get("verbose", True),
-        )
-        return model
+        kwargs = {
+            "n_epochs": self._model_params["epoch_target"],
+            "epsilon": self._model_params["epsilon_target"],
+        }
+        if has_kwargs("discrete_columns"):
+            kwargs["discrete_columns"] = self.get_discrete_columns(data)
+            self._log_info("Identified discrete columns: %s", kwargs["discrete_columns"])
+        if has_kwargs("verbose"):
+            kwargs["verbose"] = self._fit_params.get("verbose", True)
 
-    def generate_data(self, model, count: int):
+        model.fit(data, **kwargs)
+        return (model, data.columns)
+
+    def generate_data(self, model_columns, count: int):
+        model, columns = model_columns
         self._log_info(f"Generating {count} samples with TableDiffusion")
-        return model.sample(n=count)
+        sampled_data = model.sample(n=count)
+
+        if isinstance(sampled_data, np.ndarray):
+            return pd.DataFrame(sampled_data, columns=columns)
+        return sampled_data
 
 
 @ray.remote(num_cpus=1, num_gpus=1)
