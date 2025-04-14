@@ -16,7 +16,7 @@ Before installing PrivacyPark, ensure you have:
 
 - [pixi](https://pixi.sh/latest/) package manager
 - Git
-- For GPU support: CUDA 12.1+ and compatible drivers
+- For GPU support: CUDA drivers
 
 ## Installation
 
@@ -25,7 +25,7 @@ Before installing PrivacyPark, ensure you have:
 ```bash
 git clone https://github.com/synthetic-society/privacypark.git
 cd privacypark
-pixi install --all
+pixi install --frozen --all
 ```
 
 > [!NOTE]  
@@ -188,9 +188,12 @@ PrivacyPark follows a modular architecture:
 
 ## Troubleshooting
 
-- **Supported OS and libraries:** PrivacyPark has been tested on macOS and GNU/Linux, with GPU support on GNU/Linux with CUDA 12.1+.
+- **Supported OS and libraries:** PrivacyPark has been tested on macOS and GNU/Linux, with GPU support on GNU/Linux with CUDA. Some generators may not work on macOS.
 - **Environment compatibility:** All environments use Python 3.10 and Ray 2.41.0 for compatibility.
-- **CUDA Issues:** If you encounter CUDA errors, check the compatibility of PyTorch/TensorFlow with your CUDA version.
+- **CUDA Issues:** If you encounter CUDA errors, check the compatibility of PyTorch/TensorFlow with your CUDA version and test that the CUDA version is correctly installed. You can test CUDA with the following command:
+  ```bash
+  pixi run -e [ENVIRONMENT NAME] python -c "import torch; print(torch.cuda.is_available())"
+  ```
 - **PyKeOps:** If you encounter compilation issues with PyKeOps using synthcity (including in the logs), try running the following commands to compile PyKeOps kernels for all your CUDA devices:
   ```bash
   pixi synthcity-compile-pykeops
@@ -219,4 +222,4 @@ privacypark is released under the Apache License 2.0. See LICENSES/Apache-2.0.tx
 ## Support
 
 - Check the [GitHub Issues](https://github.com/synthetic-society/privacypark/issues) for existing problems or report a new one
-- Contact the maintainers at luc.rocher@oii.ox.ac.uk for assistance
+- Contact luc.rocher@oii.ox.ac.uk for assistance
