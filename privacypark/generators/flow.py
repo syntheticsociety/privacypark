@@ -12,7 +12,7 @@ from privacypark.datatypes import DomainConfig, Generator, WorkflowConfig
 from privacypark.generators.preprocessing import inverse_transform_data, transform_data
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.modules.base.module import AbstractModule
-from privacypark.utils.decorators import persist_checkpoint
+from privacypark.utils.decorators import checkpoint
 
 
 log = logging.getLogger(__name__)
@@ -50,34 +50,36 @@ async def generate_sample(
     actor, nominal_encoder, continuous_encoder, np_version_mismatch = await spin_actor(generator_config)
     data, preprocessor = transform_data(sample_df, domain, nominal_encoder, continuous_encoder)
 
-    # Generation and inverse transformation
-    if np_version_mismatch:
-        log.warning("Encountered numpy version mismatch. Using CSV serialization as a fallback.")
-        # Serialize DataFrame to CSV in memory
-        csv_buffer = io.StringIO()
-        data.to_csv(csv_buffer, index=False)
-        csv_str = csv_buffer.getvalue()
+    try:
+        # Generation and inverse transformation
+        if np_version_mismatch:
+            log.warning("Encountered numpy version mismatch. Using CSV serialization as a fallback.")
+            # Serialize DataFrame to CSV in memory
+            csv_buffer = io.StringIO()
+            data.to_csv(csv_buffer, index=False)
+            csv_str = csv_buffer.getvalue()
 
-        encoded_data_str = await actor.fit_and_generate_csv_string.remote(
-            csv_str, synth_count, _random_seed_offset=rep_number
-        )
-        encoded_data = pd.read_csv(io.StringIO(encoded_data_str))
-    else:
-        encoded_data = await actor.fit_and_generate.remote(data, synth_count, _random_seed_offset=rep_number)
+            encoded_data_str = await actor.fit_and_generate_csv_string.remote(
+                csv_str, synth_count, _random_seed_offset=rep_number
+            )
+            encoded_data = pd.read_csv(io.StringIO(encoded_data_str))
+        else:
+            encoded_data = await actor.fit_and_generate.remote(data, synth_count, _random_seed_offset=rep_number)
 
-    done_ref = actor.__ray_terminate__.remote()
-    done, not_done = ray.wait([done_ref], timeout=2)
-    if not_done:
-        log.warning("Actor did not terminate in time. Forcing termination…")
-        ray.kill(actor)
+        # Decode the generated data
+        synth_df = inverse_transform_data(encoded_data, preprocessor)
 
+        for col in synth_df.columns:
+            synth_df[col] = synth_df[col].astype(sample_df.dtypes[col], errors="ignore")
 
-    # Decode the generated data
-    synth_df = inverse_transform_data(encoded_data, preprocessor)
-
-    for col in synth_df.columns:
-        synth_df[col] = synth_df[col].astype(sample_df.dtypes[col], errors="ignore")
-    return synth_df
+        return synth_df
+    finally:
+        # Ensure actor is terminated even if an exception occurs
+        done_ref = actor.__ray_terminate__.remote()
+        done, not_done = ray.wait([done_ref], timeout=2)
+        if not_done:
+            log.warning("Actor did not terminate in time. Forcing termination…")
+            ray.kill(actor)
 
 
 class GeneratorFlow(AbstractModule):
@@ -91,15 +93,18 @@ class GeneratorFlow(AbstractModule):
         self.synth_count = module.synth_count
         self.output_path = Path(module.output_path)
 
-    @persist_checkpoint(
-        path="rep={rep_number}/model={generator_config.name}/{sample_df_path.stem}.synthetic.csv",
-        no_reload=True)
+    @checkpoint(
+        relative_path="rep={rep_number}/model={generator_config.name}/{sample_df_path.stem}.synthetic.csv",
+        no_reload=True,
+    )
     async def run_each_rep(self, sample_df_path, domain_path, generator_config, rep_number):
         # Load domain configuration
         json_string = domain_path.read_text()
         domain = DomainConfig.from_json_string(json_string)
 
-        return await generate_sample(pd.read_csv(sample_df_path), domain, generator_config, rep_number, self.synth_count)
+        return await generate_sample(
+            pd.read_csv(sample_df_path), domain, generator_config, rep_number, self.synth_count
+        )
 
     async def run_each(
         self,
@@ -116,7 +121,7 @@ class GeneratorFlow(AbstractModule):
                 f = self.run_each_rep(sample_df_path, domain_path, generator_config, i)
                 futures.append(f)
 
-        await self._collect_futures_with_progress(futures,  generator_config.name)
+        await self._collect_futures_with_progress(futures, generator_config.name)
 
     async def run(self):
         """

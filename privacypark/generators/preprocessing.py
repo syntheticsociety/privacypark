@@ -187,10 +187,7 @@ def inverse_transform_columns(
     return inv_cols
 
 
-CONTINUOUS_PREFIXES = (
-    "minmax__",
-
-)
+CONTINUOUS_PREFIXES = ("minmax__",)
 
 CATEGORICAL_PREFIXES = (
     "kbin__",
@@ -203,42 +200,50 @@ CATEGORICAL_PREFIXES = (
 )
 
 
-def identify_continuous(df: pd.DataFrame) -> list[str]:
-    """ Identify columns that were likely processed as continuous features. """
+def identify_column_types(df: pd.DataFrame) -> tuple[list[str], list[str]]:
+    """Identify continuous and categorical columns in a DataFrame.
+
+    Args:
+        df: DataFrame to analyze
+
+    Returns:
+        Tuple containing (continuous_columns, categorical_columns)
+    """
     continuous_cols = []
+    categorical_cols = []
 
     for col in df.columns:
+        # Check by prefix
         if col.startswith(CONTINUOUS_PREFIXES):
             continuous_cols.append(col)
             continue
         if col.startswith(CATEGORICAL_PREFIXES):
+            categorical_cols.append(col)
             continue
 
+        # Check for extra columns using dtype
         if not col.startswith("passthrough_extra__"):
-            log.warning(
-                "Column %s does not start with any known prefix. It may not be processed correctly.", col)
+            log.warning("Column %s does not start with any known prefix. It may not be processed correctly.", col)
+
+        # Use dtype as fallback
         if pd.api.types.is_float_dtype(df[col]):
             continuous_cols.append(col)
+        elif pd.api.types.is_bool_dtype(df[col]):
+            # Explicitly handle boolean columns as categorical
+            categorical_cols.append(col)
+        elif df[col].dtype.kind in "iOSU":  # integer, object, string, or Unicode
+            categorical_cols.append(col)
 
+    return continuous_cols, categorical_cols
+
+
+def identify_continuous(df: pd.DataFrame) -> list[str]:
+    """Identify columns that were likely processed as continuous features."""
+    continuous_cols, _ = identify_column_types(df)
     return continuous_cols
 
 
 def identify_categorical(df: pd.DataFrame) -> list[str]:
-    """ Identify columns that were likely processed as categorical features (nominal or ordinal). """
-    categorical_cols = []
-
-    for col in df.columns:
-        # Check column name patterns from transformers
-        if col.startswith(CATEGORICAL_PREFIXES):
-            categorical_cols.append(col)
-            continue
-        if col.startswith(CONTINUOUS_PREFIXES):
-            continue
-
-        if col.startswith("passthrough_extra__"):
-            log.warning(
-                "Column %s does not start with any known prefix. It may not be processed correctly.", col)
-        if df[col].dtype.kind in "iOSU":  # integer, object, string, or Unicode
-            categorical_cols.append(col)
-
+    """Identify columns that were likely processed as categorical features (nominal or ordinal)."""
+    _, categorical_cols = identify_column_types(df)
     return categorical_cols

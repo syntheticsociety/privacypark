@@ -24,7 +24,7 @@ def get_adversary(adversary):
 
 
 @ray.remote
-@checkpoint(track="results_path")
+@checkpoint(absolute_path=f"{results_path}")
 @deterministic
 def rep_attack(
     adversary, orig_df: pd.DataFrame, synth_df: pd.DataFrame, results_path: str, user_id, secret_attr, params=None
