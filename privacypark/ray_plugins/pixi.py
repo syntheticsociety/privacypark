@@ -2,13 +2,16 @@ from dataclasses import dataclass
 import json
 import logging
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from ray._private.runtime_env.conda_utils import exec_cmd
-from ray._private.runtime_env.context import RuntimeEnvContext
 from ray._private.runtime_env.plugin import RuntimeEnvPlugin
 from ray.exceptions import RuntimeEnvSetupError
-from ray.runtime_env.runtime_env import RuntimeEnv
+
+
+if TYPE_CHECKING:
+    from ray._private.runtime_env.context import RuntimeEnvContext
+    from ray.runtime_env.runtime_env import RuntimeEnv
 
 
 def get_pixi_env_list() -> list:
@@ -37,7 +40,7 @@ class PixiPlugin(RuntimeEnvPlugin):
         self,
         uris: list[str],
         runtime_env: "RuntimeEnv",
-        context: RuntimeEnvContext,
+        context: "RuntimeEnvContext",
         logger: logging.Logger,
     ):
         if "pixi" not in runtime_env:
@@ -57,10 +60,10 @@ class PixiPlugin(RuntimeEnvPlugin):
             raise RuntimeEnvSetupError(msg)
 
         if pixi_config.execution_method == "pixi-run":
-            logger.info(f"Using `pixi run` to execute Python code in the {pixi_config.env} environment.")
-            context.py_executable = f"pixi run --frozen --no-progress --force-activate -e {pixi_config.env} python"
+            logger.info("Using `pixi run` to execute Python code in the %s environment.", pixi_config.env)
+            context.py_executable = f"pixi run --frozen --no-progress -e {pixi_config.env} python"
         elif pixi_config.execution_method == "pixi-prefix":
-            logger.info(f"Using the {pixi_config.env} environment prefix to execute Python code.")
+            logger.info("Using the %s environment prefix to execute Python code.", pixi_config.env)
             context.py_executable = str(Path(envs_prefix[pixi_config.env]) / "bin" / "python")
         else:
             msg = (
