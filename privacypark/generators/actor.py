@@ -11,7 +11,6 @@ from filelock import FileLock
 import numpy as np
 import pandas as pd
 import ray
-from torch import tensor
 
 from privacypark.core.exceptions import ModelNotFoundError
 from privacypark.generators.preprocessing import identify_categorical, identify_continuous
