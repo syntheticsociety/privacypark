@@ -121,7 +121,6 @@ numpy = "==1.22.3"
 pandas = "==1.4.2"
 scikit-learn = "==1.0.2"
 diffprivlib = "==0.5.1"
-omegaconf = ">=2.3.0,<2.4"
 tqdm = ">=4.67.1,<4.68"
 certifi = "*"  # for requests (to remove when dependency is fixed)
 [tool.pixi.feature.feat-dpart]
