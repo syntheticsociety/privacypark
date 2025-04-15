@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+import io
 import os
 
 import numpy as np
@@ -8,6 +9,14 @@ import ray
 
 from privacypark.core.exceptions import ModelNotFoundError
 
+
+def convert_df_to_csvstring(data):
+    csv_buffer = io.StringIO()
+    data.to_csv(csv_buffer, index=False)
+    return csv_buffer.getvalue()
+
+def convert_csvstring_to_df(csv_string):
+    return pd.read_csv(io.StringIO(csv_string))
 
 @pytest.mark.xdist_group("ray")
 @pytest.fixture
@@ -57,6 +66,8 @@ class AbstractActorTest(ABC):
 
     RUNTIME_ENV:dict = {}
     NUM_GPUS = 0.5
+    # Default method to use for generation in tests
+    GENERATOR_METHOD = "fit_and_generate"
 
     @property
     @abstractmethod
@@ -78,8 +89,13 @@ class AbstractActorTest(ABC):
         )
 
     def test_sampling_same_shape(self, actor, sample_data):
-        data_remote = actor.fit_and_generate.remote(sample_data, count=None)
-        data = ray.get(data_remote)
+        if self.GENERATOR_METHOD == "fit_and_generate":
+            data_remote = actor.fit_and_generate.remote(sample_data, count=None)
+            data = ray.get(data_remote)
+        else:
+            data_remote = actor.fit_and_generate_csv_string.remote(convert_df_to_csvstring(sample_data), count=None)
+            csv_string = ray.get(data_remote)
+            data = convert_csvstring_to_df(csv_string)
 
         assert isinstance(data, pd.DataFrame)
         assert data.shape == sample_data.shape
@@ -88,8 +104,13 @@ class AbstractActorTest(ABC):
 
     @pytest.mark.parametrize("count", [1, 10, 100, 1000])
     def test_shape(self, actor, sample_data, count):
-        data_remote = actor.fit_and_generate.remote(sample_data, count=count)
-        data = ray.get(data_remote)
+        if self.GENERATOR_METHOD == "fit_and_generate":
+            data_remote = actor.fit_and_generate.remote(sample_data, count=count)
+            data = ray.get(data_remote)
+        else:
+            data_remote = actor.fit_and_generate_csv_string.remote(convert_df_to_csvstring(sample_data), count=count)
+            csv_string = ray.get(data_remote)
+            data = convert_csvstring_to_df(csv_string)
 
         assert isinstance(data, pd.DataFrame)
         assert data.shape[0] == count

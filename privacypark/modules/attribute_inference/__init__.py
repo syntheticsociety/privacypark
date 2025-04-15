@@ -37,7 +37,7 @@ class AIAFlow(AbstractModule):
             raise ValueError("Membership Inference configuration is not set")
         return self.cfg.modules.attribute_inference
 
-    @checkpoint(track="output_folder_path")
+    @checkpoint(absolute_path="{output_folder_path}")
     @deterministic
     def rep_prepare(
         self,
@@ -58,7 +58,7 @@ class AIAFlow(AbstractModule):
         save_int(user_path, user_id)
         save_int(answer_path, ans)
 
-    @checkpoint(track="output_path_rep")
+    @checkpoint(absolute_path="{output_path_rep}")
     @deterministic
     def rep_queries(self, output_path_rep: Path, k: int, count: int, secret_attr: None | str):
         sample_path = output_path_rep / "orig_df.csv"
