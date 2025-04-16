@@ -18,7 +18,8 @@ from privacypark.datatypes import WorkflowConfig
 @click.option("-v", "--verbose", count=True, help="Increase verbosity: -v for info, -vv for debug")
 @click.option("-d", "--dashboard", is_flag=True, help="Start Ray dashboard")
 @click.option("-nr", "--no-rich-ui", is_flag=True, help="Disable Rich interactive UI with progress tracking")
-def main(config, verbose, dashboard, no_rich_ui):
+@click.option("-nt", "--no-tqdm", is_flag=True, help="Disable TQDM progress bar")
+def main(config, verbose, dashboard, no_rich_ui, no_tqdm):
     config = Path(config)
     # Add custom resolver for config parent folder path
     OmegaConf.register_new_resolver("workdir", lambda: config.parent)
@@ -29,6 +30,14 @@ def main(config, verbose, dashboard, no_rich_ui):
 
     # Add custom resolver for pixi plugin
     os.environ["RAY_RUNTIME_ENV_PLUGINS"] = '[{"class": "privacypark.ray_plugins.pixi:PixiPlugin"}]'
+
+    # Limit excessive logging from tqdm
+    os.environ["TQDM_MININTERVAL"] = "5"
+    os.environ["TQDM_DELAY"] = "2"
+    os.environ["TQDM_DYNAMIC_NCOLS"] = "1"
+    if no_tqdm:
+        # Disable TQDM progress bar
+        os.environ["TQDM_DISABLE"] = "1"
 
     try:
         asyncio.run(run_workflow(cfg, no_rich_ui=no_rich_ui, ray_dashboard=dashboard, verbose=verbose))

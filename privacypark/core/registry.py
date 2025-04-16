@@ -55,7 +55,7 @@ class ModelRegistry(Registry):
 
         provider, model = name.split(":", 1)
         if provider in cls._providers:
-            options = {} if runtime_env is None else {"runtime_env": runtime_env}
+            options = {"runtime_env": runtime_env or {}}
             options.update(cls._model_options.get(name, {}))
             return cls._providers[provider].options(**options).remote(model, **(kwargs or {}))
 
