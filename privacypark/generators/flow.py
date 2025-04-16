@@ -45,6 +45,7 @@ async def generate_sample(
     generator_config: Generator,
     rep_number: int,
     synth_count: int,
+    timeout_generation: int = 3600,  # 1 hour by default
 ) -> pd.DataFrame:
     # Transform the data into the format expected by the generator
     actor, nominal_encoder, continuous_encoder, np_version_mismatch = await spin_actor(generator_config)
@@ -59,27 +60,29 @@ async def generate_sample(
             data.to_csv(csv_buffer, index=False)
             csv_str = csv_buffer.getvalue()
 
-            encoded_data_str = await actor.fit_and_generate_csv_string.remote(
-                csv_str, synth_count, _random_seed_offset=rep_number
+            # Add timeout to prevent hanging if actor becomes unresponsive
+            encoded_data_str = await asyncio.wait_for(
+                actor.fit_and_generate_csv_string.remote(csv_str, synth_count, _random_seed_offset=rep_number),
+                timeout=timeout_generation,
             )
             encoded_data = pd.read_csv(io.StringIO(encoded_data_str))
         else:
-            encoded_data = await actor.fit_and_generate.remote(data, synth_count, _random_seed_offset=rep_number)
+            # Add timeout to prevent hanging if actor becomes unresponsive
+            encoded_data = await asyncio.wait_for(
+                actor.fit_and_generate.remote(data, synth_count, _random_seed_offset=rep_number),
+                timeout=timeout_generation,
+            )
+    except asyncio.TimeoutError:
+        log.exception("Timeout waiting for actor to complete generation. Terminating actor.")
+        await actor.__ray_terminate__.remote()
+        raise
 
-        # Decode the generated data
-        synth_df = inverse_transform_data(encoded_data, preprocessor)
+    # Decode the generated data
+    synth_df = inverse_transform_data(encoded_data, preprocessor)
 
-        for col in synth_df.columns:
-            synth_df[col] = synth_df[col].astype(sample_df.dtypes[col], errors="ignore")
-
-        return synth_df
-    finally:
-        # Ensure actor is terminated even if an exception occurs
-        done_ref = actor.__ray_terminate__.remote()
-        done, not_done = ray.wait([done_ref], timeout=2)
-        if not_done:
-            log.warning("Actor did not terminate in time. Forcing termination…")
-            ray.kill(actor)
+    for col in synth_df.columns:
+        synth_df[col] = synth_df[col].astype(sample_df.dtypes[col], errors="ignore")
+    return synth_df
 
 
 class GeneratorFlow(AbstractModule):

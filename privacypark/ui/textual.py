@@ -1,6 +1,7 @@
 """Textual UI implementation for PrivacyPark."""
 
 import asyncio
+import contextlib
 import logging
 import re
 import threading
@@ -119,7 +120,7 @@ class RayClusterView(Static):
         """Update all Ray data."""
         self.update_task_summary()
         self.update_actors_list()
- 
+
     def update_task_summary(self) -> None:
         """Update the task summary table with data from Ray."""
         self.task_summary.clear()
@@ -245,23 +246,49 @@ class TextualUI(App):
         self.theme = "nord"
         self.callback_called = False
         self.callback = callback
+        self.callback_thread = None
+        self.running_loop = None
+        self._task_update_lock = threading.Lock()
 
     def call_callback_once(self):
         if not self.callback_called:
             self.callback_called = True
 
-            def run_callback():
+            def run_callback() -> None:
                 try:
+                    # Create a new event loop for the callback thread
                     loop = asyncio.new_event_loop()
                     asyncio.set_event_loop(loop)
-                    loop.run_until_complete(self.callback())
-                    loop.close()
-                except Exception:
-                    log.exception("Error in callback")
 
-            thread = threading.Thread(target=run_callback)
-            thread.daemon = True  # Make thread exit when main program exits
-            thread.start()
+                    try:
+                        # Run the callback in the new event loop
+                        loop.run_until_complete(self.callback())
+                    except asyncio.CancelledError:
+                        log.info("Callback was cancelled")
+                    except Exception:
+                        log.exception("Error in callback")
+                    finally:
+                        # Properly clean up pending tasks before closing the loop
+                        pending_tasks = asyncio.all_tasks(loop)
+                        if pending_tasks:
+                            log.warning(f"Cancelling {len(pending_tasks)} pending tasks before shutting down")
+                            for task in pending_tasks:
+                                task.cancel()
+
+                            # Give tasks a chance to handle cancellation
+                            with contextlib.suppress(asyncio.CancelledError):
+                                loop.run_until_complete(asyncio.gather(*pending_tasks, return_exceptions=True))
+
+                        # Close the loop properly
+                        loop.run_until_complete(loop.shutdown_asyncgens())
+                        loop.close()
+                except Exception:
+                    log.exception("Fatal error in callback thread")
+
+            # Create and start the callback thread
+            self.callback_thread = threading.Thread(target=run_callback)
+            self.callback_thread.daemon = True  # Make thread exit when main program exits
+            self.callback_thread.start()
 
     def compose(self):
         """Define the widget composition."""
@@ -279,6 +306,15 @@ class TextualUI(App):
 
         self.running_loop = asyncio.get_event_loop()
         self.call_callback_once()
+
+    def on_unmount(self) -> None:
+        """Handle application shutdown gracefully."""
+        # Cancel any pending tasks in the main event loop
+        if self.running_loop and not self.running_loop.is_closed():
+            pending_tasks = asyncio.all_tasks(self.running_loop)
+            for task in pending_tasks:
+                if not task.done() and task != asyncio.current_task():
+                    task.cancel()
 
     async def update_status(self, module: str, status: str) -> None:
         await self.module_progress.update_status(module, status)
