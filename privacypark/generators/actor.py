@@ -185,7 +185,16 @@ class SynthCityActor(AbstractActor):
 
     def generate_data(self, model, count: int):
         self._log_debug("[%s] Generating %d samples with parameters %s", self.get_class_name(), count, self._gen_params)
-        return model.generate(count, **self._gen_params).dataframe()
+        df = model.generate(count, **self._gen_params).dataframe()
+
+        if df.shape[0] == 0:
+            msg = f"Generated DataFrame is empty but expected {count} rows."
+            raise ValueError(msg)
+
+        if df.shape[0] != count:
+            msg = f"Generated DataFrame has {df.shape[0]} rows, but expected {count}."
+            self._log_warning(msg)
+        return df
 
 
 @ray.remote(num_cpus=1)
