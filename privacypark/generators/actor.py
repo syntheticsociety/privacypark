@@ -80,9 +80,8 @@ class AbstractActor:
 
     def get_model_instance(self, **kwargs: dict) -> ModelProtocol:
         model_cls = self._get_model_cls(self._model_name)
-        p = {**self._model_params, **kwargs}
-        self._log_debug("Creating model instance with parameters %s", p)
-        return model_cls(**p)
+        self._log_debug("Creating model instance with parameters %s and %s", self._model_params, kwargs)
+        return model_cls(**self._model_params, **kwargs)
 
     def fit_model(self, data: pd.DataFrame) -> ModelProtocol:
         self._log_debug("Fitting model with data shape %s and parameters %s", data.shape, self._fit_params)
@@ -209,24 +208,52 @@ class DPartActor(AbstractActor):
         return models[model_name]
 
     def get_bounds(self, data: pd.DataFrame):
+        """
+        Determines bounds for each column based on naming convention and dtype,
+        and potentially converts column dtypes.
+
+        Returns:
+            tuple[pd.DataFrame, dict]: The (potentially modified) DataFrame and the bounds dictionary.
+        """
+        from privacypark.generators.preprocessing import CATEGORICAL_PREFIXES, TransformType
+
         bounds = {}
+        data = data.copy()
+
         for col in data.columns:
-            if col.startswith("minmax"):
-                bounds[col] = {"min": 0, "max": 1}  # MinMaxScaler default range
-            elif col.startswith("nominal_onehot"):
-                bounds[col] = {"categories": [0, 1]}
-            elif col.startswith(("nominal_as_ordinal", "ordinal")) or data[col].dtype == "object":
-                bounds[col] = {"categories": data[col].unique().tolist()}
-            elif data[col].dtype.name == "category" or col.startswith(("nominal_passthrough", "passthrough_extra")):
-                bounds[col] = {"categories": data[col].cat.categories.tolist()}
-            elif data[col].dtype.name == "bool":
+            col_dtype = data[col].dtype
+
+            if col.startswith(TransformType.MINMAX):
+                assert data[col].min() >= 0 and data[col].max() <= 1, f"Column {col} is not in [0, 1] range."
+                bounds[col] = {"min": 0.0, "max": 1.0} # Explicitly float
+                data[col] = data[col].astype(float)
+            elif col.startswith(TransformType.ONEHOT) or col_dtype.name == "bool":
+                assert data[col].nunique() == 2, f"Column {col} is not binary."
                 bounds[col] = {"categories": [False, True]}
+                data[col] = data[col].astype("bool")
+            elif col.startswith(CATEGORICAL_PREFIXES) or col_dtype.name in ("category", "object"):
+                data[col] = data[col].astype("category")
+                categories = data[col].cat.categories.tolist()
+                bounds[col] = {"categories": categories}
+
+            elif pd.api.types.is_numeric_dtype(col_dtype): # Catch remaining numeric types
+                col_min, col_max = data[col].min(), data[col].max()
+                assert col_min < col_max, f"Column {col} has no range (min={col_min}, max={col_max})."
+                bounds[col] = {"min": col_min, "max": col_max}
+                if col_dtype != "float":
+                    data[col] = data[col].astype(float)
             else:
-                bounds[col] = {"min": data[col].min(), "max": data[col].max()}
-        return bounds
+                # Handle unexpected column types/prefixes if necessary
+                msg = f"Unhandled column type or prefix for column '{col}' (dtype: {col_dtype})"
+                raise TypeError(msg)
+
+        return data, bounds
 
     def fit_model(self, data: pd.DataFrame):
-        model = self.get_model_instance(bounds=self.get_bounds(data))
+        data, bounds = self.get_bounds(data)
+
+        model = self.get_model_instance()
+        model.bounds = bounds
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")

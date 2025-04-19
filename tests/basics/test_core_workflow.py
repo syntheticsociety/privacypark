@@ -125,7 +125,7 @@ async def test_run_workflow_no_ui(mock_run_modules, mock_ray_init):
 
     # Assertions
     mock_ray_init.assert_called_once()
-    mock_run_modules.assert_called_once_with(cfg, None)
+    mock_run_modules.assert_called_once_with(cfg, ui=None)
 
 
 @pytest.mark.asyncio
