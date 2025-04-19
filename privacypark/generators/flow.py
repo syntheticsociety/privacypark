@@ -54,7 +54,7 @@ async def generate_sample(
     try:
         # Generation and inverse transformation
         if np_version_mismatch:
-            log.warning("Encountered numpy version mismatch. Using CSV serialization as a fallback.")
+            log.info("Encountered numpy version mismatch. Using CSV serialization as a fallback.")
             # Serialize DataFrame to CSV in memory
             csv_buffer = io.StringIO()
             data.to_csv(csv_buffer, index=False)
