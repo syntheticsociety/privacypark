@@ -28,7 +28,7 @@ class PreprocessingConfig:
     continuous_binning: int = 32
 
 
-def validate_features_keys(instance, _, value):
+def validate_features_keys(instance: "DomainConfig", _, value) -> None:
     """Validate that all keys in features_categories exist in features."""
     missing_keys = set(value) - set(instance.features)
     if missing_keys:
@@ -36,7 +36,8 @@ def validate_features_keys(instance, _, value):
         raise ValueError(msg)
 
 
-def validate_ordinal_categories(instance, _, value):
+def validate_ordinal_categories(instance: "DomainConfig", _, value) -> None:
+    """Validate that all ordinal features have categories defined."""
     missing_ordinal_cats = [
         col for col in instance.features if instance.features[col] == FeatureType.ordinal and col not in value
     ]
@@ -53,31 +54,31 @@ def validate_ordinal_categories(instance, _, value):
 
 @define
 class DomainConfig:
-    """
-    Configuration for a domain, including:
-        - features: Maps column names to feature types
-        - features_categories: Maps ordinal columns to their ordered categories
-        - preprocessing: Configuration options including:
-            - missing_ordinal_categories: "warn", "ignore", "error" (default: "ignore")
-            - missing_ordinal_categories_in_data: "warn", "ignore", "error" (default: "error")
-            - continuous_binning: Number of bins for continuous features (default: 32)
+    """Configuration for a domain.
+
+    Including:
+    - features: Maps column names to feature types
+    - features_categories: Maps ordinal columns to their ordered categories
+    - preprocessing: Configuration options including:
+        - missing_ordinal_categories: "warn", "ignore", "error" (default: "ignore")
+        - missing_ordinal_categories_in_data: "warn", "ignore", "error" (default: "error")
+        - continuous_binning: Number of bins for continuous features (default: 32)
     """
 
     features: dict[str, FeatureType]
     features_categories: dict[str, list[str]] | None = field(
-        default=Factory(dict), validator=[validate_features_keys, validate_ordinal_categories]
+        default=Factory(dict), validator=[validate_features_keys, validate_ordinal_categories],
     )
     preprocessing: PreprocessingConfig = Factory(PreprocessingConfig)
 
     @classmethod
-    def from_json_string(cls, string):
+    def from_json_string(cls, string: str) -> "DomainConfig":
+        """Load a DomainConfig from a JSON string."""
         converter = make_converter()
         return converter.loads(string, cls)
 
     def validate_dataset(self, df: pd.DataFrame) -> None:
-        """
-        Check that the columns in the DataFrame match the features in the domain configuration.
-        """
+        """Check that the columns in the DataFrame match the features in the domain configuration."""
         df_columns = set(df.columns)
         domain_columns = set(self.features.keys())
         if df_columns != domain_columns:

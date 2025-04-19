@@ -1,22 +1,27 @@
-"""Workflow execution engine for privacypark"""
+"""Workflow execution engine for privacypark."""
 
 import asyncio
 import importlib
 import logging
+import typing
 
 import ray
+from rich.logging import RichHandler
 
 from privacypark import utils
 from privacypark.datatypes import WorkflowConfig
+
+
+if typing.TYPE_CHECKING:
+    from privacypark.ui.textual import TextualUI
 
 
 # Configure logging
 log = logging.getLogger(__name__)
 
 
-async def run_modules(cfg: WorkflowConfig, ui=None):
-    """Run workflow modules"""
-
+async def run_modules(cfg: WorkflowConfig, ui: "TextualUI|None"=None) -> None:
+    """Run workflow modules."""
     seed = cfg.settings.seed
     if seed:
         log.info("Using random seed: %s", seed)
@@ -38,10 +43,42 @@ async def run_modules(cfg: WorkflowConfig, ui=None):
         log.info("Finished module %s", modpath)
 
 
-async def run_workflow(cfg: WorkflowConfig, *, no_rich_ui=False, ray_dashboard=False, verbose=0):
-    # Configure logging
-    from rich.logging import RichHandler
+def setup_logging(log_level: int) -> None:
+    logging.basicConfig(level=log_level, format="%(message)s", datefmt="[%X]", handlers=[RichHandler()])
+    ray_logger = logging.getLogger("ray")
+    ray_logger.setLevel(log_level)
+    for handler in ray_logger.handlers:
+        ray_logger.removeHandler(handler)
+    ray_logger.addHandler(RichHandler())
 
+
+def setup_logging_textual(log_level: int) -> None:
+    logging.basicConfig(
+        level=log_level,
+        format="%(message)s",
+        datefmt="[%X]",
+        handlers=[RichHandler(rich_tracebacks=False, markup=True, tracebacks_word_wrap=False, enable_link_path=False)],
+    )
+    log_ray = logging.getLogger("ray")
+    for handler in log_ray.handlers:
+        log_ray.removeHandler(handler)
+    handler = RichHandler(level=log_level, rich_tracebacks=False, markup=True, tracebacks_word_wrap=False, enable_link_path=False)
+    handler.setFormatter(logging.Formatter("%(message)s", datefmt="[%X]"))
+    log_ray.addHandler(handler)
+
+    # Disable debug logging for ray.dashboard:
+    logging.getLogger("ray.dashboard").setLevel(logging.WARNING)
+    logging.getLogger("requests").setLevel(logging.WARNING)
+    logging.getLogger("urllib3").setLevel(logging.WARNING)
+
+
+async def run_workflow(cfg: WorkflowConfig,
+    *,
+    no_rich_ui: bool = False,
+    ray_dashboard: bool = False,
+    verbose: int = 0,
+) -> None:
+    """Run a PrivacyPark workflow defined in a YAML configuration file."""
     log_level = logging.INFO if verbose == 1 else logging.DEBUG if verbose >= 2 else logging.WARNING
 
     ray.init(
@@ -55,44 +92,17 @@ async def run_workflow(cfg: WorkflowConfig, *, no_rich_ui=False, ray_dashboard=F
     )
 
     if no_rich_ui:
-        logging.basicConfig(level=log_level, format="%(message)s", datefmt="[%X]", handlers=[RichHandler()])
-        ray_logger = logging.getLogger("ray")
-        ray_logger.setLevel(log_level)
-        for handler in ray_logger.handlers:
-            ray_logger.removeHandler(handler)
-        ray_logger.addHandler(RichHandler())
-
-        ui = None
-        await run_modules(cfg, ui)
+        setup_logging(verbose)
+        await run_modules(cfg, ui=None)
         return
 
     # Initialize UI first if enabled to provide a user interface for monitoring the workflow progress
     from privacypark.ui.textual import TextualUI
 
-    async def callback():
+    async def callback() -> None:
         await asyncio.sleep(0.5)
         await run_modules(cfg, ui)
 
     ui = TextualUI(callback)
-
-    logging.basicConfig(
-        level=log_level,
-        format="%(message)s",
-        datefmt="[%X]",
-        handlers=[RichHandler(rich_tracebacks=False, markup=True, tracebacks_word_wrap=False, enable_link_path=False)],
-    )
-    log_ray = logging.getLogger("ray")
-    # Remove all handles and replace with RichHandler
-    for handler in log_ray.handlers:
-        log_ray.removeHandler(handler)
-    log_ray.addHandler(
-        RichHandler(rich_tracebacks=False, markup=True, tracebacks_word_wrap=False, enable_link_path=False)
-    )
-    log_ray.handlers[0].setFormatter(logging.Formatter("%(message)s", datefmt="[%X]"))
-
-    # Disable debug logging for ray.dashboard:
-    logging.getLogger("ray.dashboard").setLevel(logging.WARNING)
-    logging.getLogger("requests").setLevel(logging.WARNING)
-    logging.getLogger("urllib3").setLevel(logging.WARNING)
-
+    setup_logging_textual(log_level)
     await ui.run_async()

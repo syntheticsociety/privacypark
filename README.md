@@ -194,7 +194,7 @@ PrivacyPark follows a modular architecture:
   ```bash
   pixi run -e [ENVIRONMENT NAME] python -c "import torch; print(torch.cuda.is_available())"
   ```
-- **PyKeOps:** If you encounter compilation issues with PyKeOps using synthcity (including in the logs), try running the following commands to compile PyKeOps kernels for all your CUDA devices:
+- **PyKeOps:** If you encounter compilation issues with PyKeOps using synthcity (including in the logs), ensure you have `nvidia-cuda-toolkit` installed and try running the following commands to compile PyKeOps kernels for all your CUDA devices:
   ```bash
   pixi synthcity-compile-pykeops
   pixi synthcity-test-pykeops
