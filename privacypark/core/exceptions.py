@@ -14,20 +14,20 @@ class RegistryError(PrivacyParkError):
 class ModelClassFormatError(PrivacyParkError):
     """Error when a model class is not formatted correctly."""
 
-    def __init__(self, model_class):
+    def __init__(self, model_class: str) -> None:
         super().__init__(f"Model name must be in the format 'provider:model', but received: {model_class}")
 
 class ModelNotFoundError(PrivacyParkError):
     """Error when a requested model is not found."""
 
-    def __init__(self, model_name):
+    def __init__(self, model_name: str):
         super().__init__(f"Model not found: {model_name}")
 
 
 class ProviderNotFoundError(PrivacyParkError):
     """Error when a requested provider is not found."""
 
-    def __init__(self, provider_name, available_providers=None):
+    def __init__(self, provider_name: str, available_providers: list[str] | None=None):
         message = f"Provider not found: {provider_name}"
         if available_providers:
             message += f". Available providers: {', '.join(available_providers)}"
