@@ -12,6 +12,25 @@ from privacypark.datatypes import DomainConfig
 log = logging.getLogger(__name__)
 
 
+# Define structured column naming conventions
+class ColumnType:
+    CONTINUOUS = "continuous"
+    CATEGORICAL = "categorical"
+    NOMINAL = "nominal"
+    ORDINAL = "ordinal"
+    PASSTHROUGH = "passthrough"
+
+
+class TransformType:
+    MINMAX = "minmax"
+    KBIN = "kbin"
+    ONEHOT = "nominal_onehot"
+    ORDINAL = "ordinal"
+    NOMINAL_AS_ORDINAL = "nominal_as_ordinal"
+    PASSTHROUGH = "passthrough"
+    PASSTHROUGH_EXTRA = "passthrough_extra"
+
+
 def make_preprocessor_from_domain_config(
     domain_conf: DomainConfig, nominal_encoder: str, continuous_encoder: str
 ) -> ColumnTransformer:
@@ -44,12 +63,10 @@ def make_preprocessor_from_domain_config(
     continuous_cols = [col for col, feat in domain_conf.features.items() if feat == "continuous"]
     if continuous_cols:
         if continuous_encoder == "minmax":
-            transformers.append(("minmax", MinMaxScaler(), continuous_cols))
+            transformers.append((TransformType.MINMAX, MinMaxScaler(), continuous_cols))
         else:  # continuous_encoder == "kbin"
             n_bins = domain_conf.preprocessing.continuous_binning
-            transformers.append(
-                ("kbin", KBinsDiscretizer(n_bins=n_bins, encode="ordinal", strategy="uniform"), continuous_cols)
-            )
+            transformers.append((TransformType.KBIN, KBinsDiscretizer(n_bins=n_bins, encode="ordinal", strategy="uniform"), continuous_cols))
 
     def add_ordinal_transformers(transformer_name, columns, features_order):
         manual_ordinal_cols = [col for col in columns if col in features_order]
@@ -69,25 +86,25 @@ def make_preprocessor_from_domain_config(
 
     # Ordinal columns
     ordinal_cols = [col for col, feat in domain_conf.features.items() if feat == "ordinal"]
-    add_ordinal_transformers("ordinal", ordinal_cols, domain_conf.features_categories)
+    add_ordinal_transformers(TransformType.ORDINAL, ordinal_cols, domain_conf.features_categories)
 
     # Nominal columns
     nominal_cols = [col for col, feat in domain_conf.features.items() if feat == "nominal"]
     if nominal_cols:
         if nominal_encoder == "OneHotEncoder":
             encoder_nominal = OneHotEncoder(dtype=int, drop="first", handle_unknown="ignore", sparse_output=False)
-            transformers.append(("nominal_onehot", encoder_nominal, nominal_cols))
+            transformers.append((TransformType.ONEHOT, encoder_nominal, nominal_cols))
         elif nominal_encoder == "OrdinalEncoder":
-            add_ordinal_transformers("nominal_as_ordinal", nominal_cols, domain_conf.features_categories)
+            add_ordinal_transformers(TransformType.NOMINAL_AS_ORDINAL, nominal_cols, domain_conf.features_categories)
         else:  # passthrough
-            transformers.append(("nominal_passthrough", "passthrough", nominal_cols))
+            transformers.append((TransformType.PASSTHROUGH, "passthrough", nominal_cols))
 
     # Ensure any column not caught by continuous, ordinal, or nominal goes through a passthrough.
     processed_cols = set(continuous_cols) | set(ordinal_cols) | set(nominal_cols)
     all_cols = list(domain_conf.features.keys())
     leftover_cols = [col for col in all_cols if col not in processed_cols]
     if leftover_cols:
-        transformers.append(("passthrough_extra", "passthrough", leftover_cols))
+        transformers.append((TransformType.PASSTHROUGH_EXTRA, "passthrough", leftover_cols))
 
     # When all columns are explicitly handled, set remainder to "drop"
     preprocessor = ColumnTransformer(transformers, remainder="drop")
@@ -187,17 +204,8 @@ def inverse_transform_columns(
     return inv_cols
 
 
-CONTINUOUS_PREFIXES = ("minmax__",)
-
-CATEGORICAL_PREFIXES = (
-    "kbin__",
-    "nominal_onehot__",
-    "ordinal_manual__",
-    "ordinal_auto__",
-    "nominal_as_ordinal_manual__",
-    "nominal_as_ordinal_auto__",
-    "nominal_passthrough__",
-)
+CONTINUOUS_PREFIXES = (TransformType.MINMAX, )
+CATEGORICAL_PREFIXES = (TransformType.KBIN, TransformType.ONEHOT, TransformType.ORDINAL, TransformType.NOMINAL_AS_ORDINAL)
 
 
 def identify_column_types(df: pd.DataFrame) -> tuple[list[str], list[str]]:
@@ -221,8 +229,7 @@ def identify_column_types(df: pd.DataFrame) -> tuple[list[str], list[str]]:
             categorical_cols.append(col)
             continue
 
-        # Check for extra columns using dtype
-        if not col.startswith("passthrough_extra__"):
+        if not col.startswith((TransformType.PASSTHROUGH, TransformType.PASSTHROUGH_EXTRA)):
             log.warning("Column %s does not start with any known prefix. It may not be processed correctly.", col)
 
         # Use dtype as fallback

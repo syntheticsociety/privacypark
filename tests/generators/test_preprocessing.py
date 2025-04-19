@@ -64,19 +64,20 @@ def update_config(config, **kwargs):
     """Helper function to update domain config with new values."""
     # Create a new DomainConfig using the from_json_string method
     import json
+
     from cattrs.preconf.json import make_converter
-    
+
     # Convert the existing config to a dict
     converter = make_converter()
     config_dict = converter.unstructure(config)
-    
+
     # Update the dict with new values
     for key, value in kwargs.items():
         if key in config_dict:
             config_dict[key].update(value)
         else:
             config_dict[key] = value
-    
+
     # Convert back to json and create a new DomainConfig
     config_json = json.dumps(config_dict)
     return DomainConfig.from_json_string(config_json)
@@ -115,7 +116,7 @@ def test_mixed_features_preprocessor(mixed_data_config, mixed_data_df, nominal_e
 ])
 def test_invalid_preprocessor_config(invalid_config):
     """Test that invalid configurations raise exceptions."""
-    with pytest.raises((ValueError, KeyError, TypeError, AttributeError)):  # noqa: PT012
+    with pytest.raises((ValueError, KeyError, TypeError, AttributeError)):
         conf = DomainConfig.model_validate(invalid_config) if isinstance(invalid_config, dict) else invalid_config
         make_preprocessor_from_domain_config(conf, "OneHotEncoder", "minmax")
 
@@ -152,9 +153,9 @@ def test_dtype_preservation(mixed_data_config, mixed_data_df):
 
     for col in transformed_df.columns:
         if col.startswith(("nominal", "ordinal")):
-            assert transformed_df[col].dtype == int
+            assert transformed_df[col].dtype == int, f"Column {col} should be int, but got {transformed_df[col].dtype}"
         else:
-            assert transformed_df[col].dtype == np.float64
+            assert transformed_df[col].dtype == np.float64, f"Column {col} should be float64, but got {transformed_df[col].dtype}"
 
 @pytest.mark.parametrize("n_categories", [2, 10, 100])
 def test_large_category_sets(n_categories, base_config):
@@ -325,21 +326,21 @@ def test_identify_column_types_by_prefix():
         "no_prefix_int": [1, 2, 3],
         "no_prefix_str": ["x", "y", "z"]
     })
-    
+
     # Call the function
     continuous_cols, categorical_cols = identify_column_types(test_df)
-    
+
     # Verify results
     assert "minmax__numeric" in continuous_cols
     assert "nominal_onehot__cat1" in categorical_cols
     assert "ordinal_manual__cat2" in categorical_cols
     assert "nominal_passthrough__cat3" in categorical_cols
-    
+
     # Check type-based identification
     assert "no_prefix_float" in continuous_cols
     assert "no_prefix_int" in categorical_cols
     assert "no_prefix_str" in categorical_cols
-    
+
     # Verify no duplicates or missing columns
     all_identified = set(continuous_cols) | set(categorical_cols)
     assert len(all_identified) == test_df.shape[1]
@@ -352,16 +353,16 @@ def test_identify_column_types_mixed_types():
         "float_with_nan": [0.1, np.nan, 0.3],
         "passthrough_extra__mixed": ["a", "b", "c"]
     })
-    
+
     # Call the function
     continuous_cols, categorical_cols = identify_column_types(test_df)
-    
+
     # Verify results - bool should be categorical
     assert "bool_col" in categorical_cols
-    
+
     # Float with NaN should be continuous
     assert "float_with_nan" in continuous_cols
-    
+
     # passthrough_extra should be identified by its type (string = categorical)
     assert "passthrough_extra__mixed" in categorical_cols
 
@@ -382,14 +383,14 @@ def test_identify_column_types_consistency():
         "int_col": [1, 2, 3],
         "str_col": ["x", "y", "z"]
     })
-    
+
     # Get results from unified function
     continuous_unified, categorical_unified = identify_column_types(test_df)
-    
+
     # Get results from individual functions
     continuous_individual = identify_continuous(test_df)
     categorical_individual = identify_categorical(test_df)
-    
+
     # Verify consistency
     assert set(continuous_unified) == set(continuous_individual)
     assert set(categorical_unified) == set(categorical_individual)
@@ -405,11 +406,11 @@ def test_identify_column_types_all_prefixes(prefixes, expected_type):
     for prefix in prefixes:
         col_name = f"{prefix}test"
         test_data[col_name] = [1, 2, 3]  # Content doesn't matter for prefix tests
-    
+
     test_df = pd.DataFrame(test_data)
-    
+
     continuous_cols, categorical_cols = identify_column_types(test_df)
-    
+
     if expected_type == "continuous":
         # All columns should be in continuous_cols
         assert set(test_df.columns) == set(continuous_cols)
