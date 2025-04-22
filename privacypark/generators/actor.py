@@ -568,13 +568,18 @@ class TabPFNActor(AbstractActor):
         device = "cuda" if torch.cuda.is_available() else "cpu"
         self._log_info("Instantiating TabPFN with torch using %s", device)
 
-        clf = TabPFNClassifier(n_estimators=3, device=device)
-        reg = TabPFNRegressor(n_estimators=3, device=device)
+        clf = TabPFNClassifier(n_estimators=3, device=device, ignore_pretraining_limits=False)
+        reg = TabPFNRegressor(n_estimators=3, device=device, ignore_pretraining_limits=False)
         model_cls = self._get_model_cls(self._model_name)
         return model_cls(tabpfn_clf=clf, tabpfn_reg=reg)
 
     def fit_model(self, data: pd.DataFrame) -> tuple:
         import torch
+
+        # Subsample to pretraining limit
+        if data.shape[0] > 10000:
+            self._log_info("Subsampling data from %i to 10,000 rows", data.shape[0])
+            data = data.sample(n=10000, replace=False)
 
         self._log_info(
             "Training %s with %i samples of %i features", self.get_class_name(), data.shape[0], data.shape[1]
