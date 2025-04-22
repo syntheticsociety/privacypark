@@ -111,10 +111,9 @@ class PrivacyEstimator:
 
         return bb_en_auc, emp_eps_approxdp_en
 
-    @checkpoint(track="output_rep")
+    @checkpoint(absolute_path="{output_rep}.chk")
     def rep(self, output_rep: Path):
         bb_en_auc, emp_eps_approxdp_en = self.estimate_eps()
-
         output_rep.write_text(json.dumps({"blackbox_auc": bb_en_auc, "emp_eps_approxdp": emp_eps_approxdp_en}))
 
 
@@ -126,7 +125,7 @@ class PrivacyEstimatorFlow:
         self.orig_count = self.modcfg.orig_count
         self.synth_count = self.modcfg.synth_count
 
-    @checkpoint(track="vuln_records_path")
+    @checkpoint(absolute_path="{vuln_records_path}.chk")
     @deterministic
     def select_records(self, orig_df, vuln_records_path):
         if vuln_records_path.exists():

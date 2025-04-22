@@ -4,7 +4,7 @@ from pathlib import Path
 from privacypark.datatypes import WorkflowConfig
 from privacypark.generators import GeneratorFlow
 from privacypark.modules.base.module import AbstractModule
-from privacypark.utils import checkpoint_new, deterministic, load_df
+from privacypark.utils import checkpoint, deterministic, load_df
 
 
 log = logging.getLogger(__name__)
@@ -51,9 +51,9 @@ class EvaluationFlow(AbstractModule):
             msg = "Cannot create a symlink and sample the dataset at the same time."
             raise ValueError(msg)
 
+    @checkpoint(relative_path="rep={rep}/.symlinks.chk")
     @deterministic
-    @checkpoint_new(relative_path="rep={rep}/.symlinks.chk")
-    async def prepare_original(self, *, rep: int):
+    async def prepare_original(self, rep: int):
         output_dir = self.output_path / f"rep={rep}"
         output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -67,7 +67,7 @@ class EvaluationFlow(AbstractModule):
             domain_target = make_sample_path(output_dir, domain_path)
             create_symlink(domain_path, domain_target.with_suffix(".json"))
 
-    @checkpoint_new(absolute_path="{sample_file}.chk")
+    @checkpoint(absolute_path="{sample_file}.chk")
     async def prepare_single(self, df_path, sample_file) -> None:
         self.logger.debug("Preparing %s (symlink=%s, count=%s)", df_path, self.symlink_original, self.original_count)
 

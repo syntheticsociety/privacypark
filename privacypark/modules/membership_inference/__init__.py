@@ -16,7 +16,7 @@ from privacypark.modules.membership_inference.utils import (
     get_histogram_domain,
     select_vulnerable_records,
 )
-from privacypark.utils import deterministic, load_df, persist_checkpoint
+from privacypark.utils import deterministic, load_df, checkpoint
 
 
 log = logging.getLogger(__name__)
@@ -115,7 +115,7 @@ class MIAFlow(AbstractModule):
             self.orig_df.loc[list(non_target_indices)].reset_index(drop=True),
         )
 
-    @persist_checkpoint(path="generator={gen_config.name}/rep={rep}.pkl")
+    @checkpoint(relative_path="generator={gen_config.name}/rep={rep}.pkl")
     @deterministic
     async def run_repetition(self, rep, target_df, remaining_df, gen_config):
         # Create "out" version by replacing target record with random record
@@ -144,7 +144,7 @@ class MIAFlow(AbstractModule):
 
         return {"rep": rep, "features_in": features_in, "features_out": features_out}
 
-    @persist_checkpoint(path="generator={gen_config.name}/mia_results.json")
+    @checkpoint(relative_path="generator={gen_config.name}/mia_results.json")
     async def run_for_generator(self, gen_config, target_df, remaining_df):
         futures = [self.run_repetition(rep, target_df, remaining_df, gen_config) for rep in range(self.cfg_mia.reps)]
 
@@ -156,7 +156,7 @@ class MIAFlow(AbstractModule):
         metrics = evaluate_attack(X, y, self.classifier_config, random_state=self.rng.integers(0, 2**32))
         return {"generator": gen_config.name, **metrics}
 
-    @persist_checkpoint(path="mia_results.json")
+    @checkpoint(relative_path="mia_results.json")
     async def run(self):
         # Find target record
         target_record_idx = self.find_vulnerable_record()

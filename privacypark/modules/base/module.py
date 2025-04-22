@@ -46,7 +46,7 @@ class AbstractModule(ABC):
         else:
             self.logger.info("Module %s: %s %d/%d", self.name, task, progress, total)
 
-    async def _collect_futures_with_progress(self, futures, task_name) -> None|list:
+    async def _collect_futures_with_progress(self, futures, task_name) -> None | list:
         results = []
         await self.update_task(task_name, 0, len(futures))
         for i, future in enumerate(asyncio.as_completed(futures)):

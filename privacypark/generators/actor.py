@@ -5,13 +5,13 @@ import os
 from pathlib import Path
 import sys
 import typing
+from typing import Protocol
 import warnings
 
 from filelock import FileLock
 import numpy as np
 import pandas as pd
 import ray
-from torch import tensor
 
 from privacypark.core.exceptions import ModelNotFoundError
 from privacypark.generators.preprocessing import identify_categorical, identify_continuous
@@ -22,25 +22,37 @@ if typing.TYPE_CHECKING:
     from privacypark.vendors.ctab_gan_plus_dp import CTABGANSynthesizer
 
 
+class ModelProtocol(Protocol):
+    """Protocol for model classes used in the actors."""
+
+    def fit(self, data: pd.DataFrame) -> "ModelProtocol":
+        ...
+    def sample(self, count: int, **kwargs) -> pd.DataFrame:
+        ...
+
+
 class AbstractActor:
-    """
-    Extensible class for generating synthetic data using any model.
-    """
+    """Extensible class for generating synthetic data using any model."""
 
     MODEL_PARAMS: typing.ClassVar = {}
     FIT_PARAMS: typing.ClassVar = {}
     GEN_PARAMS: typing.ClassVar = {}
 
-    def __init__(self, model_name: str, model_params=None, fit_params=None, gen_params=None):
+    def __init__(self,
+                 model_name: str,
+                 model_params: dict | None=None,
+                 fit_params: dict | None=None,
+                 gen_params: dict | None=None,
+                 ) -> None:
         self._model_name = model_name
         self._model_params = {**self.MODEL_PARAMS, **(model_params or {})}
         self._fit_params = {**self.FIT_PARAMS, **(fit_params or {})}
         self._gen_params = {**self.GEN_PARAMS, **(gen_params or {})}
 
-    def get_numpy_version(self):
+    def get_numpy_version(self) -> str:
         return np.__version__
 
-    def _log(self, level, *args, **kwargs):
+    def _log(self, level, *args, **kwargs) -> None:
         logger = logging.getLogger(__name__)
         prefix = f"[{self.get_class_name()}]"
         if args:
@@ -50,48 +62,39 @@ class AbstractActor:
             new_args = (prefix,)
         logger.log(level, *new_args, **kwargs)
 
-    def _log_debug(self, *args, **kwargs):
+    def _log_debug(self, *args, **kwargs) -> None:
         self._log(logging.DEBUG, *args, **kwargs)
 
-    def _log_info(self, *args, **kwargs):
+    def _log_info(self, *args, **kwargs) -> None:
         self._log(logging.INFO, *args, **kwargs)
 
-    def _log_warning(self, *args, **kwargs):
+    def _log_warning(self, *args, **kwargs) -> None:
         self._log(logging.WARNING, *args, **kwargs)
 
     @abstractmethod
-    def _get_model_cls(self, model_name: str):
+    def _get_model_cls(self, model_name: str) -> type[ModelProtocol]:
         pass
 
-    def get_class_name(self):
+    def get_class_name(self) -> str:
         return self.__class__.__name__
 
-    def get_model_instance(self, **kwargs):
+    def get_model_instance(self, **kwargs: dict) -> ModelProtocol:
         model_cls = self._get_model_cls(self._model_name)
-        p = self._model_params.copy()
-        p.update(kwargs)
+        self._log_debug("Creating model instance with parameters %s and %s", self._model_params, kwargs)
+        return model_cls(**self._model_params, **kwargs)
 
-        self._log_debug("Creating model instance with parameters %s", p)
-        return model_cls(**self._model_params)
-
-    def fit_model(self, data: pd.DataFrame):
+    def fit_model(self, data: pd.DataFrame) -> ModelProtocol:
         self._log_debug("Fitting model with data shape %s and parameters %s", data.shape, self._fit_params)
         model = self.get_model_instance()
         model.fit(data, **self._fit_params)
         return model
 
-    @deterministic
-    def generate_data(self, model, count: int):
+    def generate_data(self, model: ModelProtocol, count: int) -> pd.DataFrame:
         self._log_debug("Generating %d samples with parameters %s", count, self._gen_params)
         return model.sample(count, **self._gen_params)
 
-    def fit_and_generate(
-        self,
-        data: Path | pd.DataFrame,
-        count: int | None = None,
-        output_file_path: (str | Path | None) = None,
-        _random_seed_offset: int = 0,
-    ) -> pd.DataFrame | None:
+    @deterministic
+    def fit_and_generate(self, data: Path | pd.DataFrame, count: int | None = None) -> pd.DataFrame:
         if isinstance(data, Path):
             data = pd.read_csv(data)
 
@@ -99,11 +102,7 @@ class AbstractActor:
             count = data.shape[0]
 
         model = self.fit_model(data)
-        synth_df = self.generate_data(model, count)
-
-        if output_file_path is not None:
-            return synth_df.to_csv(output_file_path, index=False)
-        return synth_df
+        return self.generate_data(model, count)
 
     def fit_and_generate_safe(self, data: pd.DataFrame, count: int, _random_seed_offset: int = 0) -> ray.ObjectRef:
         """Failsafe method that uses in-memory DataFrames as input and output."""
@@ -128,7 +127,7 @@ class AbstractActor:
 class BuiltinActor(AbstractActor):
     """A Ray actor for generating synthetic data using baseline models."""
 
-    def _get_model_cls(self, model_name):
+    def _get_model_cls(self, model_name: str) -> type:
         from .builtin.models import HeadModel, IndHistModel, ResampleModel
 
         all_models = {
@@ -145,18 +144,18 @@ class BuiltinActor(AbstractActor):
 
 @ray.remote(num_cpus=1)
 class SDVActor(AbstractActor):
-    """A Ray actor for generating synthetic data using SDV (version 1.13)."""
+    """A Ray actor for generating synthetic data using SDV."""
 
-    def __init__(self, model_name, model_params=None, fit_params=None, gen_params=None):
+    def __init__(self, model_name, model_params=None, fit_params=None, gen_params=None) -> None:
         super().__init__(model_name, model_params, fit_params, gen_params)
         self._gen_params["output_file_path"] = "disable"
 
-    def _get_model_cls(self, model_name):
+    def _get_model_cls(self, model_name) -> ModelProtocol:
         import sdv.single_table
 
         return getattr(sdv.single_table, model_name)
 
-    def fit_model(self, data: pd.DataFrame):
+    def fit_model(self, data: pd.DataFrame) -> ModelProtocol:
         from sdv.metadata import SingleTableMetadata
 
         metadata = SingleTableMetadata()
@@ -181,16 +180,20 @@ class SynthCityActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
         from synthcity.plugins import Plugins
 
-        return Plugins().get_class(model_name)
-
-    def get_model_instance(self):
-        from synthcity.plugins import Plugins
-
-        return Plugins().get(self._model_name, **self._model_params)
+        return Plugins().get_type(model_name)
 
     def generate_data(self, model, count: int):
         self._log_debug("[%s] Generating %d samples with parameters %s", self.get_class_name(), count, self._gen_params)
-        return model.generate(count, **self._gen_params).dataframe()
+        df = model.generate(count, **self._gen_params).dataframe()
+
+        if df.shape[0] == 0:
+            msg = f"Generated DataFrame is empty but expected {count} rows."
+            raise ValueError(msg)
+
+        if df.shape[0] != count:
+            msg = f"Generated DataFrame has {df.shape[0]} rows, but expected {count}."
+            self._log_warning(msg)
+        return df
 
 
 @ray.remote(num_cpus=1)
@@ -205,24 +208,52 @@ class DPartActor(AbstractActor):
         return models[model_name]
 
     def get_bounds(self, data: pd.DataFrame):
+        """
+        Determines bounds for each column based on naming convention and dtype,
+        and potentially converts column dtypes.
+
+        Returns:
+            tuple[pd.DataFrame, dict]: The (potentially modified) DataFrame and the bounds dictionary.
+        """
+        from privacypark.generators.preprocessing import CATEGORICAL_PREFIXES, TransformType
+
         bounds = {}
+        data = data.copy()
+
         for col in data.columns:
-            if col.startswith("minmax"):
-                bounds[col] = {"min": 0, "max": 1}  # MinMaxScaler default range
-            elif col.startswith("nominal_onehot"):
-                bounds[col] = {"categories": [0, 1]}
-            elif col.startswith(("nominal_as_ordinal", "ordinal")) or data[col].dtype == "object":
-                bounds[col] = {"categories": data[col].unique().tolist()}
-            elif data[col].dtype.name == "category" or col.startswith(("nominal_passthrough", "passthrough_extra")):
-                bounds[col] = {"categories": data[col].cat.categories.tolist()}
-            elif data[col].dtype.name == "bool":
+            col_dtype = data[col].dtype
+
+            if col.startswith(TransformType.MINMAX):
+                assert data[col].min() >= 0 and data[col].max() <= 1, f"Column {col} is not in [0, 1] range."
+                bounds[col] = {"min": 0.0, "max": 1.0} # Explicitly float
+                data[col] = data[col].astype(float)
+            elif col.startswith(TransformType.ONEHOT) or col_dtype.name == "bool":
+                assert data[col].nunique() == 2, f"Column {col} is not binary."
                 bounds[col] = {"categories": [False, True]}
+                data[col] = data[col].astype("bool")
+            elif col.startswith(CATEGORICAL_PREFIXES) or col_dtype.name in ("category", "object"):
+                data[col] = data[col].astype("category")
+                categories = data[col].cat.categories.tolist()
+                bounds[col] = {"categories": categories}
+
+            elif pd.api.types.is_numeric_dtype(col_dtype): # Catch remaining numeric types
+                col_min, col_max = data[col].min(), data[col].max()
+                assert col_min < col_max, f"Column {col} has no range (min={col_min}, max={col_max})."
+                bounds[col] = {"min": col_min, "max": col_max}
+                if col_dtype != "float":
+                    data[col] = data[col].astype(float)
             else:
-                bounds[col] = {"min": data[col].min(), "max": data[col].max()}
-        return bounds
+                # Handle unexpected column types/prefixes if necessary
+                msg = f"Unhandled column type or prefix for column '{col}' (dtype: {col_dtype})"
+                raise TypeError(msg)
+
+        return data, bounds
 
     def fit_model(self, data: pd.DataFrame):
-        model = self.get_model_instance(bounds=self.get_bounds(data))
+        data, bounds = self.get_bounds(data)
+
+        model = self.get_model_instance()
+        model.bounds = bounds
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -258,7 +289,7 @@ class RAPActor(AbstractActor):
 
 @ray.remote(num_cpus=1, num_gpus=1)
 class CTABGANActor(AbstractActor):
-    def _get_model_cls(self, model_name: str):
+    def _get_model_cls(self, model_name: str) -> type["CTABGANSynthesizer"]:
         from privacypark.vendors.ctab_gan_plus_dp import CTABGANSynthesizer
 
         if model_name != "ctabganplusdp":
@@ -267,7 +298,7 @@ class CTABGANActor(AbstractActor):
         return CTABGANSynthesizer
 
     def compute_sigma(
-        self, model: "CTABGANSynthesizer", data: pd.DataFrame, target_eps: float, target_delta: float, tol=1e-6
+        self, model: "CTABGANSynthesizer", data: pd.DataFrame, target_eps: float, target_delta: float, tol=1e-6,
     ) -> float:
         from scipy.optimize import minimize
 
@@ -323,8 +354,7 @@ class CTABGANActor(AbstractActor):
         mixed_mode_max_ratio: float = 0.5,
         cat_min_unique_threshold: int = 50,
     ) -> dict:
-        """
-        Automatically infer column types for CTABGANSynthesizer's DataTransformer.
+        """Automatically infer column types for CTABGANSynthesizer's DataTransformer.
 
         Returns:
             dict: A dictionary with the following keys:
@@ -332,8 +362,8 @@ class CTABGANActor(AbstractActor):
                 - "mixed": Dictionary mapping column indices to modal values for mixed-type columns.
                 - "general": List of indices for continuous columns requiring simple normalization.
                 - "non_categorical": List of indices for integer columns treated as continuous.
-        """
 
+        """
         categorical = []  # Index of categorical columns
         mixed = {}  # Dict mapping column index to modal values
         general = []  # Index of continuous columns that need simple normalization
@@ -397,7 +427,7 @@ class CTABGANActor(AbstractActor):
             "non_categorical": non_categorical,
         }
 
-    def fit_model(self, data: pd.DataFrame):
+    def fit_model(self, data: pd.DataFrame) -> tuple["CTABGANSynthesizer", list]:
         data = data.infer_objects()  # Convert all columns to their best possible dtypes
         model = self.get_model_instance()
 
@@ -419,7 +449,7 @@ class CTABGANActor(AbstractActor):
 
         return (model, data.columns)
 
-    def generate_data(self, model_columns, count: int):
+    def generate_data(self, model_columns: tuple["CTABGANSynthesizer", list], count: int) -> pd.DataFrame:
         model, columns = model_columns
         arr = model.sample(count)
         return pd.DataFrame(arr, columns=columns)
@@ -582,7 +612,7 @@ class TabPFNActor(AbstractActor):
             data = data.sample(n=10000, replace=False)
 
         self._log_info(
-            "Training %s with %i samples of %i features", self.get_class_name(), data.shape[0], data.shape[1]
+            "Training %s with %i samples of %i features", self.get_class_name(), data.shape[0], data.shape[1],
         )
         model = self.get_model_instance()
 

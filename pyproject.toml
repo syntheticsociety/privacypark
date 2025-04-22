@@ -99,9 +99,10 @@ attrs = "*"
 privacypark = {path = ".", editable = true}
 
 [tool.pixi.feature.feat-synthcity]
-target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "<2024.1"}
-pypi-dependencies = { synthcity = "==0.2.11" }
+target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "<2024.1", cuda-cccl = {version = "12.1.*", channel="nvidia"}, libnvjitlink = {version = "*", channel="nvidia"}}
+pypi-dependencies = { synthcity = "==0.2.11", tsai = "==0.3.9", fastcore = "==1.7.29" }
 [tool.pixi.feature.feat-synthcity.dependencies]
+omegaconf = "*"
 pytorch = {version = "==2.2.2", channel="pytorch"}
 torchvision = {version = "==0.17.2", channel="pytorch"}
 transformers = ">=4.49,<4.50"
@@ -121,7 +122,6 @@ numpy = "==1.22.3"
 pandas = "==1.4.2"
 scikit-learn = "==1.0.2"
 diffprivlib = "==0.5.1"
-omegaconf = ">=2.3.0,<2.4"
 tqdm = ">=4.67.1,<4.68"
 certifi = "*"  # for requests (to remove when dependency is fixed)
 [tool.pixi.feature.feat-dpart]
@@ -183,15 +183,12 @@ exclude = ["privacypark/vendors/"]
 
 select = ["ALL"]
 ignore = [
-    "ANN",  # flake8-annotations
     "EXE",  # flake8-executable
     "TID",  # flake8-tidy-imports
-    "C90",  # mccabe complexity
     "COM",  # flake8-commas
     "ERA",  # do not autoremove commented out code
     "N806", # do not enforce camelCase (for ML variables like X, y)
     "D",    # flake8-docstrings
-    "TRY003", # Exception must not use a string literal, assign to variable first
     "EM101",
     "EM102",
     "T201",
@@ -208,6 +205,10 @@ extend-select = [
     "UP",   # pyupgrade
 ]
 
+[tool.ruff.lint]
+ignore = ["E501", "S101", "D", "PLR0913", "PLR2004", "T201", "N806", "N803", "N802", "N815", "N816", "FBT", "TD002", "TD003", "FIX"]
+select = ["E4", "E7", "E9", "F", "W", "I", "N", "PL", "RUF", "S", "T20", "TRY", "FBT", "TD", "FIX"]
+
 [tool.ruff.lint.extend-per-file-ignores]
 "tests/**/*.py" = [
     # at least this three should be fine in tests:
@@ -219,9 +220,6 @@ extend-select = [
     "S311", # Standard pseudo-random generators are not suitable for cryptographic purposes
     "F811", # redefinition of unused '...'
 ]
-
-[tool.ruff.lint.pydocstyle]
-convention = "numpy"
 
 [tool.ruff.lint.isort]
 force-single-line = false
