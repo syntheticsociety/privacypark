@@ -45,37 +45,23 @@ async def generate_sample(
     generator_config: Generator,
     rep_number: int,
     synth_count: int,
-    timeout_generation: int = 3600,  # 1 hour by default
 ) -> pd.DataFrame:
     # Transform the data into the format expected by the generator
     actor, nominal_encoder, continuous_encoder, np_version_mismatch = await spin_actor(generator_config)
     data, preprocessor = transform_data(sample_df, domain, nominal_encoder, continuous_encoder)
 
-    try:
-        # Generation and inverse transformation
-        if np_version_mismatch:
-            log.info("Encountered numpy version mismatch. Using CSV serialization as a fallback.")
-            # Serialize DataFrame to CSV in memory
-            csv_buffer = io.StringIO()
-            data.to_csv(csv_buffer, index=False)
-            csv_str = csv_buffer.getvalue()
+    # Generation and inverse transformation
+    if np_version_mismatch:
+        log.info("Encountered numpy version mismatch. Using CSV serialization as a fallback.")
+        # Serialize DataFrame to CSV in memory
+        csv_buffer = io.StringIO()
+        data.to_csv(csv_buffer, index=False)
+        csv_str = csv_buffer.getvalue()
 
-            # Add timeout to prevent hanging if actor becomes unresponsive
-            encoded_data_str = await asyncio.wait_for(
-                actor.fit_and_generate_csv_string.remote(csv_str, synth_count, _random_seed_offset=rep_number),
-                timeout=timeout_generation,
-            )
-            encoded_data = pd.read_csv(io.StringIO(encoded_data_str))
-        else:
-            # Add timeout to prevent hanging if actor becomes unresponsive
-            encoded_data = await asyncio.wait_for(
-                actor.fit_and_generate.remote(data, synth_count, _random_seed_offset=rep_number),
-                timeout=timeout_generation,
-            )
-    except asyncio.TimeoutError:
-        log.exception("Timeout waiting for actor to complete generation. Terminating actor.")
-        await actor.__ray_terminate__.remote()
-        raise
+        encoded_data_str = await actor.fit_and_generate_csv_string.remote(csv_str, synth_count, _random_seed_offset=rep_number)
+        encoded_data = pd.read_csv(io.StringIO(encoded_data_str))
+    else:
+        encoded_data = await actor.fit_and_generate.remote(data, synth_count, _random_seed_offset=rep_number)
 
     # Decode the generated data
     synth_df = inverse_transform_data(encoded_data, preprocessor)
