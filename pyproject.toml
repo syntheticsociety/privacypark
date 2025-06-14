@@ -138,8 +138,8 @@ scipy = "*"
 tqdm = "*"
 
 [tool.pixi.feature.feat-privatepgm]
-target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"} }
-target.linux-64.pypi-dependencies = {jax = {version = "*", extras = ["cuda12"] } }
+target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, cudnn = {version = "9.8.0.*", channel="nvidia"} }
+target.linux-64.pypi-dependencies = {jax = {version = "==0.6.0", extras = ["cuda12-local"] } }
 [tool.pixi.feature.feat-privatepgm.dependencies]
 numpy = "*"
 scipy = "*"
@@ -147,8 +147,8 @@ pandas = "*"
 tqdm = "*"
 joblib = "*" # for sklearn dump and load
 scikit-learn = ">=1.6.1,<2"
-memray = ">=1.15.0,<2"
-scalene = ">=1.5.41,<2"
+memray = "*"
+scalene = "*"
 [tool.pixi.feature.feat-privatepgm.pypi-dependencies]
 private-pgm = {git = "https://github.com/ryan112358/private-pgm.git"}
 
