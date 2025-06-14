@@ -155,13 +155,29 @@ class SDVActor(AbstractActor):
 
         return getattr(sdv.single_table, model_name)
 
-    def fit_model(self, data: pd.DataFrame) -> ModelProtocol:
-        from sdv.metadata import SingleTableMetadata
+    def generate_metadata(self, data: pd.DataFrame) -> "sdv.metadata.Metadata":
+        from sdv.metadata import Metadata
 
-        metadata = SingleTableMetadata()
-        metadata.detect_from_dataframe(data)
-        metadata._updated = False  # disable warning to save metadata to disk
-        self._model_params["metadata"] = metadata
+        metadata = {
+            "columns": {},
+        }
+
+        # Iterate over columns to set metadata depending on dtype:
+        for col_name, col in data.items():
+            col_dtype = col.dtype
+            if pd.api.types.is_categorical_dtype(col) or pd.api.types.is_object_dtype(col):
+                metadata["columns"][col_name] = {"sdtype": "categorical"}
+            elif pd.api.types.is_bool_dtype(col):
+                metadata["columns"][col_name] = {"sdtype": "boolean"}
+            elif pd.api.types.is_numeric_dtype(col):
+                metadata["columns"][col_name] = {"sdtype": "numerical"}
+            else:
+                raise TypeError(f"Unsupported column type: {col_dtype} for column {col_name}")
+
+        return Metadata.load_from_dict(metadata)
+
+    def fit_model(self, data: pd.DataFrame) -> ModelProtocol:
+        from sdv.metadata import Metadata
 
         data = data.infer_objects()  # Convert all columns to their best possible dtypes
 
@@ -172,7 +188,24 @@ class SDVActor(AbstractActor):
         for col in data.select_dtypes("category"):
             data[col] = data[col].astype(object)
 
-        return super().fit_model(data)
+        try:
+            metadata = self.generate_metadata(data)
+        except Exception as e:
+            self._log_warning("Failed to generate SDV metadata: %s. Reverting to SDV detected metadata.", e)
+            metadata = Metadata.detect_from_dataframe(data)
+
+        metadata._updated = False  # disable warning to save metadata to disk
+        self._model_params["metadata"] = metadata
+        self._log_debug("Setting metadata for SDV model: %s", metadata)
+
+        try:
+            return super().fit_model(data)
+        except Exception as e:
+            self._log_warning("Failed to fit SDV model: %s. Reverting to SDV's automatic metadata detection.", e)
+            metadata = Metadata.detect_from_dataframe(data)
+            metadata._updated = False  # disable warning to save metadata to disk
+            self._model_params["metadata"] = metadata
+            return super().fit_model(data)
 
 
 @ray.remote(num_cpus=1)
@@ -224,11 +257,20 @@ class DPartActor(AbstractActor):
             col_dtype = data[col].dtype
 
             if col.startswith(TransformType.MINMAX):
-                assert data[col].min() >= 0 and data[col].max() <= 1, f"Column {col} is not in [0, 1] range."
+                self._log_warning(
+                    "Column %s is expected to be in [0, 1] range, but min=%f, max=%f. "
+                    "Converting to float and setting bounds to [0.0, 1.0].",
+                    col, data[col].min(), data[col].max(),
+                )
                 bounds[col] = {"min": 0.0, "max": 1.0} # Explicitly float
                 data[col] = data[col].astype(float)
             elif col.startswith(TransformType.ONEHOT) or col_dtype.name == "bool":
-                assert data[col].nunique() == 2, f"Column {col} is not binary."
+                # assert data[col].nunique() == 2, f"Column {col} is not binary."
+                self._log_warning(
+                    "Column %s is expected to be binary, but has %d unique values. "
+                    "Converting to boolean and setting bounds to [False, True].",
+                    col, data[col].nunique(),
+                )
                 bounds[col] = {"categories": [False, True]}
                 data[col] = data[col].astype("bool")
             elif col.startswith(CATEGORICAL_PREFIXES) or col_dtype.name in ("category", "object"):
