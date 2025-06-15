@@ -1,4 +1,5 @@
 import logging
+
 from pathlib import Path
 
 from privacypark.datatypes import WorkflowConfig
@@ -93,7 +94,6 @@ class EvaluationFlow(AbstractModule):
         # Generate a synthetic dataset for each repetition, model, etc.
         log.info("Generating synthetic data for module '%s'", "evaluation")
         await GeneratorFlow(self.name, self.cfg, self.ui).run()
-
 
 
 # Module entry point

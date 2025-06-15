@@ -1,7 +1,8 @@
 import asyncio
-from dataclasses import replace
 import importlib
 import logging
+
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -16,7 +17,7 @@ from privacypark.modules.membership_inference.utils import (
     get_histogram_domain,
     select_vulnerable_records,
 )
-from privacypark.utils import deterministic, load_df, checkpoint
+from privacypark.utils import checkpoint, deterministic, load_df
 
 
 log = logging.getLogger(__name__)
@@ -103,7 +104,9 @@ class MIAFlow(AbstractModule):
         # Select indices for target dataset (excluding the target record)
         remaining_indices = list(all_indices - target_record_set)
         if len(remaining_indices) < self.cfg_mia.target_size - 1:
-            raise ValueError(f"Dataset size ({len(remaining_indices)}) too small for target size ({self.cfg_mia.target_size})")
+            raise ValueError(
+                f"Dataset size ({len(remaining_indices)}) too small for target size ({self.cfg_mia.target_size})"
+            )
         target_indices = set(self.rng.choice(remaining_indices, size=self.cfg_mia.target_size - 1, replace=False))
 
         # Create target and non-target index sets

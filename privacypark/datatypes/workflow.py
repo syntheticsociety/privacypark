@@ -63,12 +63,14 @@ class QueryConfig:
     k: int = 3
     count: int = 1000
 
+
 @dataclass
 class AttributeInferenceModule(BaseModule):
     orig_count: int = 1000
     reps: int = 1
     output_path: str = "./attribute_inference/"
     queries: QueryConfig = field(default_factory=QueryConfig)
+
 
 @dataclass
 class Modules:

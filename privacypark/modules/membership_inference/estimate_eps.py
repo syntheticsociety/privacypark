@@ -1,15 +1,14 @@
 import json
 import logging
+
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import ray
 import ray.actor
-from tqdm import tqdm
 
-from privacypark.generators import Provider, generator_config_from_omegaconf
-from privacypark.utils import checkpoint, collect_all, deterministic, load_df, to_iterator
+from tqdm import tqdm
 
 from .utils import (
     blackbox_auc_est_eps,
@@ -17,6 +16,8 @@ from .utils import (
     get_histogram_domain,
     select_vulnerable_records,
 )
+from privacypark.generators import Provider, generator_config_from_omegaconf
+from privacypark.utils import checkpoint, collect_all, deterministic, load_df, to_iterator
 
 
 log = logging.getLogger(__name__)

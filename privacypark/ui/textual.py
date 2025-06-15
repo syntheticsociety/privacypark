@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 def get_task_summary():
     # namedtuple for running/pending tasks
     from typing import NamedTuple
+
     NT = NamedTuple("Task", func_or_class_name=str, type=str, state=str, count=int)  # noqa: UP014
 
     try:
@@ -38,7 +39,9 @@ def get_task_summary():
             if state != "FINISHED"
         ]
         nb_running_tasks = sum(count for _, _, state, count in running_pending_tasks if state == "RUNNING")
-        nb_pending_tasks = sum(count for _, _, state, count in running_pending_tasks if state == "PENDING_NODE_ASSIGNMENT")
+        nb_pending_tasks = sum(
+            count for _, _, state, count in running_pending_tasks if state == "PENDING_NODE_ASSIGNMENT"
+        )
         total_all_tasks = cluster.get("total_tasks", 0) + cluster.get("total_actor_tasks", 0)
 
         return running_pending_tasks, nb_running_tasks, nb_pending_tasks, total_all_tasks
@@ -130,7 +133,7 @@ class RayClusterView(Static):
 
         running_pending_tasks, nb_running_tasks, nb_pending_tasks, total_all_tasks = get_task_summary()
 
-        for (func, task_type, state, count) in running_pending_tasks:
+        for func, task_type, state, count in running_pending_tasks:
             self.task_summary.add_row(func, task_type, state, str(count))
 
         header = self.query_one("#ray-left-panel .section-header", Static)

@@ -2,6 +2,7 @@ import logging
 
 import numpy as np
 import pandas as pd
+
 from sklearn.base import BaseEstimator
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import FunctionTransformer, KBinsDiscretizer, MinMaxScaler, OneHotEncoder, OrdinalEncoder
@@ -66,7 +67,13 @@ def make_preprocessor_from_domain_config(
             transformers.append((TransformType.MINMAX, MinMaxScaler(), continuous_cols))
         else:  # continuous_encoder == "kbin"
             n_bins = domain_conf.preprocessing.continuous_binning
-            transformers.append((TransformType.KBIN, KBinsDiscretizer(n_bins=n_bins, encode="ordinal", strategy="uniform"), continuous_cols))
+            transformers.append(
+                (
+                    TransformType.KBIN,
+                    KBinsDiscretizer(n_bins=n_bins, encode="ordinal", strategy="uniform"),
+                    continuous_cols,
+                )
+            )
 
     def add_ordinal_transformers(transformer_name, columns, features_order):
         manual_ordinal_cols = [col for col in columns if col in features_order]
@@ -123,7 +130,17 @@ def transform_data(
     domain_conf.validate_dataset(df)
 
     processor = make_preprocessor_from_domain_config(domain_conf, nominal_encoder, continuous_encoder)
-    preprocessed_df: pd.DataFrame = processor.fit_transform(df)  # type: ignore
+
+    # Handle OneHotEncoder edge case: adjust drop strategy for single-category columns
+    if nominal_encoder == "OneHotEncoder":
+        nominal_cols = [col for col, feat in domain_conf.features.items() if feat == "nominal"]
+        for _, transformer, cols in processor.transformers:
+            if isinstance(transformer, OneHotEncoder) and cols == nominal_cols:
+                if any(len(df[col].unique()) <= 1 for col in nominal_cols):
+                    transformer.drop = None
+                break
+
+    preprocessed_df: pd.DataFrame = processor.fit_transform(df)  # type: ignore[assignment]
     preprocessed_df.convert_dtypes()
 
     return preprocessed_df, processor
@@ -204,8 +221,13 @@ def inverse_transform_columns(
     return inv_cols
 
 
-CONTINUOUS_PREFIXES = (TransformType.MINMAX, )
-CATEGORICAL_PREFIXES = (TransformType.KBIN, TransformType.ONEHOT, TransformType.ORDINAL, TransformType.NOMINAL_AS_ORDINAL)
+CONTINUOUS_PREFIXES = (TransformType.MINMAX,)
+CATEGORICAL_PREFIXES = (
+    TransformType.KBIN,
+    TransformType.ONEHOT,
+    TransformType.ORDINAL,
+    TransformType.NOMINAL_AS_ORDINAL,
+)
 
 
 def identify_column_types(df: pd.DataFrame) -> tuple[list[str], list[str]]:

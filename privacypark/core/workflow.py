@@ -6,6 +6,7 @@ import logging
 import typing
 
 import ray
+
 from rich.logging import RichHandler
 
 from privacypark import utils
@@ -20,7 +21,7 @@ if typing.TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-async def run_modules(cfg: WorkflowConfig, ui: "TextualUI|None"=None) -> None:
+async def run_modules(cfg: WorkflowConfig, ui: "TextualUI|None" = None) -> None:
     """Run workflow modules."""
     seed = cfg.settings.seed
     if seed:
@@ -62,7 +63,9 @@ def setup_logging_textual(log_level: int) -> None:
     log_ray = logging.getLogger("ray")
     for handler in log_ray.handlers:
         log_ray.removeHandler(handler)
-    handler = RichHandler(level=log_level, rich_tracebacks=False, markup=True, tracebacks_word_wrap=False, enable_link_path=False)
+    handler = RichHandler(
+        level=log_level, rich_tracebacks=False, markup=True, tracebacks_word_wrap=False, enable_link_path=False
+    )
     handler.setFormatter(logging.Formatter("%(message)s", datefmt="[%X]"))
     log_ray.addHandler(handler)
 
@@ -72,7 +75,8 @@ def setup_logging_textual(log_level: int) -> None:
     logging.getLogger("urllib3").setLevel(logging.WARNING)
 
 
-async def run_workflow(cfg: WorkflowConfig,
+async def run_workflow(
+    cfg: WorkflowConfig,
     *,
     no_rich_ui: bool = False,
     ray_dashboard: bool = False,
@@ -87,8 +91,8 @@ async def run_workflow(cfg: WorkflowConfig,
         configure_logging=True,
         logging_level=log_level,
         include_dashboard=ray_dashboard,
-        num_cpus = cfg.settings.num_cpus,
-        num_gpus = cfg.settings.num_gpus,
+        num_cpus=cfg.settings.num_cpus,
+        num_gpus=cfg.settings.num_gpus,
     )
 
     if no_rich_ui:

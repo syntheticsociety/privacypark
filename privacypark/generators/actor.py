@@ -1,17 +1,19 @@
-from abc import abstractmethod
 import inspect
 import logging
 import os
-from pathlib import Path
 import sys
 import typing
-from typing import Protocol
 import warnings
 
-from filelock import FileLock
+from abc import abstractmethod
+from pathlib import Path
+from typing import Protocol
+
 import numpy as np
 import pandas as pd
 import ray
+
+from filelock import FileLock
 
 from privacypark.core.exceptions import ModelNotFoundError
 from privacypark.generators.preprocessing import identify_categorical, identify_continuous
@@ -25,10 +27,8 @@ if typing.TYPE_CHECKING:
 class ModelProtocol(Protocol):
     """Protocol for model classes used in the actors."""
 
-    def fit(self, data: pd.DataFrame) -> "ModelProtocol":
-        ...
-    def sample(self, count: int, **kwargs) -> pd.DataFrame:
-        ...
+    def fit(self, data: pd.DataFrame) -> "ModelProtocol": ...
+    def sample(self, count: int, **kwargs) -> pd.DataFrame: ...
 
 
 class AbstractActor:
@@ -38,12 +38,13 @@ class AbstractActor:
     FIT_PARAMS: typing.ClassVar = {}
     GEN_PARAMS: typing.ClassVar = {}
 
-    def __init__(self,
-                 model_name: str,
-                 model_params: dict | None=None,
-                 fit_params: dict | None=None,
-                 gen_params: dict | None=None,
-                 ) -> None:
+    def __init__(
+        self,
+        model_name: str,
+        model_params: dict | None = None,
+        fit_params: dict | None = None,
+        gen_params: dict | None = None,
+    ) -> None:
         self._model_name = model_name
         self._model_params = {**self.MODEL_PARAMS, **(model_params or {})}
         self._fit_params = {**self.FIT_PARAMS, **(fit_params or {})}
@@ -260,16 +261,19 @@ class DPartActor(AbstractActor):
                 self._log_warning(
                     "Column %s is expected to be in [0, 1] range, but min=%f, max=%f. "
                     "Converting to float and setting bounds to [0.0, 1.0].",
-                    col, data[col].min(), data[col].max(),
+                    col,
+                    data[col].min(),
+                    data[col].max(),
                 )
-                bounds[col] = {"min": 0.0, "max": 1.0} # Explicitly float
+                bounds[col] = {"min": 0.0, "max": 1.0}  # Explicitly float
                 data[col] = data[col].astype(float)
             elif col.startswith(TransformType.ONEHOT) or col_dtype.name == "bool":
                 # assert data[col].nunique() == 2, f"Column {col} is not binary."
                 self._log_warning(
                     "Column %s is expected to be binary, but has %d unique values. "
                     "Converting to boolean and setting bounds to [False, True].",
-                    col, data[col].nunique(),
+                    col,
+                    data[col].nunique(),
                 )
                 bounds[col] = {"categories": [False, True]}
                 data[col] = data[col].astype("bool")
@@ -278,7 +282,7 @@ class DPartActor(AbstractActor):
                 categories = data[col].cat.categories.tolist()
                 bounds[col] = {"categories": categories}
 
-            elif pd.api.types.is_numeric_dtype(col_dtype): # Catch remaining numeric types
+            elif pd.api.types.is_numeric_dtype(col_dtype):  # Catch remaining numeric types
                 col_min, col_max = data[col].min(), data[col].max()
                 assert col_min < col_max, f"Column {col} has no range (min={col_min}, max={col_max})."
                 bounds[col] = {"min": col_min, "max": col_max}
@@ -340,7 +344,12 @@ class CTABGANActor(AbstractActor):
         return CTABGANSynthesizer
 
     def compute_sigma(
-        self, model: "CTABGANSynthesizer", data: pd.DataFrame, target_eps: float, target_delta: float, tol=1e-6,
+        self,
+        model: "CTABGANSynthesizer",
+        data: pd.DataFrame,
+        target_eps: float,
+        target_delta: float,
+        tol=1e-6,
     ) -> float:
         from scipy.optimize import minimize
 
@@ -536,15 +545,20 @@ class TableDiffusionActor(AbstractActor):
         raise ModelNotFoundError(model_name)
 
     def get_discrete_columns(self, data: pd.DataFrame):
-        return [col for col in data.columns if (
-            data[col].dtype in ("object", "category")
-            or pd.api.types.is_bool_dtype(data[col])
-            or (pd.api.types.is_integer_dtype(data[col]) and data[col].nunique() < type(self).COL_NUNIQUE_THRESHOLD)
-        )]
+        return [
+            col
+            for col in data.columns
+            if (
+                data[col].dtype in ("object", "category")
+                or pd.api.types.is_bool_dtype(data[col])
+                or (pd.api.types.is_integer_dtype(data[col]) and data[col].nunique() < type(self).COL_NUNIQUE_THRESHOLD)
+            )
+        ]
 
     def fit_model(self, data: pd.DataFrame):
         model = self.get_model_instance()
         model_fit_params = inspect.signature(model.fit).parameters
+
         def has_kwargs(kw):
             return kw in model_fit_params
 
@@ -633,8 +647,9 @@ class TabPFNActor(AbstractActor):
 
         self.download_models()
         # Import TabPFNClassifier for categorical features and TabPFNRegressor for numerical features
-        from tabpfn import TabPFNClassifier, TabPFNRegressor
         import torch
+
+        from tabpfn import TabPFNClassifier, TabPFNRegressor
 
         # log if GPU is available:
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -654,7 +669,10 @@ class TabPFNActor(AbstractActor):
             data = data.sample(n=10000, replace=False)
 
         self._log_info(
-            "Training %s with %i samples of %i features", self.get_class_name(), data.shape[0], data.shape[1],
+            "Training %s with %i samples of %i features",
+            self.get_class_name(),
+            data.shape[0],
+            data.shape[1],
         )
         model = self.get_model_instance()
 
@@ -668,7 +686,6 @@ class TabPFNActor(AbstractActor):
                 remain_cols,
             )
             cat_cols.update(remain_cols)
-
 
         model.set_categorical_features(cat_cols)
 

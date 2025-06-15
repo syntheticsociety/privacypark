@@ -2,8 +2,9 @@
 
 from typing import ClassVar
 
-from privacypark.core.registry import ModelRegistry
 import privacypark.generators.actor as actor  # noqa: PLR0402
+
+from privacypark.core.registry import ModelRegistry
 
 
 class GeneratorRegistry(ModelRegistry):
@@ -18,7 +19,7 @@ class GeneratorRegistry(ModelRegistry):
         "ctabgan": actor.CTABGANActor,
         "privatepgm": actor.PrivatePGMActor,
         "tablediffusion": actor.TableDiffusionActor,
-        "tabpfn": actor.TabPFNActor
+        "tabpfn": actor.TabPFNActor,
     }
 
     # Model-specific options dictionary

@@ -1,19 +1,20 @@
 import asyncio
 import logging
+
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import ray
+
 from tqdm import tqdm
 
+from .prepare import randomize_secret_bit
+from .queries import generate_queries
 from privacypark.generators import GeneratorFlow
 from privacypark.modules.attribute_inference import adversaries
 from privacypark.modules.base.module import AbstractModule
 from privacypark.utils import checkpoint, deterministic, save_int
-
-from .prepare import randomize_secret_bit
-from .queries import generate_queries
 
 
 log = logging.getLogger(__name__)
