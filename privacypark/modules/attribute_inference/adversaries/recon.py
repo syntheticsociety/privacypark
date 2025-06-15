@@ -3,9 +3,10 @@ Utility function to solve L1 minimization problem using Gurobi solver
 """
 
 import gurobipy
-from gurobipy import GRB
 import numpy as np
 import pandas as pd
+
+from gurobipy import GRB
 
 
 def l1_solve(A, noisy_result, nprocs=1):

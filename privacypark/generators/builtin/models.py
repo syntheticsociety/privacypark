@@ -21,7 +21,7 @@ class ResampleModel:
     def fit(self, df: pd.DataFrame):
         self._df = df
 
-    def sample(self, count: int, *, replace: bool=False):
+    def sample(self, count: int, *, replace: bool = False):
         return self._df.sample(count, replace=replace)
 
 

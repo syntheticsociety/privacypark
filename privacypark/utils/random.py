@@ -3,7 +3,7 @@
 RANDOM_SEED = 1234  # Global random seed for reproducibility
 
 
-def seed_random(seed):
+def seed_random(seed: int | None) -> None:
     """Seed all random number generators."""
     if seed is None:
         return

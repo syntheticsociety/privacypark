@@ -2,12 +2,14 @@
 
 import asyncio
 import os
+
 from pathlib import Path
 
 import cattrs
 import click
-from omegaconf import OmegaConf
 import ray
+
+from omegaconf import OmegaConf
 
 from privacypark.core.workflow import run_workflow
 from privacypark.datatypes import WorkflowConfig
@@ -28,9 +30,21 @@ from privacypark.datatypes import WorkflowConfig
     help="Increase verbosity: -v for INFO, -vv for DEBUG. Default: WARNING",
 )
 @click.option("-d", "--dashboard", is_flag=True, help="Start Ray dashboard")
-@click.option("-nr", "--no-rich-ui", is_flag=True, help="Disable interactive UI",)
+@click.option(
+    "-nr",
+    "--no-rich-ui",
+    is_flag=True,
+    help="Disable interactive UI",
+)
 @click.option("-nt", "--no-tqdm", is_flag=True, help="Disable TQDM progress bar")
-def main(*, config: Path, verbose: int, dashboard: bool, no_rich_ui: bool, no_tqdm: bool, ) -> None:
+def main(
+    *,
+    config: Path,
+    verbose: int,
+    dashboard: bool,
+    no_rich_ui: bool,
+    no_tqdm: bool,
+) -> None:
     """Run a PrivacyPark workflow defined in a YAML configuration file."""
     # Add custom resolver for config parent folder path
     OmegaConf.register_new_resolver("workdir", lambda: config.parent)

@@ -1,9 +1,11 @@
-from enum import Enum
 import logging
+
+from enum import Enum
+
+import pandas as pd
 
 from attrs import Factory, define, field
 from cattrs.preconf.json import make_converter
-import pandas as pd
 
 
 log = logging.getLogger(__name__)
@@ -67,7 +69,8 @@ class DomainConfig:
 
     features: dict[str, FeatureType]
     features_categories: dict[str, list[str]] | None = field(
-        default=Factory(dict), validator=[validate_features_keys, validate_ordinal_categories],
+        default=Factory(dict),
+        validator=[validate_features_keys, validate_ordinal_categories],
     )
     preprocessing: PreprocessingConfig = Factory(PreprocessingConfig)
 
@@ -76,6 +79,12 @@ class DomainConfig:
         """Load a DomainConfig from a JSON string."""
         converter = make_converter()
         return converter.loads(string, cls)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "DomainConfig":
+        """Load a DomainConfig from a dictionary."""
+        converter = make_converter()
+        return converter.structure(data, cls)
 
     def validate_dataset(self, df: pd.DataFrame) -> None:
         """Check that the columns in the DataFrame match the features in the domain configuration."""

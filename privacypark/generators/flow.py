@@ -1,7 +1,8 @@
 import asyncio
-from dataclasses import replace
 import io
 import logging
+
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -58,7 +59,9 @@ async def generate_sample(
         data.to_csv(csv_buffer, index=False)
         csv_str = csv_buffer.getvalue()
 
-        encoded_data_str = await actor.fit_and_generate_csv_string.remote(csv_str, synth_count, _random_seed_offset=rep_number)
+        encoded_data_str = await actor.fit_and_generate_csv_string.remote(
+            csv_str, synth_count, _random_seed_offset=rep_number
+        )
         encoded_data = pd.read_csv(io.StringIO(encoded_data_str))
     else:
         encoded_data = await actor.fit_and_generate.remote(data, synth_count, _random_seed_offset=rep_number)

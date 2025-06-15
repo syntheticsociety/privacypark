@@ -1,10 +1,11 @@
 """Base module class for privacypark modules."""
 
-from abc import ABC, abstractmethod
 import asyncio
-from collections.abc import Awaitable
 import logging
 import typing
+
+from abc import ABC, abstractmethod
+from collections.abc import Awaitable
 
 from privacypark.datatypes import WorkflowConfig
 
