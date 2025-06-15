@@ -4,6 +4,10 @@ import asyncio
 import json
 import pickle
 
+from pathlib import Path
+from typing import Any
+from unittest.mock import Mock
+
 import pandas as pd
 import pytest
 
@@ -14,306 +18,224 @@ from privacypark.utils.decorators import (
 )
 
 
-class OutputPathHolder:
-    """Simple class that holds an output_path attribute for testing."""
+@pytest.fixture
+def output_holder(tmp_path: Path) -> Mock:
+    """Create a mock object with output_path attribute."""
+    holder = Mock()
+    holder.output_path = tmp_path
+    return holder
 
-    def __init__(self, output_path):
-        self.output_path = output_path
 
+class TestFormatPathWithParams:
+    """Test the _format_path_with_params function."""
 
-# Test the _format_path_with_params function
-def test_format_path_with_params():
-    """Test that _format_path_with_params correctly formats template strings."""
+    @pytest.fixture
+    def test_method(self) -> callable:
+        """Create a test method for parameter binding."""
 
-    class TestClass:
-        def test_method(self, arg1, arg2, kwarg1=None, kwarg2=None):
+        def method(self: Any, arg1: str, arg2: str, kwarg1: str | None = None, kwarg2: str | None = None) -> None:
             pass
 
-    instance = TestClass()
+        return method
 
-    # Test with positional args
-    path_template = "{arg1}/{arg2}.txt"
-    result = _format_path_with_params(TestClass.test_method, instance, ["value1", "value2"], {}, path_template)
-    assert result == "value1/value2.txt"
+    def test_positional_args(self, test_method: callable) -> None:
+        """Test formatting with positional arguments."""
+        instance = Mock()
+        result = _format_path_with_params(test_method, instance, ["value1", "value2"], {}, "{arg1}/{arg2}.txt")
+        assert result == "value1/value2.txt"
 
-    # Test with kwargs (need to provide required positional args too)
-    path_template = "{kwarg1}/{kwarg2}.txt"
-    result = _format_path_with_params(
-        TestClass.test_method,
-        instance,
-        ["dummy1", "dummy2"],  # Required positional args
-        {"kwarg1": "key1", "kwarg2": "key2"},
-        path_template,
+    def test_kwargs_only(self, test_method: callable) -> None:
+        """Test formatting with keyword arguments."""
+        instance = Mock()
+        result = _format_path_with_params(
+            test_method,
+            instance,
+            ["dummy1", "dummy2"],
+            {"kwarg1": "key1", "kwarg2": "key2"},
+            "{kwarg1}/{kwarg2}.txt",
+        )
+        assert result == "key1/key2.txt"
+
+    def test_mixed_args_kwargs(self, test_method: callable) -> None:
+        """Test formatting with mixed positional and keyword arguments."""
+        instance = Mock()
+        result = _format_path_with_params(
+            test_method, instance, ["value1", "dummy2"], {"kwarg2": "key2"}, "{arg1}/{kwarg2}.txt"
+        )
+        assert result == "value1/key2.txt"
+
+    def test_missing_parameter_raises_error(self, test_method: callable) -> None:
+        """Test that missing parameters raise ValueError."""
+        instance = Mock()
+        with pytest.raises(ValueError, match="Missing parameter in path template"):
+            _format_path_with_params(test_method, instance, ["dummy1", "dummy2"], {}, "{missing}.txt")
+
+
+class TestCheckpointManager:
+    """Test the CheckpointManager class."""
+
+    @pytest.mark.parametrize(
+        ("path", "format_arg", "expected"),
+        [
+            ("file.csv", None, "csv"),
+            ("file.json", None, "json"),
+            ("file.pkl", None, "pickle"),
+            ("file.pickle", None, "pickle"),
+            ("file.txt", None, "pickle"),  # default
+            ("file.txt", "json", "json"),  # explicit override
+        ],
     )
-    assert result == "key1/key2.txt"
+    def test_detect_format(self, tmp_path: Path, path: str, format_arg: str | None, expected: str) -> None:
+        """Test format detection from file extensions and explicit parameters."""
+        result = CheckpointManager.detect_format(tmp_path / path, file_format=format_arg)
+        assert result == expected
 
-    # Test with mixed args and kwargs
-    path_template = "{arg1}/{kwarg2}.txt"
-    result = _format_path_with_params(
-        TestClass.test_method, instance, ["value1", "dummy2"], {"kwarg2": "key2"}, path_template
+    @pytest.mark.parametrize(
+        ("file_format", "data", "extension"),
+        [
+            ("csv", pd.DataFrame({"a": [1, 2, 3], "b": ["x", "y", "z"]}), "csv"),
+            ("json", {"name": "test", "values": [1, 2, 3]}, "json"),
+            ("pickle", {"complex": (1, 2, 3), "nested": {"a": [1, 2]}}, "pkl"),
+        ],
     )
-    assert result == "value1/key2.txt"
-
-    # Test with missing parameter
-    path_template = "{missing}.txt"
-    with pytest.raises(ValueError, match="Missing parameter in path template"):
-        _format_path_with_params(TestClass.test_method, instance, ["dummy1", "dummy2"], {}, path_template)
-
-
-# Test the CheckpointManager class
-def test_checkpoint_manager_detect_format(tmp_path):
-    """Test that CheckpointManager correctly detects file formats."""
-    # Test explicit format
-    assert CheckpointManager.detect_format(tmp_path / "file.txt", file_format="json") == "json"
-
-    # Test detection from extension
-    assert CheckpointManager.detect_format(tmp_path / "file.csv") == "csv"
-    assert CheckpointManager.detect_format(tmp_path / "file.json") == "json"
-    assert CheckpointManager.detect_format(tmp_path / "file.pkl") == "pickle"
-    assert CheckpointManager.detect_format(tmp_path / "file.pickle") == "pickle"
-
-    # Test default format
-    assert CheckpointManager.detect_format(tmp_path / "file.txt") == "pickle"
-
-
-def test_checkpoint_manager_save_load(tmp_path):
-    """Test saving and loading data with CheckpointManager."""
-    # Test CSV
-    csv_path = tmp_path / "data.csv"
-    csv_data = pd.DataFrame({"a": [1, 2, 3], "b": ["x", "y", "z"]})
-    CheckpointManager.save(csv_data, csv_path)
-    loaded_csv = CheckpointManager.load(csv_path)
-    pd.testing.assert_frame_equal(csv_data, loaded_csv)
-
-    # Test JSON
-    json_path = tmp_path / "data.json"
-    json_data = {"name": "test", "values": [1, 2, 3]}
-    CheckpointManager.save(json_data, json_path)
-    loaded_json = CheckpointManager.load(json_path)
-    assert json_data == loaded_json
-
-    # Test pickle
-    pickle_path = tmp_path / "data.pkl"
-    pickle_data = {"complex": (1, 2, 3), "nested": {"a": [1, 2]}}
-    CheckpointManager.save(pickle_data, pickle_path)
-    loaded_pickle = CheckpointManager.load(pickle_path)
-    assert pickle_data == loaded_pickle
-
-    # Test explicit format override
-    override_path = tmp_path / "data.txt"
-    CheckpointManager.save(json_data, override_path, file_format="json")
-    loaded_override = CheckpointManager.load(override_path, file_format="json")
-    assert json_data == loaded_override
-
-    # Test unsupported format
-    with pytest.raises(ValueError, match="Unsupported format"):
-        CheckpointManager.load(tmp_path / "data.csv", file_format="unsupported")
-
-
-# Test the core checkpoint decorator
-def test_checkpoint_path_parameter(tmp_path):
-    """Test the path parameter of checkpoint decorator."""
-
-    call_count = 0
-    result_data = {"key": "value"}
-
-    # Create a class with output_path attribute
-    holder = OutputPathHolder(tmp_path)
-
-    # Define a function with the decorator
-    @checkpoint(relative_path="result.json", no_reload=True)
-    def sample_function(self):
-        nonlocal call_count
-        call_count += 1
-        return result_data
-
-    # First call, should execute and save result
-    result = sample_function(holder)
-    assert result is None  # Checkpoint decorator returns None now
-    assert call_count == 1
-
-    # Check that file was created
-    result_path = tmp_path / "result.json"
-    assert result_path.exists()
-
-    # Check file content
-    with result_path.open() as f:
-        assert json.load(f) == result_data
-
-    # Second call, should load from file but return None
-    result = sample_function(holder)
-    assert result is None  # Returns None
-    assert call_count == 1  # Shouldn't increment
-
-
-def test_checkpoint_relative_path_parameter(tmp_path):
-    """Test the relative_path parameter of checkpoint decorator."""
-
-    call_count = 0
-
-    # Create a class with output_path attribute
-    holder = OutputPathHolder(tmp_path)
+    def test_save_load_roundtrip(
+        self, tmp_path: Path, file_format: str, data: dict | pd.DataFrame, extension: str
+    ) -> None:
+        """Test saving and loading data preserves content."""
+        file_path = tmp_path / f"data.{extension}"
+        CheckpointManager.save(data, file_path)
+        loaded_data = CheckpointManager.load(file_path)
+
+        if isinstance(data, pd.DataFrame):
+            pd.testing.assert_frame_equal(data, loaded_data)
+        else:
+            assert data == loaded_data
+
+    def test_explicit_format_override(self, tmp_path: Path) -> None:
+        """Test that explicit format parameter overrides file extension."""
+        data = {"test": "data"}
+        file_path = tmp_path / "data.txt"
 
-    # Define a function with the decorator
-    @checkpoint(relative_path="checkpoints/test_{name}.chk")
-    def sample_function(self, name):
-        nonlocal call_count
-        call_count += 1
-        return f"Result for {name}"
+        CheckpointManager.save(data, file_path, file_format="json")
+        loaded_data = CheckpointManager.load(file_path, file_format="json")
 
-    # First call, should execute and create checkpoint
-    result = sample_function(holder, "example")
-    assert result is None  # Decorator now returns None
-    assert call_count == 1
-
-    # Check that checkpoint file was created
-    checkpoint_path = tmp_path / "checkpoints" / "test_example.chk"
-    assert checkpoint_path.exists()
-
-    # Second call, should skip execution
-    result = sample_function(holder, "example")
-    assert result is None  # Results not stored in .chk files
-    assert call_count == 1  # Shouldn't increment
-
-    # Different parameter, should execute again
-    result = sample_function(holder, "different")
-    assert result is None  # Decorator returns None
-    assert call_count == 2
-
-
-def test_checkpoint_absolute_path_parameter(tmp_path):
-    """Test the absolute_path parameter of checkpoint decorator."""
-
-    call_count = 0
-
-    # Define a function with the decorator
-    @checkpoint(absolute_path=str(tmp_path / "absolute_checkpoint_{value}.chk"))
-    def sample_function(self, value):
-        nonlocal call_count
-        call_count += 1
-        return f"Result for {value}"
-
-    # Create a dummy instance
-    holder = OutputPathHolder("not_used")
-
-    # First call, should execute and create checkpoint
-    result = sample_function(holder, "test")
-    assert result is None  # Decorator now returns None
-    assert call_count == 1
-
-    # Check that checkpoint file was created
-    checkpoint_path = tmp_path / "absolute_checkpoint_test.chk"
-    assert checkpoint_path.exists()
-
-    # Second call, should skip execution
-    result = sample_function(holder, "test")
-    assert result is None  # Results not stored in .chk files
-    assert call_count == 1  # Shouldn't increment
-
-
-def test_checkpoint_no_reload_parameter(tmp_path):
-    """Test the no_reload parameter of checkpoint decorator."""
-
-    call_count = 0
-    result_data = {"key": "value"}
-
-    # Create a class with output_path attribute
-    holder = OutputPathHolder(tmp_path)
-
-    # Define a function with the decorator
-    @checkpoint(relative_path="no_reload_test.json", no_reload=True)
-    def sample_function(self):
-        nonlocal call_count
-        call_count += 1
-        return result_data
-
-    # First call, should execute and save result
-    result = sample_function(holder)
-    assert result is None  # Decorator returns None
-    assert call_count == 1
-
-    # Check that file was created
-    result_path = tmp_path / "no_reload_test.json"
-    assert result_path.exists()
-
-    # Check file content
-    with open(result_path) as f:
-        assert json.load(f) == result_data
-
-    # Second call, should not execute but also not return loaded data
-    result = sample_function(holder)
-    assert result is None  # Should return None since no_reload=True
-    assert call_count == 1  # Shouldn't increment
-
-
-def test_checkpoint_file_format_parameter(tmp_path):
-    """Test the file_format parameter of checkpoint decorator."""
-
-    result_data = {"complex": (1, 2, 3), "nested": {"a": [1, 2]}}
-
-    # Create a class with output_path attribute
-    holder = OutputPathHolder(tmp_path)
-
-    # Define a function with the decorator (force pickle format for complex data)
-    @checkpoint(relative_path="format_test.json", file_format="pickle")
-    def sample_function(self):
-        return result_data
-
-    # Call function, should save as pickle despite .json extension
-    result = sample_function(holder)
-    assert result is None  # Decorator returns None now
-
-    # Check that file was created
-    result_path = tmp_path / "format_test.json"
-    assert result_path.exists()
-
-    # Verify it's pickle format by loading manually
-    with open(result_path, "rb") as f:
-        loaded_data = pickle.load(f)
-    assert loaded_data == result_data
-
-
-# Test async functions
-@pytest.mark.asyncio
-async def test_checkpoint_with_async_function(tmp_path):
-    """Test that checkpoint decorator works with async functions."""
-
-    call_count = 0
-    result_data = {"async": "result"}
-
-    # Create a class with output_path attribute
-    holder = OutputPathHolder(tmp_path)
-    print("Holder output path:", holder.output_path)
-
-    # Define an async function with the decorator
-    @checkpoint(relative_path="async_test.json", no_reload=True)
-    async def sample_async_function(self):
-        nonlocal call_count
-        call_count += 1
-        await asyncio.sleep(0.01)  # Small delay
-        return result_data
-
-    # First call, should execute and save result
-    result = await sample_async_function(holder)
-    assert result is None  # Decorator returns None now
-    assert call_count == 1
-
-    # Check that file was created
-    result_path = tmp_path / "async_test.json"
-    assert result_path.exists()
-
-    # Second call, should load from file but return None
-    result = await sample_async_function(holder)
-    assert result is None
-    assert call_count == 1  # Shouldn't increment
-
-
-# Test error cases
-def test_checkpoint_error_multiple_path_params():
-    """Test that specifying multiple path parameters raises an error."""
-
-    with pytest.raises(ValueError, match="Only one of path, relative_path, or absolute_path can be provided"):
-
-        @checkpoint(relative_path="test.json", absolute_path="test")
-        def sample_function(self):
-            return "result"
+        assert data == loaded_data
+
+    def test_unsupported_format_raises_error(self, tmp_path: Path) -> None:
+        """Test that unsupported formats raise ValueError."""
+        with pytest.raises(ValueError, match="Unsupported format"):
+            CheckpointManager.load(tmp_path / "data.csv", file_format="unsupported")
+
+
+class TestCheckpointDecorator:
+    """Test the checkpoint decorator functionality."""
+
+    def test_saves_result_and_skips_subsequent_calls(self, output_holder: Mock, tmp_path: Path) -> None:
+        """Test that decorator saves results and skips execution on subsequent calls."""
+        call_count = 0
+        result_data = {"key": "value"}
+
+        @checkpoint(relative_path="result.json", no_reload=True)
+        def sample_function(self: Any) -> dict:
+            nonlocal call_count
+            call_count += 1
+            return result_data
+
+        # First call should execute and save
+        result = sample_function(output_holder)
+        assert result is None
+        assert call_count == 1
+
+        result_path = tmp_path / "result.json"
+        assert result_path.exists()
+        assert json.loads(result_path.read_text()) == result_data
+
+        # Second call should skip execution
+        sample_function(output_holder)
+        assert call_count == 1
+
+    @pytest.mark.parametrize("name", ["abc", "def", "123"])
+    def test_parametrized_paths(self, output_holder: Mock, tmp_path: Path, name: str) -> None:
+        """Test that paths are correctly parametrized with function arguments."""
+
+        @checkpoint(relative_path="checkpoints/test_{name}.chk")
+        def sample_function(self: Any, name: str) -> str:
+            return f"Result for {name}"
+
+        sample_function(output_holder, name)
+
+        checkpoint_path = tmp_path / "checkpoints" / f"test_{name}.chk"
+        assert checkpoint_path.exists()
+
+    def test_absolute_path_ignores_output_path(self, output_holder: Mock, tmp_path: Path) -> None:
+        """Test that absolute_path parameter ignores the output_path attribute."""
+        call_count = 0
+
+        @checkpoint(absolute_path=str(tmp_path / "absolute_checkpoint_{value}.chk"))
+        def sample_function(self: Any, value: str) -> str:
+            nonlocal call_count
+            call_count += 1
+            return f"Result for {value}"
+
+        sample_function(output_holder, "test")
+        assert call_count == 1
+        assert (tmp_path / "absolute_checkpoint_test.chk").exists()
+
+        # Second call should skip
+        sample_function(output_holder, "test")
+        assert call_count == 1
+
+    def test_file_format_override(self, output_holder: Mock, tmp_path: Path) -> None:
+        """Test that file_format parameter overrides extension-based detection."""
+        result_data = {"complex": (1, 2, 3), "nested": {"a": [1, 2]}}
+
+        @checkpoint(relative_path="format_test.json", file_format="pickle")
+        def sample_function(self: Any) -> dict:
+            return result_data
+
+        sample_function(output_holder)
+
+        result_path = tmp_path / "format_test.json"
+        assert result_path.exists()
+
+        # Verify it's pickle format (suppressing security warning for test)
+        with result_path.open("rb") as f:
+            loaded_data = pickle.load(f)  # noqa: S301
+        assert loaded_data == result_data
+
+    def test_multiple_path_params_raises_error(self) -> None:
+        """Test that specifying multiple path parameters raises ValueError."""
+        with pytest.raises(ValueError, match="Only one of path, relative_path, or absolute_path can be provided"):
+
+            @checkpoint(relative_path="test.json", absolute_path="test")
+            def sample_function(self: Any) -> str:
+                return "result"
+
+
+class TestAsyncCheckpoint:
+    """Test checkpoint decorator with async functions."""
+
+    @pytest.mark.asyncio
+    async def test_async_function_support(self, output_holder: Mock, tmp_path: Path) -> None:
+        """Test that checkpoint decorator works with async functions."""
+        call_count = 0
+        result_data = {"async": "result"}
+
+        @checkpoint(relative_path="async_test.json", no_reload=True)
+        async def sample_async_function(self: Any) -> dict:
+            nonlocal call_count
+            call_count += 1
+            await asyncio.sleep(0.01)
+            return result_data
+
+        # First call should execute and save
+        result = await sample_async_function(output_holder)
+        assert result is None
+        assert call_count == 1
+
+        result_path = tmp_path / "async_test.json"
+        assert result_path.exists()
+
+        # Second call should skip execution
+        await sample_async_function(output_holder)
+        assert call_count == 1

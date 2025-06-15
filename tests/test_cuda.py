@@ -1,16 +1,9 @@
 import os
 
-import pytest
 import ray
 import torch
 
-
-@pytest.fixture(scope="module")
-def ray_init():
-    os.environ["RAY_RUNTIME_ENV_PLUGINS"] = '[{"class": "privacypark.ray_plugins.pixi:PixiPlugin"}]'
-    ray.init(ignore_reinit_error=False, num_cpus=4, num_gpus=3)
-    yield
-    ray.shutdown()
+from tests.fixtures import ray_init  # noqa: F401
 
 
 def test_cuda(ray_init):

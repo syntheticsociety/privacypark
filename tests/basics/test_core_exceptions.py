@@ -14,10 +14,9 @@ from privacypark.core.exceptions import (
 )
 
 
-def test_base_exception():
-    """Test that the base exception can be raised and caught."""
-    # Direct raise
-    with pytest.raises(PrivacyParkError):
+def test_base_exception() -> None:
+    """Test base exception functionality."""
+    with pytest.raises(PrivacyParkError, match="Base error"):
         raise PrivacyParkError("Base error")
 
     # Subclass catching
@@ -25,65 +24,45 @@ def test_base_exception():
         raise ModelNotFoundError("model")
 
 
-def test_model_not_found_error():
+def test_model_not_found_error() -> None:
     """Test ModelNotFoundError initialization and message."""
-    error = ModelNotFoundError("test_model")
-    assert "Model not found: test_model" in str(error)
-
-    # Can be caught as PrivacyParkError
-    with pytest.raises(PrivacyParkError):
-        raise error
+    with pytest.raises(ModelNotFoundError, match="Model not found: test_model"):
+        raise ModelNotFoundError("test_model")
 
 
-def test_provider_not_found_error():
-    """Test ProviderNotFoundError initialization and message."""
-    # Basic error
-    error = ProviderNotFoundError("test_provider")
-    assert "Provider not found: test_provider" in str(error)
-
-    # With available providers
-    error = ProviderNotFoundError("test_provider", ["provider1", "provider2"])
-    assert "Provider not found: test_provider" in str(error)
-    assert "Available providers: provider1, provider2" in str(error)
-
-
-def test_configuration_error():
-    """Test ConfigurationError."""
-    error = ConfigurationError("Invalid configuration")
-    assert "Invalid configuration" in str(error)
+@pytest.mark.parametrize("provider,available,expected", [
+    ("test_provider", None, "Provider not found: test_provider"),
+    ("test_provider", ["provider1", "provider2"], 
+     "Provider not found: test_provider.*Available providers: provider1, provider2"),
+])
+def test_provider_not_found_error(provider: str, available: list[str] | None, expected: str) -> None:
+    """Test ProviderNotFoundError with different configurations."""
+    with pytest.raises(ProviderNotFoundError, match=expected):
+        raise ProviderNotFoundError(provider, available)
 
 
-def test_dataset_error():
-    """Test DatasetError."""
-    error = DatasetError("Dataset error")
-    assert "Dataset error" in str(error)
+@pytest.mark.parametrize("exception_class,message", [
+    (ConfigurationError, "Invalid configuration"),
+    (DatasetError, "Dataset error"),
+    (PreprocessingError, "Preprocessing error"),
+    (GenerationError, "Generation error"),
+    (ModuleError, "Module error"),
+])
+def test_specific_exceptions(exception_class: type[PrivacyParkError], message: str) -> None:
+    """Test specific exception types."""
+    with pytest.raises(exception_class, match=message):
+        raise exception_class(message)
 
 
-def test_preprocessing_error():
-    """Test PreprocessingError."""
-    error = PreprocessingError("Preprocessing error")
-    assert "Preprocessing error" in str(error)
-
-
-def test_generation_error():
-    """Test GenerationError."""
-    error = GenerationError("Generation error")
-    assert "Generation error" in str(error)
-
-
-def test_module_error():
-    """Test ModuleError."""
-    error = ModuleError("Module error")
-    assert "Module error" in str(error)
-
-
-def test_exception_hierarchy():
-    """Test that the exception hierarchy works correctly."""
-    # All exceptions should be subclasses of PrivacyParkError
-    assert issubclass(ModelNotFoundError, PrivacyParkError)
-    assert issubclass(ProviderNotFoundError, PrivacyParkError)
-    assert issubclass(ConfigurationError, PrivacyParkError)
-    assert issubclass(DatasetError, PrivacyParkError)
-    assert issubclass(PreprocessingError, PrivacyParkError)
-    assert issubclass(GenerationError, PrivacyParkError)
-    assert issubclass(ModuleError, PrivacyParkError)
+@pytest.mark.parametrize("exception_class", [
+    ModelNotFoundError,
+    ProviderNotFoundError,
+    ConfigurationError,
+    DatasetError,
+    PreprocessingError,
+    GenerationError,
+    ModuleError,
+])
+def test_exception_hierarchy(exception_class: type[PrivacyParkError]) -> None:
+    """Test that all exceptions inherit from PrivacyParkError."""
+    assert issubclass(exception_class, PrivacyParkError)

@@ -1,8 +1,10 @@
 """Tests for the core registry module."""
 
-from typing import ClassVar
+from unittest.mock import Mock
 
 import pytest
+
+from pytest_mock import MockerFixture
 
 from privacypark.core.exceptions import ModelClassFormatError, ProviderNotFoundError
 from privacypark.core.registry import ModelRegistry, Registry
@@ -12,131 +14,79 @@ from privacypark.datatypes import Generator
 class TestRegistry:
     """Tests for the base Registry class."""
 
-    def test_register_and_get(self):
+    @pytest.fixture(autouse=True)
+    def _clear_registry(self, mocker: MockerFixture) -> None:
+        """Auto-clear registry for each test."""
+        mocker.patch.object(Registry, "_registry", {})
+
+    def test_register_and_get(self) -> None:
         """Test registering and retrieving components."""
+        Registry.register("test", str)
+        assert Registry.get("test") is str
 
-        # Create a fresh registry for this test
-        class TestRegistry(Registry):
-            _registry: ClassVar = {}
-
-        # Register a component
-        TestRegistry.register("test", str)
-        assert TestRegistry.get("test") is str
-
-        # Raises KeyError for unknown component
         with pytest.raises(KeyError):
-            TestRegistry.get("unknown")
+            Registry.get("unknown")
 
-    def test_list(self):
+    def test_list(self) -> None:
         """Test listing registered components."""
+        Registry.register("comp1", str)
+        Registry.register("comp2", int)
 
-        class TestRegistry(Registry):
-            _registry = {}
-
-        TestRegistry.register("comp1", str)
-        TestRegistry.register("comp2", int)
-
-        assert set(TestRegistry.list()) == {"comp1", "comp2"}
+        assert set(Registry.list()) == {"comp1", "comp2"}
 
 
 class TestModelRegistry:
     """Tests for the ModelRegistry class."""
 
-    def test_register_provider(self):
+    @pytest.fixture(autouse=True)
+    def _clear_model_registry(self, mocker: MockerFixture) -> None:
+        """Auto-clear model registry for each test."""
+        mocker.patch.object(ModelRegistry, "_providers", {})
+        mocker.patch.object(ModelRegistry, "_model_options", {})
+
+    @pytest.fixture
+    def mock_actor(self) -> Mock:
+        """Create a mock actor."""
+        actor = Mock()
+        actor.options.return_value = actor
+        actor.remote.side_effect = lambda model, **kwargs: f"MockActor({model})"
+        return actor
+
+    def test_register_provider(self, mock_actor: Mock) -> None:
         """Test registering and retrieving providers."""
+        other_actor = Mock()
+        other_actor.options.return_value = other_actor
+        other_actor.remote.side_effect = lambda model, **kwargs: f"OtherActor({model})"
 
-        # Create a fresh registry for this test
-        class TestModelRegistry(ModelRegistry):
-            _providers: ClassVar = {}
-            _model_options: ClassVar = {}
+        ModelRegistry.register_provider("mock", mock_actor)
+        ModelRegistry.register_provider("other", other_actor)
 
-        # Mock classes for testing
-        class MockActor:
-            @classmethod
-            def options(cls, **kwargs):
-                return cls
+        assert ModelRegistry.get_model("mock:model1") == "MockActor(model1)"
+        assert ModelRegistry.get_model("other:model2") == "OtherActor(model2)"
 
-            @classmethod
-            def remote(cls, model_name, **kwargs):
-                return f"MockActor({model_name})"
-
-        class OtherActor:
-            @classmethod
-            def options(cls, **kwargs):
-                return cls
-
-            @classmethod
-            def remote(cls, model_name, **kwargs):
-                return f"OtherActor({model_name})"
-
-        # Register providers
-        TestModelRegistry.register_provider("mock", MockActor)
-        TestModelRegistry.register_provider("other", OtherActor)
-
-        # Test retrieving models
-        model1 = TestModelRegistry.get_model("mock:model1")
-        assert model1 == "MockActor(model1)"
-
-        model2 = TestModelRegistry.get_model("other:model2")
-        assert model2 == "OtherActor(model2)"
-
-        # Test error cases
         with pytest.raises(ModelClassFormatError, match="'provider:model', but received: invalid"):
-            TestModelRegistry.get_model("invalid")
+            ModelRegistry.get_model("invalid")
 
         with pytest.raises(ProviderNotFoundError, match="Provider not found: unknown"):
-            TestModelRegistry.get_model("unknown:model")
+            ModelRegistry.get_model("unknown:model")
 
-    def test_model_options(self):
+    def test_model_options(self, mock_actor: Mock) -> None:
         """Test model options functionality."""
+        mock_actor.remote.return_value = "MockActor(special)"
 
-        # Create a fresh registry for this test
-        class TestModelRegistry(ModelRegistry):
-            _providers: ClassVar = {}
-            _model_options: ClassVar = {}
+        ModelRegistry.register_provider("mock", mock_actor)
+        ModelRegistry.register_model_options("mock:special", {"num_gpus": 0.5})
 
-        class MockActor:
-            @classmethod
-            def options(cls, **options):
-                cls.last_options = options
-                return cls
+        model = ModelRegistry.get_model("mock:special")
 
-            @classmethod
-            def remote(cls, model_name, **kwargs):
-                return (model_name, cls.last_options)
+        assert model == "MockActor(special)"
+        mock_actor.options.assert_called_once_with(runtime_env={}, num_gpus=0.5)
 
-        # Register provider and model options
-        TestModelRegistry.register_provider("mock", MockActor)
-        TestModelRegistry.register_model_options("mock:special", {"num_gpus": 0.5})
-
-        # Test options are passed correctly
-        model, options = TestModelRegistry.get_model("mock:special")
-        assert model == "special"
-        assert "num_gpus" in options
-        assert options["num_gpus"] == 0.5
-
-    def test_get_model_from_config(self):
+    def test_get_model_from_config(self, mock_actor: Mock) -> None:
         """Test creating a model from a Generator config."""
+        mock_actor.remote.return_value = "MockActor(test_model)"
+        ModelRegistry.register_provider("mock", mock_actor)
 
-        # Create a fresh registry for this test
-        class TestModelRegistry(ModelRegistry):
-            _providers = {}
-            _model_options = {}
-
-        class MockActor:
-            @classmethod
-            def options(cls, **options):
-                cls.last_options = options
-                return cls
-
-            @classmethod
-            def remote(cls, model_name, **kwargs):
-                return (model_name, cls.last_options, kwargs)
-
-        # Register provider
-        TestModelRegistry.register_provider("mock", MockActor)
-
-        # Create a generator config
         generator = Generator(
             model="mock:test_model",
             runtime_env={"env": "test"},
@@ -145,12 +95,13 @@ class TestModelRegistry:
             gen_params={"gen1": "value3"},
         )
 
-        # Get model from config
-        model, options, kwargs = TestModelRegistry.get_model_from_config(generator)
+        model = ModelRegistry.get_model_from_config(generator)
 
-        # Check results
-        assert model == "test_model"
-        assert options.get("runtime_env") == {"env": "test"}
-        assert kwargs.get("model_params") == {"param1": "value1"}
-        assert kwargs.get("fit_params") == {"fit1": "value2"}
-        assert kwargs.get("gen_params") == {"gen1": "value3"}
+        assert model == "MockActor(test_model)"
+        mock_actor.options.assert_called_once_with(runtime_env={"env": "test"})
+        mock_actor.remote.assert_called_once_with(
+            "test_model",
+            model_params={"param1": "value1"},
+            fit_params={"fit1": "value2"},
+            gen_params={"gen1": "value3"},
+        )
