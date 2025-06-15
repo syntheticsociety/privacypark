@@ -17,7 +17,6 @@ class TestDPartActor(AbstractActorTest):
     # Use CSV string method to avoid NumPy serialization issues
     GENERATOR_METHOD = "fit_and_generate_csv_string"
 
-
     @pytest.fixture(params=[("privbayes", {"epsilon": 1.0}), ("dpsynthpop", {"epsilon": 1.0}), ("independent", {})])
     def actor(self, request, ray_init):
         model_name, model_params = request.param
