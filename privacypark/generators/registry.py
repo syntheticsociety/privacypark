@@ -34,4 +34,6 @@ class GeneratorRegistry(ModelRegistry):
         "sdv:CTGANSynthesizer": {"num_gpus": 0.1},
         "sdv:TVAESynthesizer": {"num_gpus": 0.1},
         "sdv:GaussianCopulaSynthesizer": {"num_gpus": 0.01},
+        "privatepgm:aim": {"num_gpus": 0.1},
+        "privatepgm:mst": {"num_gpus": 0.1},
     }

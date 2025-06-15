@@ -10,7 +10,7 @@ import pandas as pd
 import ray
 
 from privacypark.datatypes import DomainConfig, Generator, WorkflowConfig
-from privacypark.generators.preprocessing import inverse_transform_data, transform_data
+from privacypark.generators.preprocessing import inverse_transform_data, transform_data, get_bounds_from_preprocessor
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.modules.base.module import AbstractModule
 from privacypark.utils.decorators import checkpoint
@@ -19,7 +19,7 @@ from privacypark.utils.decorators import checkpoint
 log = logging.getLogger(__name__)
 
 
-async def spin_actor(generator_config: Generator) -> tuple[ray.actor.ActorHandle, str, str, bool]:
+async def spin_actor(generator_config: Generator) -> tuple[ray.actor.ActorHandle, str, str, str, bool]:
     # Spin up the actor
     actor: ray.actor.ActorHandle = GeneratorRegistry.get_model_from_config(generator_config)
     actor_classname = await actor.get_class_name.remote()
@@ -37,7 +37,7 @@ async def spin_actor(generator_config: Generator) -> tuple[ray.actor.ActorHandle
 
     np_version_mismatch = np.__version__ != await actor.get_numpy_version.remote()
 
-    return actor, nominal_encoder, continuous_encoder, np_version_mismatch
+    return actor, actor_classname, nominal_encoder, continuous_encoder, np_version_mismatch
 
 
 async def generate_sample(
@@ -48,8 +48,15 @@ async def generate_sample(
     synth_count: int,
 ) -> pd.DataFrame:
     # Transform the data into the format expected by the generator
-    actor, nominal_encoder, continuous_encoder, np_version_mismatch = await spin_actor(generator_config)
+    actor, actor_classname, nominal_encoder, continuous_encoder, np_version_mismatch = await spin_actor(generator_config)
     data, preprocessor = transform_data(sample_df, domain, nominal_encoder, continuous_encoder)
+
+    # If using dpart, set differential privacy bounds from the sklearn preprocessor
+    # and replace the data with the transformed data
+    if actor_classname == "DPartActor":
+        bounds = get_bounds_from_preprocessor(data, preprocessor)
+        log.info("Setting bounds for DPartActor: %s", bounds)
+        await actor.set_bounds.remote(bounds)
 
     # Generation and inverse transformation
     if np_version_mismatch:

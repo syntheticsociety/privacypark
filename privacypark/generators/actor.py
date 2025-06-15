@@ -151,7 +151,7 @@ class SDVActor(AbstractActor):
         super().__init__(model_name, model_params, fit_params, gen_params)
         self._gen_params["output_file_path"] = "disable"
 
-    def _get_model_cls(self, model_name) -> ModelProtocol:
+    def _get_model_cls(self, model_name: str) -> ModelProtocol:
         import sdv.single_table
 
         return getattr(sdv.single_table, model_name)
@@ -232,7 +232,7 @@ class SynthCityActor(AbstractActor):
 
 @ray.remote(num_cpus=1)
 class DPartActor(AbstractActor):
-    def _get_model_cls(self, model_name: str):
+    def _get_model_cls(self, model_name: str) -> type[ModelProtocol]:
         from dpart.engines import DPsynthpop, Independent, PrivBayes
 
         models = {"privbayes": PrivBayes, "independent": Independent, "dpsynthpop": DPsynthpop}
@@ -241,72 +241,29 @@ class DPartActor(AbstractActor):
             raise ModelNotFoundError(model_name)
         return models[model_name]
 
-    def get_bounds(self, data: pd.DataFrame):
-        """
-        Determines bounds for each column based on naming convention and dtype,
-        and potentially converts column dtypes.
+    def set_bounds(self, bounds: dict[str, dict[str, typing.Any]]) -> None:
+        """Set bounds for the DPart model."""
+        self._bounds = bounds
 
-        Returns:
-            tuple[pd.DataFrame, dict]: The (potentially modified) DataFrame and the bounds dictionary.
-        """
-        from privacypark.generators.preprocessing import CATEGORICAL_PREFIXES, TransformType
-
-        bounds = {}
-        data = data.copy()
-
-        for col in data.columns:
-            col_dtype = data[col].dtype
-
-            if col.startswith(TransformType.MINMAX):
-                self._log_warning(
-                    "Column %s is expected to be in [0, 1] range, but min=%f, max=%f. "
-                    "Converting to float and setting bounds to [0.0, 1.0].",
-                    col,
-                    data[col].min(),
-                    data[col].max(),
-                )
-                bounds[col] = {"min": 0.0, "max": 1.0}  # Explicitly float
-                data[col] = data[col].astype(float)
-            elif col.startswith(TransformType.ONEHOT) or col_dtype.name == "bool":
-                # assert data[col].nunique() == 2, f"Column {col} is not binary."
-                self._log_warning(
-                    "Column %s is expected to be binary, but has %d unique values. "
-                    "Converting to boolean and setting bounds to [False, True].",
-                    col,
-                    data[col].nunique(),
-                )
-                bounds[col] = {"categories": [False, True]}
-                data[col] = data[col].astype("bool")
-            elif col.startswith(CATEGORICAL_PREFIXES) or col_dtype.name in ("category", "object"):
-                data[col] = data[col].astype("category")
-                categories = data[col].cat.categories.tolist()
-                bounds[col] = {"categories": categories}
-
-            elif pd.api.types.is_numeric_dtype(col_dtype):  # Catch remaining numeric types
-                col_min, col_max = data[col].min(), data[col].max()
-                assert col_min < col_max, f"Column {col} has no range (min={col_min}, max={col_max})."
-                bounds[col] = {"min": col_min, "max": col_max}
-                if col_dtype != "float":
-                    data[col] = data[col].astype(float)
-            else:
-                # Handle unexpected column types/prefixes if necessary
-                msg = f"Unhandled column type or prefix for column '{col}' (dtype: {col_dtype})"
-                raise TypeError(msg)
-
-        return data, bounds
-
-    def fit_model(self, data: pd.DataFrame):
-        data, bounds = self.get_bounds(data)
-
+    def fit_model(self, data: pd.DataFrame) -> ModelProtocol:
         model = self.get_model_instance()
-        model.bounds = bounds
+        if self._bounds:
+            self._log_debug("Setting DP bounds: %s", self._bounds)
+            model.bounds = self._bounds
+
+            # Convert columns to appropriate dtypes based on bounds
+            for col, bounds in self._bounds.items():
+                if "categories" in bounds:
+                    data[col] = data[col].astype("category")
+                else:
+                    data[col] = data[col].astype("float")
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             model.fit(data)
         return model
 
-    def generate_data(self, model, count: int):
+    def generate_data(self, model: ModelProtocol, count: int) -> pd.DataFrame:
         if not isinstance(count, int):
             msg = f"'count' must be an integer, but got {count!r} (type: {type(count).__name__})."
             raise TypeError(msg)
@@ -349,7 +306,7 @@ class CTABGANActor(AbstractActor):
         data: pd.DataFrame,
         target_eps: float,
         target_delta: float,
-        tol=1e-6,
+        tol: float = 1e-6,
     ) -> float:
         from scipy.optimize import minimize
 
@@ -369,7 +326,7 @@ class CTABGANActor(AbstractActor):
         steps_per_epoch = max(1, data.shape[0] // model.batch_size)
         steps = model.epochs * steps_per_epoch
 
-        def calculate_eps(sigma):
+        def calculate_eps(sigma: float):
             rdp = compute_rdp(q, sigma, steps, lmbds)
             eps, _, _ = get_privacy_spent(lmbds, rdp, target_delta=target_delta)
             return eps
@@ -506,7 +463,7 @@ class CTABGANActor(AbstractActor):
         return pd.DataFrame(arr, columns=columns)
 
 
-@ray.remote(num_cpus=1, num_gpus=0, runtime_env={"env_vars": {"JAX_PLATFORMS": "cpu"}})
+@ray.remote(num_cpus=1, num_gpus=0.1, runtime_env={"env_vars": {"JAX_PLATFORMS": "gpu"}})
 class PrivatePGMActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
         from privacypark.vendors.privatepgm import AIMModel, MSTModel
@@ -662,6 +619,8 @@ class TabPFNActor(AbstractActor):
 
     def fit_model(self, data: pd.DataFrame) -> tuple:
         import torch
+
+        from privacypark.generators.preprocessing import identify_continuous
 
         # Subsample to pretraining limit
         if data.shape[0] > 10000:
