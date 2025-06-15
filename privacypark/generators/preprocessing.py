@@ -276,3 +276,59 @@ def identify_categorical(df: pd.DataFrame) -> list[str]:
     """Identify columns that were likely processed as categorical features (nominal or ordinal)."""
     _, categorical_cols = identify_column_types(df)
     return categorical_cols
+
+
+def get_bounds_from_preprocessor(data: pd.DataFrame, preprocessor: ColumnTransformer) -> dict[str, dict[str, float | list]]:
+    """Extract DP bounds for dpart from a fitted ColumnTransformer."""
+    bounds = {}
+    MIN_RANGE = 1e-8
+
+    for name, transformer, feature_names in preprocessor.transformers_:
+        if transformer == "drop" or not feature_names:
+            continue
+
+        # Get the output column names for this transformer
+        slice_obj = preprocessor.output_indices_[name]
+        output_cols = preprocessor.get_feature_names_out()[slice_obj]
+
+        match transformer:
+            case "passthrough":  # Passthrough columns - infer bounds from data
+                for orig_col, out_col in zip(feature_names, output_cols, strict=False):
+                    col_data = data[orig_col].dropna()
+                    if pd.api.types.is_numeric_dtype(col_data):
+                        col_min, col_max = col_data.min(), col_data.max()
+                        col_range = max(col_max - col_min, MIN_RANGE)
+                        bounds[out_col] = {"min": float(col_min), "max": float(col_min + col_range)}
+                    else:
+                        bounds[out_col] = {"categories": sorted(col_data.astype(str).unique())}
+
+            case MinMaxScaler():  # MinMax transformed columns are always [0, 1]
+                for col in output_cols:
+                    bounds[col] = {"min": 0.0, "max": 1.0}
+
+            case KBinsDiscretizer():  # Discretized columns are ordinal integers [0, n_bins-1]
+                n_bins = transformer.n_bins_[0] if hasattr(transformer, "n_bins_") else transformer.n_bins
+                for col in output_cols:
+                    bounds[col] = {"min": 0.0, "max": float(n_bins - 1)}
+
+            case OneHotEncoder():
+                # One-hot encoded columns are binary [0, 1]
+                for col in output_cols:
+                    bounds[col] = {"min": 0.0, "max": 1.0}
+
+            case OrdinalEncoder():
+                # Ordinal encoded columns are integers [0, n_categories-1]
+                for i, col in enumerate(output_cols):
+                    bounds[col] = {"min": 0.0, "max": float(len(transformer.categories_[i]) - 1)}
+
+            case _:
+                # Unknown transformer - try to infer from output data
+                log.warning(f"Unknown transformer type {type(transformer)}, inferring bounds from data")
+                output_data = preprocessor.transform(data)[:, slice_obj]
+
+                for i, col in enumerate(output_cols):
+                    col_min, col_max = np.nanmin(output_data[:, i]), np.nanmax(output_data[:, i])
+                    col_range = max(col_max - col_min, MIN_RANGE)
+                    bounds[col] = {"min": float(col_min), "max": float(col_min + col_range)}
+
+    return bounds

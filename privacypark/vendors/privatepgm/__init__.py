@@ -14,12 +14,14 @@ def reset_jax_to_cpu():
 
 
 class MSTModel:
-    def __init__(self, epsilon=1.0, delta=1e-9):
+    def __init__(self, epsilon=1.0, delta=1e-9, force_cpu: bool = False):
         self.epsilon = epsilon
         self.delta = delta
         self.model = None
         self.undo_compress_fn = None
-        reset_jax_to_cpu()
+        
+        if force_cpu:
+            reset_jax_to_cpu()
 
     def fit(self, data: pd.DataFrame):
         from mbi import Dataset, Domain, estimation  # noqa: I001
@@ -46,10 +48,12 @@ class MSTModel:
 
 
 class AIMModel:
-    def __init__(self, epsilon=1.0, delta=1e-9):
+    def __init__(self, epsilon=1.0, delta=1e-9, force_cpu: bool = False):
         self.epsilon = epsilon
         self.delta = delta
-        reset_jax_to_cpu()
+
+        if force_cpu:
+            reset_jax_to_cpu()
 
     def fit(
         self,
