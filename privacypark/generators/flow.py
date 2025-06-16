@@ -7,10 +7,9 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import ray
 
 from privacypark.datatypes import DomainConfig, Generator, WorkflowConfig
-from privacypark.generators.preprocessing import inverse_transform_data, transform_data, get_bounds_from_preprocessor
+from privacypark.generators.preprocessing import get_bounds_from_preprocessor, inverse_transform_data, transform_data
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.modules.base.module import AbstractModule
 from privacypark.utils.decorators import checkpoint
@@ -19,70 +18,97 @@ from privacypark.utils.decorators import checkpoint
 log = logging.getLogger(__name__)
 
 
-async def spin_actor(generator_config: Generator) -> tuple[ray.actor.ActorHandle, str, str, str, bool]:
-    # Spin up the actor
-    actor: ray.actor.ActorHandle = GeneratorRegistry.get_model_from_config(generator_config)
-    actor_classname = await actor.get_class_name.remote()
-    nominal_encoder = (
-        "passthrough"
-        if actor_classname in ("SDVActor", "SynthCityActor")
-        else "OneHotEncoder"
-        if actor_classname == "DPartActor"
-        else "OrdinalEncoder"
-    )
-    log.debug("Using nominal encoder %s for actor %s", nominal_encoder, actor_classname)
-    # add an ordinal encoder to kbin discretizer for privatepgm and rap
-    continuous_encoder = "kbin" if actor_classname in ("PrivatePGMActor", "RAPActor") else "minmax"
-    log.debug("Using continuous encoder %s for actor %s", continuous_encoder, actor_classname)
+class SingleRunGenerator:
+    def __init__(
+        self,
+        sample_df_path: Path,
+        domain_path: Path,
+        generator_config: Generator,
+        rep: int,
+        synth_count: int,
+        output_path: Path,
+    ) -> None:
+        self.sample_df_path = sample_df_path
+        self.domain_path = domain_path
+        self.generator_config = generator_config
+        self.rep = rep
+        self.synth_count = synth_count
+        self.output_path = output_path
+        self.output_path.mkdir(parents=True, exist_ok=True)
 
-    np_version_mismatch = np.__version__ != await actor.get_numpy_version.remote()
+        # Actor info attributes
+        self.classname = GeneratorRegistry.get_class_name_from_config(self.generator_config)
+        self.nominal_encoder = None
+        self.continuous_encoder = None
 
-    return actor, actor_classname, nominal_encoder, continuous_encoder, np_version_mismatch
+    async def determine_encoder_types(self) -> None:
+        # Determine encoder types based on actor class
+        encoder_config = {
+            ("SDVActor", "SynthCityActor"): ("passthrough", "minmax"),
+            ("DPartActor",): ("OneHotEncoder", "minmax"),
+            ("PrivatePGMActor", "RAPActor"): ("OrdinalEncoder", "kbin"),
+        }
+        for classes, (nominal, continuous) in encoder_config.items():
+            if self.classname in classes:
+                nominal_encoder = nominal
+                continuous_encoder = continuous
+                break
+        else:
+            nominal_encoder = "OrdinalEncoder"
+            continuous_encoder = "minmax"
+
+        log.debug("Using encoders: nominal=%s, continuous=%s for %s",
+                 nominal_encoder, continuous_encoder, self.classname)
+
+        return nominal_encoder, continuous_encoder
 
 
-async def generate_sample(
-    sample_df: pd.DataFrame,
-    domain: DomainConfig,
-    generator_config: Generator,
-    rep_number: int,
-    synth_count: int,
-) -> pd.DataFrame:
-    # Transform the data into the format expected by the generator
-    actor, actor_classname, nominal_encoder, continuous_encoder, np_version_mismatch = await spin_actor(generator_config)
-    data, preprocessor = transform_data(sample_df, domain, nominal_encoder, continuous_encoder)
+    @checkpoint(relative_path="{self.sample_df_path.stem}.encoded.csv", no_reload=False)
+    async def generate_encoded_data(self, data: pd.DataFrame, preprocessor) -> pd.DataFrame:
+        """Generate encoded synthetic data."""
+        actor = GeneratorRegistry.get_model_from_config(self.generator_config)
 
-    # If using dpart, set differential privacy bounds from the sklearn preprocessor
-    # and replace the data with the transformed data
-    if actor_classname == "DPartActor":
-        bounds = get_bounds_from_preprocessor(data, preprocessor)
-        log.info("Setting bounds for DPartActor: %s", bounds)
-        await actor.set_bounds.remote(bounds)
+        # Set bounds for DPartActor if needed
+        if self.classname == "DPartActor":
+            bounds = get_bounds_from_preprocessor(data, preprocessor)
+            log.info("Setting bounds for DPartActor: %s", bounds)
+            await actor.set_bounds.remote(bounds)
 
-    # Generation and inverse transformation
-    if np_version_mismatch:
-        log.info("Encountered numpy version mismatch. Using CSV serialization as a fallback.")
-        # Serialize DataFrame to CSV in memory
-        csv_buffer = io.StringIO()
-        data.to_csv(csv_buffer, index=False)
-        csv_str = csv_buffer.getvalue()
+        np_version_mismatch = np.__version__ != await actor.get_numpy_version.remote()
+        if np_version_mismatch:
+            log.info("Numpy version mismatch. Using CSV serialization fallback.")
+            csv_buffer = io.StringIO()
+            data.to_csv(csv_buffer, index=False)
+            encoded_data_str = await actor.fit_and_generate_csv_string.remote(
+                csv_buffer.getvalue(), self.synth_count, _random_seed_offset=self.rep
+            )
+            return pd.read_csv(io.StringIO(encoded_data_str))
 
-        encoded_data_str = await actor.fit_and_generate_csv_string.remote(
-            csv_str, synth_count, _random_seed_offset=rep_number
-        )
-        encoded_data = pd.read_csv(io.StringIO(encoded_data_str))
-    else:
-        encoded_data = await actor.fit_and_generate.remote(data, synth_count, _random_seed_offset=rep_number)
+        return await actor.fit_and_generate.remote(data, self.synth_count, _random_seed_offset=self.rep)
 
-    # Decode the generated data
-    synth_df = inverse_transform_data(encoded_data, preprocessor)
+    @checkpoint(relative_path="{self.sample_df_path.stem}.synthetic.csv", no_reload=True)
+    async def run(self) -> pd.DataFrame:
+        """Run complete synthetic data generation pipeline."""
+        # Load configuration and data
+        domain = DomainConfig.from_json_string(self.domain_path.read_text())
+        sample_df = pd.read_csv(self.sample_df_path)
 
-    for col in synth_df.columns:
-        synth_df[col] = synth_df[col].astype(sample_df.dtypes[col], errors="ignore")
-    return synth_df
+        # Initialize actor and transform data
+        nominal_encoder, continuous_encoder = await self.determine_encoder_types()
+        data, preprocessor = transform_data(sample_df, domain, nominal_encoder, continuous_encoder)
+
+        # Generate and transform synthetic data
+        encoded_data = await self.generate_encoded_data(data, preprocessor)
+        synth_df = inverse_transform_data(encoded_data, preprocessor)
+
+        # Preserve original data types
+        for col in synth_df.columns:
+            synth_df[col] = synth_df[col].astype(sample_df.dtypes[col], errors="ignore")
+        return synth_df
 
 
 class GeneratorFlow(AbstractModule):
-    def __init__(self, module_name: str, cfg: WorkflowConfig, ui):
+    def __init__(self, module_name: str, cfg: WorkflowConfig, ui) -> None:
         super().__init__(module_name, cfg, ui)
 
         module_name_short = module_name.split(".")[-1]
@@ -92,37 +118,31 @@ class GeneratorFlow(AbstractModule):
         self.synth_count = module.synth_count
         self.output_path = Path(module.output_path)
 
-    @checkpoint(
-        relative_path="rep={rep_number}/model={generator_config.name}/{sample_df_path.stem}.synthetic.csv",
-        no_reload=True,
-    )
-    async def run_each_rep(self, sample_df_path, domain_path, generator_config, rep_number):
-        # Load domain configuration
-        json_string = domain_path.read_text()
-        domain = DomainConfig.from_json_string(json_string)
-
-        return await generate_sample(
-            pd.read_csv(sample_df_path), domain, generator_config, rep_number, self.synth_count
-        )
-
     async def run_each(
         self,
-        generator_config,
-    ):
+        generator_config: Generator,
+    ) -> None:
         futures = []
-        for i in range(self.reps):
-            rep_folder = self.output_path / f"rep={i}"
+        for rep in range(self.reps):
+            rep_folder = self.output_path / f"rep={rep}"
 
             all_sample_paths = sorted(rep_folder.glob("*.sample.csv"))
             all_domain_paths = sorted(rep_folder.glob("*.sample.json"))
 
             for sample_df_path, domain_path in zip(all_sample_paths, all_domain_paths, strict=True):
-                f = self.run_each_rep(sample_df_path, domain_path, generator_config, i)
-                futures.append(f)
+                single_run = SingleRunGenerator(
+                    sample_df_path,
+                    domain_path,
+                    generator_config,
+                    rep,
+                    self.synth_count,
+                    rep_folder / f"model={generator_config.name}",
+                )
+                futures.append(single_run.run())
 
         await self._collect_futures_with_progress(futures, generator_config.name)
 
-    async def run(self):
+    async def run(self) -> None:
         """
         Run synthetic data generation for the specified module, e.g.,
         privacy.attribute_inference or privacy.membership_inference.
