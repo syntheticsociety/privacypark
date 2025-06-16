@@ -90,6 +90,9 @@ def _format_path_with_params(func, obj, args, kwargs, path_template):
 
     # Format the path template with actual parameter values
     try:
+        # If this is an instance method, include the object in params for formatting
+        if obj is not None:
+            params['self'] = obj
         return string.Formatter().vformat(path_template, (), params)
     except KeyError as e:
         error_message = f"Missing parameter in path template: {e}"
@@ -234,10 +237,10 @@ def checkpoint(
         checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
         if checkpoint_path.suffix == ".chk":
             checkpoint_path.touch()
+            return None
         else:
             CheckpointManager.save(result, checkpoint_path, file_format)
-
-        return None
+            return None if no_reload else result
 
     def sync_wrapper(*args, **kwargs):
         # Get checkpoint path
@@ -256,16 +259,16 @@ def checkpoint(
         checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
         if checkpoint_path.suffix == ".chk":
             checkpoint_path.touch()
-        else:
-            CheckpointManager.save(result, checkpoint_path, file_format)
+            return None
 
-        return None
+        CheckpointManager.save(result, checkpoint_path, file_format)
+        return None if no_reload else result
 
     return async_wrapper if is_coroutine else sync_wrapper
 
 
 @checkpoint(absolute_path="{output_path}.chk")
-def collect_all(result_path: Path, output_path: Path, keys: dict):
+def collect_all(result_path: Path, output_path: Path, keys: dict) -> None:
     """
     Collect all results into a single CSV file.
 

@@ -72,3 +72,14 @@ class ModelRegistry(Registry):
             fit_params=g.fit_params,
             gen_params=g.gen_params,
         )
+
+    @classmethod
+    def get_class_name_from_config(cls, g: Generator) -> str:
+        """Get the class name of a model from a Generator configuration."""
+        if g.model.count(":") != 1:
+            raise ModelClassFormatError(g.model)
+
+        provider, model = g.model.split(":", 1)
+        if provider in cls._providers:
+            return cls._providers[provider].__ray_metadata__.class_name
+        raise ProviderNotFoundError(provider, list(cls._providers.keys()))
