@@ -141,18 +141,16 @@ tqdm = "*"
 
 [tool.pixi.feature.feat-privatepgm]
 target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, cudnn = {version = "9.8.0.*", channel="nvidia"} }
-target.linux-64.pypi-dependencies = {jax = {version = "==0.6.0", extras = ["cuda12-local"] } }
+target.linux-64.pypi-dependencies = {jax = {version = "==0.6.0", extras = ["cuda12-local"] }, tensorflow = ">=2.19"}
 [tool.pixi.feature.feat-privatepgm.dependencies]
-numpy = "*"
+numpy = ">=2.1.0,<2.2"  # fix for tensorflow
 scipy = "*"
 pandas = "*"
 tqdm = "*"
 joblib = "*" # for sklearn dump and load
 scikit-learn = ">=1.6.1,<2"
-memray = "*"
-scalene = "*"
 [tool.pixi.feature.feat-privatepgm.pypi-dependencies]
-private-pgm = {git = "https://github.com/ryan112358/private-pgm.git"}
+mbi = "==1.0.0"
 
 [tool.pixi.feature.feat-tablediffusion]
 target.linux-64.dependencies = {cuda = {version = "11.7.*", channel="nvidia"}, pytorch-cuda = {version = "11.7.*", channel="pytorch"}, mkl = "2024.0.*"}
@@ -166,7 +164,7 @@ target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, p
 [tool.pixi.feature.feat-tabpfn.dependencies]
 pytorch = {version = ">=2.1,<3", channel="pytorch"}
 [tool.pixi.feature.feat-tabpfn.pypi-dependencies]
-tabpfn  = ">= 2.0.0,<2.1.0"
+tabpfn  = ">= 2.1.1,<3"
 tabpfn-extensions = {git = "https://github.com/PriorLabs/tabpfn-extensions.git", extras = ["all"]}
 
 
