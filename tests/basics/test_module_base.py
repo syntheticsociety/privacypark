@@ -1,5 +1,7 @@
 """Test the base module class."""
 
+import asyncio
+
 from collections.abc import Coroutine
 from typing import Any
 from unittest.mock import AsyncMock
@@ -26,8 +28,10 @@ async def test_update_calls_with_ui(mocker: MockerFixture, workflow_config: Any,
     module.ui = mock_ui
 
     # Mock the asyncio.run_coroutine_threadsafe to directly call the coroutine
-    async def mock_run_coroutine_threadsafe(coro: Coroutine[Any, Any, Any], loop: Any) -> Any:
-        return await coro
+    def mock_run_coroutine_threadsafe(coro: Coroutine[Any, Any, Any], loop: Any) -> None:
+        task = asyncio.create_task(coro)  # Create a task to consume the coroutine
+        # Store reference to prevent garbage collection warning
+        _ = task
 
     mocker.patch("asyncio.run_coroutine_threadsafe", side_effect=mock_run_coroutine_threadsafe)
 

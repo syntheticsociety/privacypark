@@ -18,6 +18,27 @@ from privacypark.utils.decorators import checkpoint
 log = logging.getLogger(__name__)
 
 
+def determine_encoder_types(classname):
+    # Determine encoder types based on actor class
+    encoder_config = {
+        ("SDVActor", "SynthCityActor"): ("passthrough", "minmax"),
+        ("DPartActor",): ("OneHotEncoder", "minmax"),
+        ("PrivatePGMActor", "RAPActor"): ("OrdinalEncoder", "kbin"),
+    }
+    for classes, (nominal, continuous) in encoder_config.items():
+        if classname in classes:
+            nominal_encoder = nominal
+            continuous_encoder = continuous
+            break
+    else:
+        nominal_encoder = "OrdinalEncoder"
+        continuous_encoder = "minmax"
+
+    log.debug("Using encoders: nominal=%s, continuous=%s for %s",
+                nominal_encoder, continuous_encoder, classname)
+
+    return nominal_encoder, continuous_encoder
+
 class SingleRunGenerator:
     def __init__(
         self,
@@ -40,28 +61,6 @@ class SingleRunGenerator:
         self.classname = GeneratorRegistry.get_class_name_from_config(self.generator_config)
         self.nominal_encoder = None
         self.continuous_encoder = None
-
-    async def determine_encoder_types(self) -> None:
-        # Determine encoder types based on actor class
-        encoder_config = {
-            ("SDVActor", "SynthCityActor"): ("passthrough", "minmax"),
-            ("DPartActor",): ("OneHotEncoder", "minmax"),
-            ("PrivatePGMActor", "RAPActor"): ("OrdinalEncoder", "kbin"),
-        }
-        for classes, (nominal, continuous) in encoder_config.items():
-            if self.classname in classes:
-                nominal_encoder = nominal
-                continuous_encoder = continuous
-                break
-        else:
-            nominal_encoder = "OrdinalEncoder"
-            continuous_encoder = "minmax"
-
-        log.debug("Using encoders: nominal=%s, continuous=%s for %s",
-                 nominal_encoder, continuous_encoder, self.classname)
-
-        return nominal_encoder, continuous_encoder
-
 
     @checkpoint(relative_path="{self.sample_df_path.stem}.encoded.csv", no_reload=False)
     async def generate_encoded_data(self, data: pd.DataFrame, preprocessor) -> pd.DataFrame:
@@ -94,7 +93,7 @@ class SingleRunGenerator:
         sample_df = pd.read_csv(self.sample_df_path)
 
         # Initialize actor and transform data
-        nominal_encoder, continuous_encoder = await self.determine_encoder_types()
+        nominal_encoder, continuous_encoder = determine_encoder_types(self.classname)
         data, preprocessor = transform_data(sample_df, domain, nominal_encoder, continuous_encoder)
 
         # Generate and transform synthetic data
