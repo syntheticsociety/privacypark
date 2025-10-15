@@ -575,7 +575,7 @@ class TabPFNActor(AbstractActor):
         return TabPFNUnsupervisedModel
 
     def download_models(self):
-        from tabpfn.model.loading import _user_cache_dir, download_all_models
+        from tabpfn.model_loading import _user_cache_dir, download_all_models
 
         cache_dir = _user_cache_dir(platform=sys.platform, appname="tabpfn")
         model_file = cache_dir / "model.zip"
