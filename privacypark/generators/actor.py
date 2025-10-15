@@ -79,6 +79,17 @@ class AbstractActor:
     def get_class_name(self) -> str:
         return self.__class__.__name__
 
+    def _normalize_dataframe_dtypes(self, df: pd.DataFrame) -> pd.DataFrame:
+        """Convert JAX objects, or similar, to numpy/python equivalents."""
+        def convert_to_numpy(obj):
+            if hasattr(obj, 'numpy'):
+                return obj.numpy()
+            if hasattr(obj, '__array__'):
+                return np.asarray(obj)
+            return obj
+
+        return df.map(convert_to_numpy)
+        
     def get_model_instance(self, **kwargs: dict) -> ModelProtocol:
         model_cls = self._get_model_cls(self._model_name)
         self._log_debug("Creating model instance with parameters %s and %s", self._model_params, kwargs)
@@ -119,6 +130,10 @@ class AbstractActor:
         self._log_debug("Parsed CSV data with shape %s", data.shape)
         synth_df = self.fit_and_generate(data, count, _random_seed_offset=_random_seed_offset)
         self._log_debug("Generated synthetic data with shape %s", synth_df.shape)
+        
+        # Convert any non-standard array types (e.g., jaxlib) to native numpy arrays
+        synth_df = self._normalize_dataframe_dtypes(synth_df)
+        
         csv_buffer = io.StringIO()
         synth_df.to_csv(csv_buffer, index=False)
         return csv_buffer.getvalue()
