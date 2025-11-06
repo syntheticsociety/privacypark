@@ -20,7 +20,7 @@ classifiers = [
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
-[tool.pixi.project]
+[tool.pixi.workspace]
 channels = ["nvidia", "conda-forge", "pytorch"]
 platforms = ["linux-64"]
 
