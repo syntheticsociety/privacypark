@@ -4,7 +4,7 @@ import ray
 
 from privacypark.generators.actor import TabPFNActor
 
-from .abstract import AbstractActorTest, ray_init, sample_data
+from .abstract import AbstractActorTest, sample_data
 
 
 class TestTabPFNActor(AbstractActorTest):

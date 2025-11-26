@@ -35,10 +35,12 @@ def ray_session():
     """Initialize Ray once per test session."""
     import os
 
-    os.environ["RAY_RUNTIME_ENV_PLUGINS"] = '[{"class": "privacypark.ray_plugins.pixi:PixiPlugin"}]'
-    ray.init(ignore_reinit_error=True, num_cpus=4, num_gpus=1)
+    if not ray.is_initialized():
+        os.environ["RAY_RUNTIME_ENV_PLUGINS"] = '[{"class": "privacypark.ray_plugins.pixi:PixiPlugin"}]'
+        ray.init(ignore_reinit_error=True)
     yield
-    ray.shutdown()
+    if ray.is_initialized():
+        ray.shutdown()
 
 
 @pytest.fixture

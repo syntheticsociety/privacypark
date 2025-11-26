@@ -20,7 +20,7 @@ def ray_init() -> None:
     """Initialize Ray for tests."""
     if not ray.is_initialized():
         os.environ["RAY_RUNTIME_ENV_PLUGINS"] = '[{"class": "privacypark.ray_plugins.pixi:PixiPlugin"}]'
-        ray.init(local_mode=True, num_cpus=1)
+        ray.init(local_mode=True)
     yield
     if ray.is_initialized():
         ray.shutdown()

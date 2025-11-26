@@ -4,7 +4,7 @@ import ray
 
 from privacypark.generators.actor import RAPActor
 
-from .abstract import AbstractActorTest, ray_init, sample_data
+from .abstract import AbstractActorTest, sample_data
 
 
 class TestRAPActor(AbstractActorTest):
