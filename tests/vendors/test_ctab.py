@@ -4,7 +4,7 @@ import ray
 
 from privacypark.generators.actor import CTABGANActor
 
-from .abstract import AbstractActorTest, ray_init, sample_data
+from .abstract import AbstractActorTest, sample_data
 
 
 class TestCTABGANActor(AbstractActorTest):

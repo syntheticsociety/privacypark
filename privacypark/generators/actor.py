@@ -88,8 +88,8 @@ class AbstractActor:
                 return np.asarray(obj)
             return obj
 
-        return df.map(convert_to_numpy)
-        
+        return df.applymap(convert_to_numpy)  # backward compatibility with pandas <2.1.0
+
     def get_model_instance(self, **kwargs: dict) -> ModelProtocol:
         model_cls = self._get_model_cls(self._model_name)
         self._log_debug("Creating model instance with parameters %s and %s", self._model_params, kwargs)
@@ -247,6 +247,10 @@ class SynthCityActor(AbstractActor):
 
 @ray.remote(num_cpus=1)
 class DPartActor(AbstractActor):
+    def __init__(self, model_name, model_params=None, fit_params=None, gen_params=None) -> None:
+        super().__init__(model_name, model_params, fit_params, gen_params)
+        self._bounds = None
+
     def _get_model_cls(self, model_name: str) -> type[ModelProtocol]:
         from dpart.engines import DPsynthpop, Independent, PrivBayes
 
