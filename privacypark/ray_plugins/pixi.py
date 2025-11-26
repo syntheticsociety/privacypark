@@ -1,3 +1,4 @@
+import functools
 import json
 import logging
 
@@ -15,10 +16,9 @@ if TYPE_CHECKING:
     from ray.runtime_env.runtime_env import RuntimeEnv
 
 
+@functools.lru_cache(maxsize=1)  # Cache the result to avoid repeated calls
 def get_pixi_env_list() -> list:
-    """
-    Get pixi env list.
-    """
+    """Get pixi env list."""
     try:
         exec_cmd(["pixi", "--help"], throw_on_error=False)
     except OSError as err:
@@ -43,14 +43,14 @@ class PixiPlugin(RuntimeEnvPlugin):
         runtime_env: "RuntimeEnv",
         context: "RuntimeEnvContext",
         logger: logging.Logger,
-    ):
-        if "pixi" not in runtime_env:
+    ) -> None:
+        pixi_config_raw = runtime_env.get("pixi")
+        if pixi_config_raw is None:
             return
-        runtime_env_pixi = runtime_env["pixi"]
 
         pixi_config = PixiRuntimeEnvConfig(
-            env=runtime_env_pixi["env"],
-            execution_method=runtime_env_pixi.get("execution_method", "pixi-prefix"),
+            env=pixi_config_raw["env"],
+            execution_method=pixi_config_raw.get("execution_method", "pixi-prefix"),
         )
 
         # Dictionary of all pixi environments in current folder
