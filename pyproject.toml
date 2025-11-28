@@ -21,48 +21,40 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.pixi.workspace]
-channels = ["nvidia", "conda-forge", "pytorch"]
+channels = ["nvidia", "conda-forge"]
 platforms = ["linux-64"]
 
 [tool.pixi.tasks]
 privacypark = {cmd = ["python", "-m", "privacypark"]}
 
-[tool.pixi.pypi-dependencies]
-privacypark = { path = ".", editable = true }
-gurobipy = "*"
-privacy-estimates = "*"
-ray = {version = "==2.44.1", extras = ["default"]}
-attrs = "*"
-cattrs = "*"
+[tool.pixi.system-requirements]
+cuda = "13.0"
 
 [tool.pixi.dependencies]
-python = "==3.10.0"
-pytorch = { channel = "pytorch" }
+pytorch-gpu = "*"
 omegaconf = "*"
-click = "*"
-numpy = ">=2.0,<3.0"
+click = "==8.2.1" # Locked because of Ray and python 3.10, see https://discuss.ray.io/t/ray-start-head-failing-due-to-not-valid-sentinel/23121
+numpy = "*"
 scipy = "*"
 pandas = "*"
 tqdm = "*"
-scikit-learn = { channel = "conda-forge" }
+scikit-learn = "*"
 rich = "*"
 textual = "*"
 
+[tool.pixi.pypi-dependencies]
+privacypark = { path = ".", editable = true }
 
-[tool.pixi.target.linux-64.dependencies]
-cuda = {version = "12.1.*", channel="nvidia"}
-pytorch-cuda = {version = "12.1.*", channel="pytorch"}
-libnvjitlink = {version = "*", channel="nvidia"}
 
+# Environments and Features
 [tool.pixi.environments]
-env-synthcity = {features = ["feat-synthcity", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-synthcity"}
-env-sdv = {features = ["feat-sdv", "feat-min-reqs"], no-default-feature = false}
-env-dpart = {features = ["feat-dpart", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-dpart"}
-env-ctabgan = {features = ["feat-ctabgan", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-ctabgan"}
-env-privatepgm = {features = ["feat-privatepgm", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-privatepgm"}
-env-tablediffusion = {features = ["feat-tablediffusion", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-tablediffusion"}
-env-tabpfn = {features = ["feat-tabpfn", "feat-min-reqs"], no-default-feature = true, solve-group = "grp-tabpfn"}
-env-tests = {features = ["feat-tests", "feat-min-reqs"]}
+# Base environments
+default = ["min-reqs"]
+env-tests = {features = ["tests", "min-reqs"]}
+# SDG environments
+env-dpart = {features = ["dpart", "min-reqs"], no-default-feature = true}
+env-sdv = {features = ["sdv", "min-reqs"], no-default-feature = false}
+env-synthcity = {features = ["synthcity", "min-reqs"], no-default-feature = true}
 
 
 
@@ -70,102 +62,67 @@ env-tests = {features = ["feat-tests", "feat-min-reqs"]}
 #                         Configuration for features                          #
 ###############################################################################
 
-[tool.pixi.feature.feat-tests.dependencies]
-memray = ">=1.15.0,<2"
-pytest-memray = ">=1.7.0,<2"
-scalene = ">=1.5.41,<2"
-py-spy = ">=0.3.14,<0.4"
-ipython = ">=8.30.0,<9"
-hypothesis = ">=6.125.1,<7"
-pytest-asyncio = ">=0.25.3,<0.26"
-pytest-html = ">=4.1.1,<5"
+# min-reqs are all common dependencies among environments 
+[tool.pixi.feature.min-reqs.dependencies]
+python = "3.10.*"
+packaging = ">=20,<22"
+attrs = "*"
+cattrs = "*"
+
+[tool.pixi.feature.min-reqs.pypi-dependencies]
+ray = {version = "==2.52.0",extras = ["default"]}
+grpcio = ">=1.76.0, <2"
+
+# tests contains dependencies just required for testing 
+[tool.pixi.feature.tests.dependencies]
 pytest = "*"
-pytest-cov = "*"
-pytest-xdist = "*"
+memray = "*"
+pytest-memray = "*"
 pytest-mock = "*"
-pytest-sugar = "*"
-gputil = "*"
-psutil = "*"
-matplotlib = "*"
-[tool.pixi.feature.feat-tests.tasks]
+hypothesis = "*"
+pytest-asyncio = "*"
+
+[tool.pixi.feature.tests.tasks]
 pytest = {cmd= ["python", "-m", "pytest"]}
 
-[tool.pixi.feature.feat-min-reqs.dependencies]
-python = "==3.10.0"
-packaging = ">=20,<22"
+# ctabgan requirements
+#[tool.pixi.feature.ctabgan]
+#target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "*"}
+#[tool.pixi.feature.ctabgan.dependencies]
+#numpy = ">=1.20,<2.0"
+#pytorch = {version = "==2.1.0", channel="pytorch"}
+#pandas = "*"
+#scikit-learn = "*"
+#scipy = "*"
+#tqdm = "*"
 
-[tool.pixi.feature.feat-min-reqs.pypi-dependencies]
-ray = "==2.44.1"
-cattrs = "*"
-attrs = "*"
-privacypark = {path = ".", editable = true}
-
-[tool.pixi.feature.feat-synthcity]
-target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "<2024.1", cuda-cccl = {version = "12.1.*", channel="nvidia"}, libnvjitlink = {version = "*", channel="nvidia"}}
-pypi-dependencies = { synthcity = "==0.2.11", tsai = "==0.3.9", fastcore = "==1.7.29" }
-[tool.pixi.feature.feat-synthcity.dependencies]
-omegaconf = "*"
-pytorch = {version = "==2.2.2", channel="pytorch"}
-torchvision = {version = "==0.17.2", channel="pytorch"}
-transformers = ">=4.49,<4.50"
-numpy = ">=1.20,<2.0"
-networkx = ">2.0,<3.0"
-libxcrypt = ">=4.4.36,<5"
-[tool.pixi.feature.feat-synthcity.tasks]
-synthcity-compile-pykeops = {cmd= ["bash", "scripts/compile_pykeops.sh"]}
-synthcity-test-pykeops = {cmd= ["python", "-c", "import pykeops; pykeops.test_numpy_bindings()"]}
-
-[tool.pixi.feature.feat-sdv]
-dependencies = {grpcio = "*", pandas = "*"}
-pypi-dependencies = {sdv = ">=1.17.2,<1.18"}
-
-[tool.pixi.feature.feat-dpart.dependencies]
+# dpart requirements
+[tool.pixi.feature.dpart.dependencies]
 numpy = "==1.22.3"
 pandas = "==1.4.2"
 scikit-learn = "==1.0.2"
 diffprivlib = "==0.5.1"
 tqdm = ">=4.67.1,<4.68"
 certifi = "*"  # for requests (to remove when dependency is fixed)
-[tool.pixi.feature.feat-dpart]
-pypi-dependencies = {dpart = "==0.1.2"}
 
-[tool.pixi.feature.feat-ctabgan]
-target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "*"}
-[tool.pixi.feature.feat-ctabgan.dependencies]
-numpy = ">=1.20,<2.0"
-pytorch = {version = "==2.1.0", channel="pytorch"}
-pandas = "*"
-scikit-learn = "*"
-scipy = "*"
-tqdm = "*"
+[tool.pixi.feature.dpart.pypi-dependencies]
+dpart = ">=0.1.2,<0.2"
 
-[tool.pixi.feature.feat-privatepgm]
-target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, cudnn = {version = "9.8.0.*", channel="nvidia"} }
-target.linux-64.pypi-dependencies = {jax = {version = "==0.6.0", extras = ["cuda12-local"] }, tensorflow = ">=2.19"}
-[tool.pixi.feature.feat-privatepgm.dependencies]
-numpy = ">=2.1.0,<2.2"  # fix for tensorflow
-scipy = "*"
-pandas = "*"
-tqdm = "*"
-joblib = "*" # for sklearn dump and load
-scikit-learn = ">=1.6.1,<2"
-[tool.pixi.feature.feat-privatepgm.pypi-dependencies]
-mbi = "==1.0.0"
+# SDV requirements
+[tool.pixi.feature.sdv.pypi-dependencies]
+sdv = ">=1.17.2,<1.18"
 
-[tool.pixi.feature.feat-tablediffusion]
-target.linux-64.dependencies = {cuda = {version = "11.7.*", channel="nvidia"}, pytorch-cuda = {version = "11.7.*", channel="pytorch"}, mkl = "2024.0.*"}
-[tool.pixi.feature.feat-tablediffusion.dependencies]
-pytorch = {version = ">=1.13.0,<2.0", channel="pytorch"}
-[tool.pixi.feature.feat-tablediffusion.pypi-dependencies]
-TableDiffusion = {git = "https://github.com/gianlucatruda/TableDiffusion.git"}
+# synthcity requirements
+[tool.pixi.feature.synthcity.pypi-dependencies]
+opacus = "==1.5.3" # synthcity v0.2.12 doesn't restrict <1.5.4 (see https://github.com/vanderschaarlab/synthcity/pull/338), >=1.5.4 requires pytorch >=2.4 but does not report this(see https://github.com/meta-pytorch/opacus/pull/770) 
+synthcity = ">=0.2.12, <0.3"
 
-[tool.pixi.feature.feat-tabpfn]
-target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "*"}
-[tool.pixi.feature.feat-tabpfn.dependencies]
-pytorch = {version = ">=2.1,<3", channel="pytorch"}
-[tool.pixi.feature.feat-tabpfn.pypi-dependencies]
-tabpfn  = ">= 2.1.1,<3"
-tabpfn-extensions = {git = "https://github.com/PriorLabs/tabpfn-extensions.git", extras = ["all"]}
+[tool.pixi.feature.synthcity.tasks]
+synthcity-compile-pykeops = {cmd= ["bash", "scripts/compile_pykeops.sh"]}
+synthcity-test-pykeops = {cmd= ["python", "-c", "import pykeops; pykeops.test_numpy_bindings()"]}
+
+
+
 
 
 ###############################################################################
