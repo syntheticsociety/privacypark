@@ -19,6 +19,6 @@ def seed_random(seed: int | None) -> None:
 
     try:
         import torch
-        torch.random.manual_seed(seed)
+        torch.manual_seed(seed)
     except ImportError:
         pass

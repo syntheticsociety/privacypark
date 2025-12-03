@@ -58,6 +58,7 @@ env-synthcity = {features = ["synthcity", "min-reqs"], no-default-feature = true
 env-ctabgan = {features = ["ctabgan", "min-reqs"], no-default-feature = true}
 env-tabpfn = {features = ["tabpfn", "min-reqs"], no-default-feature = true}
 env-privatepgm = {features = ["privatepgm", "min-reqs"], no-default-feature = true}
+env-tablediffusion = {features = ["tablediffusion", "min-reqs"], no-default-feature = true}
 
 ###############################################################################
 #                         Configuration for features                          #
@@ -147,6 +148,15 @@ jax = {version = "==0.6.2", extras = ["cuda12"] }  # CUDA managed by jax
 tensorflow = ">=2.19,<2.20"
 mbi = "==1.0.0"
 
+# TableDiffusion requirements
+[tool.pixi.feature.tablediffusion.system-requirements]
+cuda = "11.7"
+[tool.pixi.feature.tablediffusion.dependencies]
+pytorch = {version = ">=1.13.0,<2.0", channel="pytorch"}
+pytorch-cuda = {version = ">=11.7,<11.8", channel="pytorch"}
+mkl = { version = "2024.0.*", channel = "pytorch" }
+[tool.pixi.feature.tablediffusion.pypi-dependencies]
+TableDiffusion = {git = "https://github.com/gianlucatruda/TableDiffusion.git"}
 
 
 ###############################################################################
