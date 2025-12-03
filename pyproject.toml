@@ -21,7 +21,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.pixi.workspace]
-channels = ["nvidia", "conda-forge"]
+channels = ["nvidia", "conda-forge", "pytorch"]
 platforms = ["linux-64"]
 
 [tool.pixi.tasks]
@@ -55,7 +55,7 @@ env-tests = {features = ["tests", "min-reqs"]}
 env-dpart = {features = ["dpart", "min-reqs"], no-default-feature = true}
 env-sdv = {features = ["sdv", "min-reqs"], no-default-feature = false}
 env-synthcity = {features = ["synthcity", "min-reqs"], no-default-feature = true}
-
+env-ctabgan = {features = ["ctabgan", "min-reqs"], no-default-feature = true}
 
 
 ###############################################################################
@@ -85,16 +85,18 @@ pytest-asyncio = "*"
 [tool.pixi.feature.tests.tasks]
 pytest = {cmd= ["python", "-m", "pytest"]}
 
-# ctabgan requirements
-#[tool.pixi.feature.ctabgan]
-#target.linux-64.dependencies = {cuda = {version = "12.1.*", channel="nvidia"}, pytorch-cuda = {version = "12.1.*", channel="pytorch"}, mkl = "*"}
-#[tool.pixi.feature.ctabgan.dependencies]
-#numpy = ">=1.20,<2.0"
-#pytorch = {version = "==2.1.0", channel="pytorch"}
-#pandas = "*"
-#scikit-learn = "*"
-#scipy = "*"
-#tqdm = "*"
+
+# CTAB-GAN requirements
+[tool.pixi.feature.ctabgan.system-requirements]
+cuda = "12.1"
+[tool.pixi.feature.ctabgan.dependencies]
+pytorch-cuda = {version = "12.1.*", channel="pytorch"}
+numpy = ">=1.20,<2.0"
+pytorch = "==2.1.0"
+pandas = "*"
+scikit-learn = "*"
+scipy = "*"
+tqdm = "*"
 
 # dpart requirements
 [tool.pixi.feature.dpart.dependencies]
