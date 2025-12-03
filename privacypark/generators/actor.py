@@ -128,12 +128,24 @@ class AbstractActor:
         self._log_debug("Received CSV string of length %d", len(csv_str))
         data = pd.read_csv(io.StringIO(csv_str))
         self._log_debug("Parsed CSV data with shape %s", data.shape)
+        original_columns = data.columns.tolist()
         synth_df = self.fit_and_generate(data, count, _random_seed_offset=_random_seed_offset)
         self._log_debug("Generated synthetic data with shape %s", synth_df.shape)
-        
+
+        # Ensure it's a DataFrame (some models might return other types)
+        if not isinstance(synth_df, pd.DataFrame):
+            # Convert to DataFrame if needed (e.g., from numpy array or tensor)
+            if hasattr(synth_df, 'cpu'):
+                synth_df = synth_df.cpu().numpy()
+            if isinstance(synth_df, np.ndarray):
+                synth_df = pd.DataFrame(synth_df, columns=original_columns)
+            else:
+                # Handle other types by converting to DataFrame
+                synth_df = pd.DataFrame(synth_df, columns=original_columns)
+
         # Convert any non-standard array types (e.g., jaxlib) to native numpy arrays
         synth_df = self._normalize_dataframe_dtypes(synth_df)
-        
+
         csv_buffer = io.StringIO()
         synth_df.to_csv(csv_buffer, index=False)
         return csv_buffer.getvalue()
@@ -568,7 +580,14 @@ class TableDiffusionActor(AbstractActor):
         if has_kwargs("verbose"):
             kwargs["verbose"] = self._fit_params.get("verbose", True)
 
-        model.fit(data, **kwargs)
+        # TableDiffusion model expects DataFrame, but WGAN/PATEGAN/etc expect NumPy arrays
+        # Check if the fit method expects 'df' parameter (TableDiffusion) or generic data
+        if "df" in model_fit_params:
+            # TableDiffusion_Synthesiser expects DataFrame
+            model.fit(data, **kwargs)
+        else:
+            # WGAN, PATEGAN, DPautoGAN, DPattentionGAN expect NumPy arrays
+            model.fit(data.to_numpy(), **kwargs)
         return (model, data.columns)
 
     def generate_data(self, model_columns, count: int):
