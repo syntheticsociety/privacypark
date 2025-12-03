@@ -593,27 +593,17 @@ class TabPFNActor(AbstractActor):
 
         return TabPFNUnsupervisedModel
 
-    def download_models(self):
-        from tabpfn.model_loading import _user_cache_dir, download_all_models
+    def download_models(self) -> None:
+        from tabpfn.model_loading import download_all_models, get_cache_dir
 
-        cache_dir = _user_cache_dir(platform=sys.platform, appname="tabpfn")
-        model_file = cache_dir / "model.zip"
-
-        # If models already exist, return early
-        if model_file.exists():
-            self._log_info("TabPFN models already downloaded to %s", cache_dir)
-            return cache_dir
-
-        # Create cache directory if it doesn't exist
-        cache_dir.mkdir(parents=True, exist_ok=True)
+        cache_dir = get_cache_dir()
+        self._log_info("Using TabPFN cache directory: %s", cache_dir)
 
         # Use filelock for thread-safe downloads
         lock_path = Path(cache_dir.parent) / ".tabpfn_download.lock"
         with FileLock(lock_path, timeout=300):
-            # Check again in case another process downloaded while waiting
-            if not model_file.exists():
-                self._log_info("Downloading TabPFN models to %s", cache_dir)
-                download_all_models(cache_dir)
+            self._log_info("Downloading TabPFN models to %s", cache_dir)
+            download_all_models(cache_dir)
 
         return cache_dir
 
@@ -631,8 +621,8 @@ class TabPFNActor(AbstractActor):
         device = "cuda" if torch.cuda.is_available() else "cpu"
         self._log_info("Instantiating TabPFN with torch using %s", device)
 
-        clf = TabPFNClassifier(n_estimators=3, device=device, ignore_pretraining_limits=False)
-        reg = TabPFNRegressor(n_estimators=3, device=device, ignore_pretraining_limits=False)
+        clf = TabPFNClassifier(device=device, ignore_pretraining_limits=False)
+        reg = TabPFNRegressor(device=device, ignore_pretraining_limits=False)
         model_cls = self._get_model_cls(self._model_name)
         return model_cls(tabpfn_clf=clf, tabpfn_reg=reg)
 

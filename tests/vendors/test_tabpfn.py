@@ -4,18 +4,18 @@ import ray
 
 from privacypark.generators.actor import TabPFNActor
 
-from .abstract import AbstractActorTest, sample_data
+from .abstract import AbstractActorTest, sample_data, ray_session
 
 
 class TestTabPFNActor(AbstractActorTest):
     """Test suite for TabPFNActor."""
 
-    RUNTIME_ENV: dict = {"pixi": {"env": "env-tabpfn"}}
-    ACTOR_CLASS = TabPFNActor
-    NUM_GPUS = 0.5  # Use half a GPU as specified in the actor definition
+    runtime_env: dict = {"pixi": {"env": "env-tabpfn"}}
+    actor_class = TabPFNActor
+    num_gpus = 0.5  # Use half a GPU as specified in the actor definition
 
     @pytest.fixture
-    def actor(self, ray_init):
+    def actor(self, ray_session):
         return self.create_actor("tabpfn_unsupervised")
 
     @pytest.mark.parametrize("count", [1, 10, 100])
@@ -27,7 +27,7 @@ class TestTabPFNActor(AbstractActorTest):
         assert list(data.columns) == list(sample_data.columns)
         assert len(data) == count
 
-    def test_invalid_model(self, ray_init):
+    def test_invalid_model(self):
         """Test that an invalid model name raises ModelNotFoundError."""
         actor_invalid = self.create_actor("invalid_model")
         with pytest.raises(ray.exceptions.RayTaskError) as exc_info:
