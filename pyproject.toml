@@ -56,6 +56,7 @@ env-dpart = {features = ["dpart", "min-reqs"], no-default-feature = true}
 env-sdv = {features = ["sdv", "min-reqs"], no-default-feature = false}
 env-synthcity = {features = ["synthcity", "min-reqs"], no-default-feature = true}
 env-ctabgan = {features = ["ctabgan", "min-reqs"], no-default-feature = true}
+env-tabpfn = {features = ["tabpfn", "min-reqs"], no-default-feature = true}
 
 
 ###############################################################################
@@ -122,6 +123,16 @@ synthcity = ">=0.2.12, <0.3"
 [tool.pixi.feature.synthcity.tasks]
 synthcity-compile-pykeops = {cmd= ["bash", "scripts/compile_pykeops.sh"]}
 synthcity-test-pykeops = {cmd= ["python", "-c", "import pykeops; pykeops.test_numpy_bindings()"]}
+
+# TabPFN requirements
+[tool.pixi.feature.tabpfn.system-requirements]
+cuda = "12.9"
+[tool.pixi.feature.tabpfn.dependencies]
+pytorch = ">=2.1,<3"
+pytorch-cuda = "*"
+[tool.pixi.feature.tabpfn.pypi-dependencies]
+tabpfn  = ">= 6.0,<7"
+tabpfn-extensions = {git = "https://github.com/PriorLabs/tabpfn-extensions.git", extras = ["all"]}
 
 
 
