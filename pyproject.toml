@@ -50,14 +50,14 @@ privacypark = { path = ".", editable = true }
 [tool.pixi.environments]
 # Base environments
 default = ["min-reqs"]
-env-tests = {features = ["tests", "min-reqs"]}
+env-tests = ["tests", "min-reqs"]
 # SDG environments
 env-dpart = {features = ["dpart", "min-reqs"], no-default-feature = true}
 env-sdv = {features = ["sdv", "min-reqs"], no-default-feature = false}
 env-synthcity = {features = ["synthcity", "min-reqs"], no-default-feature = true}
 env-ctabgan = {features = ["ctabgan", "min-reqs"], no-default-feature = true}
 env-tabpfn = {features = ["tabpfn", "min-reqs"], no-default-feature = true}
-
+env-privatepgm = {features = ["privatepgm", "min-reqs"], no-default-feature = true}
 
 ###############################################################################
 #                         Configuration for features                          #
@@ -134,7 +134,18 @@ pytorch-cuda = "*"
 tabpfn  = ">= 6.0,<7"
 tabpfn-extensions = {git = "https://github.com/PriorLabs/tabpfn-extensions.git", extras = ["all"]}
 
-
+# PPGM requirements
+[tool.pixi.feature.privatepgm.dependencies]
+numpy = ">=2.1.0,<2.2"  # fix for tensorflow
+scipy = "*"
+pandas = "*"
+tqdm = "*"
+joblib = "*" # for sklearn dump and load
+scikit-learn = ">=1.6.1,<2"
+[tool.pixi.feature.privatepgm.pypi-dependencies]
+jax = {version = "==0.6.2", extras = ["cuda12"] }  # CUDA managed by jax
+tensorflow = ">=2.19,<2.20"
+mbi = "==1.0.0"
 
 
 
@@ -153,7 +164,7 @@ exclude = ["privacypark/vendors/"]
 
 
 [tool.ruff.lint]
-# select = ["E4", "E7", "E9", "F", "W", "I", "N", "PL", "RUF", "S", "T20", "TRY", "FBT", "TD", "FIX"]
+# select = ["E4", "E7", "E9", "F", "`W", "I", "N", "PL", "RUF", "S", "T20", "TRY", "FBT", "TD", "FIX"]
 select = ["ALL"]
 
 ignore = [
