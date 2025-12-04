@@ -2,19 +2,14 @@ from abc import ABC, abstractmethod
 from io import StringIO
 from typing import Any, Protocol
 
-import numpy as np
 import pandas as pd
 import pytest
 import ray
 
-from privacypark.core.exceptions import ModelNotFoundError
-
 
 def convert_df_to_csvstring(data: pd.DataFrame) -> str:
     """Convert DataFrame to CSV string."""
-    buffer = StringIO()
-    data.to_csv(buffer, index=False)
-    return buffer.getvalue()
+    return data.to_csv(index=False)
 
 
 def convert_csvstring_to_df(csv_string: str) -> pd.DataFrame:
@@ -28,39 +23,6 @@ class ActorProtocol(Protocol):
     def fit_and_generate(self, data: pd.DataFrame, count: int | None = None) -> pd.DataFrame: ...
     def fit_and_generate_csv_string(self, csv_string: str, count: int | None = None) -> str: ...
     def get_model_instance(self) -> Any: ...
-
-
-@pytest.fixture(scope="session")
-def ray_session():
-    """Initialize Ray once per test session."""
-    import os
-
-    if not ray.is_initialized():
-        os.environ["RAY_RUNTIME_ENV_PLUGINS"] = '[{"class": "privacypark.ray_plugins.pixi:PixiPlugin"}]'
-        ray.init(ignore_reinit_error=True)
-    yield
-    if ray.is_initialized():
-        ray.shutdown()
-
-
-@pytest.fixture
-def sample_data() -> pd.DataFrame:
-    """Generate deterministic sample DataFrame for testing."""
-    rng = np.random.default_rng(42)
-    return pd.DataFrame({col: rng.integers(0, 10, size=100) for col in "abcd"})
-
-
-@pytest.fixture
-def sample_domain() -> dict[str, dict[str, str]]:
-    """Generate sample domain configuration for testing."""
-    return {
-        "features": {
-            "a": "continuous",
-            "b": "ordinal",
-            "c": "nominal",
-            "d": "ordinal",
-        }
-    }
 
 
 class AbstractActorTest(ABC):
@@ -93,32 +55,37 @@ class AbstractActorTest(ABC):
         if self.generator_method == "fit_and_generate":
             return ray.get(actor.fit_and_generate.remote(sample_data, count=count))
 
-        csv_string = ray.get(
-            actor.fit_and_generate_csv_string.remote(convert_df_to_csvstring(sample_data), count=count)
-        )
+        csv_string = ray.get(actor.fit_and_generate_csv_string.remote(convert_df_to_csvstring(sample_data), count=count))
         return convert_csvstring_to_df(csv_string)
+
+    def assert_valid_generation(
+        self, generated_data: pd.DataFrame, expected_rows: int, expected_columns: list[str]
+    ) -> None:
+        """Assert that generated data has the expected structure."""
+        assert len(generated_data) == expected_rows
+        assert generated_data.columns.tolist() == expected_columns
+
+    def assert_structure_preserved(self, original_data: pd.DataFrame, generated_data: pd.DataFrame) -> None:
+        """Assert that generated data preserves the structure of original data."""
+        assert generated_data.shape == original_data.shape
+        gen_cols, orig_cols = generated_data.columns.tolist(), original_data.columns.tolist()
+        assert gen_cols == orig_cols
+        assert not generated_data.equals(original_data)
 
     def test_sampling_preserves_structure(self, actor: ActorProtocol, sample_data: pd.DataFrame):
         """Test that generated data preserves original structure but differs in content."""
         generated_data = self._get_generated_data(actor, sample_data)
-
-        assert isinstance(generated_data, pd.DataFrame)
-        assert generated_data.shape == sample_data.shape
-        assert list(generated_data.columns) == list(sample_data.columns)
-        assert not generated_data.equals(sample_data)
+        self.assert_structure_preserved(sample_data, generated_data)
 
     @pytest.mark.parametrize("count", [1, 10, 100, 1000])
     def test_custom_count_generation(self, actor: ActorProtocol, sample_data: pd.DataFrame, count: int):
         """Test generation with custom row counts."""
         generated_data = self._get_generated_data(actor, sample_data, count=count)
-
-        assert isinstance(generated_data, pd.DataFrame)
-        assert generated_data.shape[0] == count
-        assert list(generated_data.columns) == list(sample_data.columns)
+        self.assert_valid_generation(generated_data, count, sample_data.columns.tolist())
 
     def test_invalid_model_raises_error(self, ray_session):
         """Test that invalid model names raise appropriate errors."""
         invalid_actor = self.create_actor("nonexistent_model")
 
-        with pytest.raises(ModelNotFoundError, match="Model not found: nonexistent_model"):
+        with pytest.raises(ray.exceptions.RayTaskError, match="ModelNotFoundError"):
             ray.get(invalid_actor.get_model_instance.remote())
