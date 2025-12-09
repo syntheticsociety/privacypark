@@ -56,6 +56,9 @@ def main(
     # Add custom resolver for pixi plugin
     os.environ["RAY_RUNTIME_ENV_PLUGINS"] = '[{"class": "privacypark.ray_plugins.pixi:PixiPlugin"}]'
 
+    # Limit memory usage by jax:
+    os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
+
     # Limit excessive logging from tqdm
     os.environ["TQDM_MININTERVAL"] = "5"
     os.environ["TQDM_DELAY"] = "2"
