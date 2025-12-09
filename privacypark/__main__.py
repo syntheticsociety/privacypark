@@ -65,7 +65,15 @@ def main(
         os.environ["TQDM_DISABLE"] = "1"
 
     try:
-        asyncio.run(run_workflow(cfg, no_rich_ui=no_rich_ui, ray_dashboard=dashboard, verbose=verbose))
+        asyncio.run(
+            run_workflow(
+                cfg,
+                config_path=config,
+                no_rich_ui=no_rich_ui,
+                ray_dashboard=dashboard,
+                verbose=verbose,
+            )
+        )
     finally:
         if ray.is_initialized():
             ray.shutdown()
