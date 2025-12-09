@@ -49,7 +49,7 @@ class AbstractModule(ABC):
                 self.ui.running_loop
             )
         else:
-            self.logger.info("Module %s: %s [%s] %d", self.name, task, progress.format_status(), progress.total)
+            self.logger.info("Module %s: %s [%s]", self.name, task, progress.format_status_plain())
 
     async def _collect_futures_with_progress(self, futures: list[Awaitable], task_name: str) -> list:
         results = []

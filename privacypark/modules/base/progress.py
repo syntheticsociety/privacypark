@@ -23,6 +23,17 @@ class TaskProgress:
             parts.append(f"[yellow]⋯{self.running}[/yellow]")
         return " ".join(parts)
 
+    def format_status_plain(self) -> str:
+        """Format status string with plain text icons (no markup)."""
+        parts = []
+        if self.success > 0:
+            parts.append(f"✓{self.success}")
+        if self.failure > 0:
+            parts.append(f"✗{self.failure}")
+        if self.running > 0:
+            parts.append(f"⋯{self.running}")
+        return " ".join(parts)
+
     @property
     def is_complete(self) -> bool:
         return self.success + self.failure == self.total
