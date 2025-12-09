@@ -10,6 +10,8 @@ import pytest
 
 from pytest_mock import MockerFixture
 
+from privacypark.modules.base.progress import TaskProgress
+
 from tests.fixtures import workflow_config  # noqa: F401
 from tests.mocks import MockModuleSimple, MockUI, mock_ui  # noqa: F401
 
@@ -47,8 +49,12 @@ async def test_update_calls_with_ui(mocker: MockerFixture, workflow_config: Any,
 
     # Check specific calls
     mock_ui.update_status.assert_any_call("test_module", "completed")
-    mock_ui.update_task.assert_any_call("test_module", "test_task", 1, 2)
-    mock_ui.update_task.assert_any_call("test_module", "test_task", 2, 2)
+    mock_ui.update_task.assert_any_call(
+        "test_module", "test_task", TaskProgress(success=1, failure=0, running=1, total=2)
+    )
+    mock_ui.update_task.assert_any_call(
+        "test_module", "test_task", TaskProgress(success=2, failure=0, running=0, total=2)
+    )
 
 
 @pytest.mark.asyncio

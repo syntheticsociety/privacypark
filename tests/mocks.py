@@ -6,6 +6,7 @@ import pytest
 
 from privacypark.datatypes import WorkflowConfig
 from privacypark.modules.base.module import AbstractModule
+from privacypark.modules.base.progress import TaskProgress
 
 
 class MockUI:
@@ -13,7 +14,7 @@ class MockUI:
 
     def __init__(self) -> None:
         self.status_updates: list[tuple[str, str]] = []
-        self.task_updates: list[tuple[str, str, int, int]] = []
+        self.task_updates: list[tuple[str, str, TaskProgress]] = []
         try:
             self.running_loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -22,8 +23,8 @@ class MockUI:
     async def update_status(self, module_name: str, status: str) -> None:
         self.status_updates.append((module_name, status))
 
-    async def update_task(self, module_name: str, task_name: str, progress: int, total: int) -> None:
-        self.task_updates.append((module_name, task_name, progress, total))
+    async def update_task(self, module_name: str, task_name: str, progress: TaskProgress) -> None:
+        self.task_updates.append((module_name, task_name, progress))
 
     async def run_async(self) -> None:
         pass
@@ -40,8 +41,8 @@ class MockModuleSimple(AbstractModule):
     async def run(self) -> str:
         """Simple run method that calls update methods."""
         await self.update_status("running")
-        await self.update_task("test_task", 1, 2)
-        await self.update_task("test_task", 2, 2)
+        await self.update_task("test_task", TaskProgress(success=1, failure=0, running=1, total=2))
+        await self.update_task("test_task", TaskProgress(success=2, failure=0, running=0, total=2))
         await self.update_status("completed")
         return "success"
 
