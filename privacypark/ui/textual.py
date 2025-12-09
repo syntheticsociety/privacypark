@@ -6,7 +6,7 @@ import logging
 import re
 import threading
 
-from ray.util.state import get_log, list_actors, summarize_tasks
+from ray.util.state import get_log, list_actors
 from ray.util.state.exception import RayStateApiException
 from textual.app import App
 from textual.binding import Binding
@@ -14,52 +14,31 @@ from textual.containers import Horizontal, Vertical
 from textual.events import Print
 from textual.widgets import DataTable, Footer, Header, RichLog, Static, TabbedContent, Tree
 
+from privacypark.modules.base.progress import TaskProgress
+from privacypark.modules.base.ray_utils import get_task_summary
+
 
 # Configure logging
 log = logging.getLogger(__name__)
 
 
-def get_task_summary():
-    # namedtuple for running/pending tasks
-    from typing import NamedTuple
-
-    NT = NamedTuple("Task", func_or_class_name=str, type=str, state=str, count=int)  # noqa: UP014
-
-    try:
-        summary_data = summarize_tasks()
-    except (RayStateApiException, ConnectionError) as e:
-        return [NT("Error fetching task data", str(e), "", "")], 0, 0, 0
-    else:
-        cluster = summary_data.get("cluster", {})
-
-        running_pending_tasks = [
-            NT(details.get("func_or_class_name", "Unknown"), details.get("type", "Unknown"), state, count)
-            for details in cluster.get("summary", {}).values()
-            for state, count in details.get("state_counts", {}).items()
-            if state != "FINISHED"
-        ]
-        nb_running_tasks = sum(count for _, _, state, count in running_pending_tasks if state == "RUNNING")
-        nb_pending_tasks = sum(
-            count for _, _, state, count in running_pending_tasks if state == "PENDING_NODE_ASSIGNMENT"
-        )
-        total_all_tasks = cluster.get("total_tasks", 0) + cluster.get("total_actor_tasks", 0)
-
-        return running_pending_tasks, nb_running_tasks, nb_pending_tasks, total_all_tasks
-
-
 class ModuleProgress(Static):
     """Right panel widget that displays all modules and their progress."""
 
+    STATUS_STYLES = {"inprogress": "bold", "complete": "bold green", "failed": "bold red"}
     tree: Tree = Tree("Modules")
 
-    def compose(self):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
         self.modules = {}
+
+    def compose(self):
         yield self.tree
 
     def on_mount(self) -> None:
         self.tree.root.expand_all()
 
-    def get_module(self, module_name: str):
+    def get_module(self, module_name: str) -> dict:
         if module_name not in self.modules:
             node = self.tree.root.add(f"[bold]{module_name}[/bold]", expand=True)
             self.modules[module_name] = {"node": node, "tasks": {}}
@@ -72,16 +51,18 @@ class ModuleProgress(Static):
             module["tasks"][task_name] = task_node
         return module["tasks"][task_name]
 
-    async def update_task(self, module: str, task: str, progress: int, total: int) -> None:
+    async def update_task(self, module: str, task: str, progress: TaskProgress) -> None:
         task_node = self.get_task(task, module)
+        status = progress.format_status()
+        color = "green" if progress.is_complete and not progress.has_failures else "red" if progress.is_complete else ""
         task_node.label = (
-            f"[green]{task} ({progress}/{total})[/green]" if progress >= total else f"{task} ({progress}/{total})"
+            f"[{color}]{task}[/{color}] [{status}]" if color else f"{task} [{status}]"
         )
         task_node.refresh()
 
     async def update_status(self, module: str, status: str) -> None:
         module_node = self.get_module(module)["node"]
-        style = {"inprogress": "bold", "complete": "bold green", "failed": "bold red"}.get(status, "bold")
+        style = self.STATUS_STYLES.get(status, "bold")
         module_node.label = f"[{style}]{module}[/{style}]"
         module_node.refresh()
 
@@ -119,6 +100,16 @@ class RayClusterView(Static):
     def on_mount(self) -> None:
         self.set_interval(5, self.update_data)
 
+    def _init_table(self, table: DataTable, *columns: str) -> None:
+        """Initialize table with columns if not already set up."""
+        if not table.columns:
+            table.add_columns(*columns)
+
+    def _show_error(self, widget: RichLog, title: str, error: Exception) -> None:
+        """Display an error message in a RichLog widget."""
+        widget.clear()
+        widget.write(f"[bold red]{title}[/bold red]\n\n{error}")
+
     def update_data(self) -> None:
         """Update all Ray data."""
         self.update_task_summary()
@@ -127,24 +118,21 @@ class RayClusterView(Static):
     def update_task_summary(self) -> None:
         """Update the task summary table with data from Ray."""
         self.task_summary.clear()
+        self._init_table(self.task_summary, "Function", "Type", "State", "Count")
 
-        if not self.task_summary.columns:
-            self.task_summary.add_columns("Function", "Type", "State", "Count")
+        summary = get_task_summary()
 
-        running_pending_tasks, nb_running_tasks, nb_pending_tasks, total_all_tasks = get_task_summary()
-
-        for func, task_type, state, count in running_pending_tasks:
-            self.task_summary.add_row(func, task_type, state, str(count))
+        for task in summary.tasks:
+            self.task_summary.add_row(task.func_or_class_name, task.type, task.state, str(task.count))
 
         header = self.query_one("#ray-left-panel .section-header", Static)
-        header.update(f"Task Summary ({nb_running_tasks} running, {nb_pending_tasks} pending, {total_all_tasks} total)")
+        header.update(f"Task Summary ({summary.running} running, {summary.pending} pending, {summary.total} total)")
 
     def update_actors_list(self) -> None:
         """Update the actors table with data from Ray."""
         self.actors_table.clear()
-
-        if not self.actors_table.columns:
-            self.actors_table.add_columns("ID", "Class", "State", "Name", "PID", "Node")
+        self._init_table(self.actors_table, "ID", "Class", "State", "Name", "PID", "Node")
+        if not self.actors_table.cursor_type:
             self.actors_table.cursor_type = "row"
 
         try:
@@ -174,8 +162,7 @@ class RayClusterView(Static):
                 if row_idx < len(actors):
                     await self.show_actor_logs(actors[row_idx].actor_id)
         except Exception as e:
-            self.actor_logs.clear()
-            self.actor_logs.write(f"[bold red]Error selecting actor:[/bold red]\n\n{e}")
+            self._show_error(self.actor_logs, "Error selecting actor:", e)
 
     async def show_actor_logs(self, actor_id: str) -> None:
         """Show logs for the selected actor."""
@@ -183,13 +170,14 @@ class RayClusterView(Static):
         try:
             recent_logs = list(get_log(actor_id=actor_id, tail=100))
         except RayStateApiException as e:
-            self.actor_logs.write(f"[bold red]Error fetching logs for actor {actor_id}:[/bold red]\n\n{e}")
+            self._show_error(self.actor_logs, f"Error fetching logs for actor {actor_id}:", e)
+            return
+
+        self.actor_logs.write(f"[bold]Logs for actor {actor_id}:[/bold]\n\n")
+        if recent_logs:
+            self.actor_logs.write("\n".join(recent_logs))
         else:
-            self.actor_logs.write(f"[bold]Logs for actor {actor_id}:[/bold]\n\n")
-            if len(recent_logs) > 0:
-                self.actor_logs.write("\n".join(recent_logs))
-            else:
-                self.actor_logs.write("[italic]No logs available for this actor[/italic]")
+            self.actor_logs.write("[italic]No logs available for this actor[/italic]")
 
 
 class TextualUI(App):
@@ -253,45 +241,37 @@ class TextualUI(App):
         self.running_loop = None
         self._task_update_lock = threading.Lock()
 
+    def _cleanup_event_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        """Clean up and close an event loop properly."""
+        pending_tasks = asyncio.all_tasks(loop)
+        if pending_tasks:
+            log.warning("Cancelling %d pending tasks before shutting down", len(pending_tasks))
+            for task in pending_tasks:
+                task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                loop.run_until_complete(asyncio.gather(*pending_tasks, return_exceptions=True))
+        loop.run_until_complete(loop.shutdown_asyncgens())
+        loop.close()
+
     def call_callback_once(self):
-        if not self.callback_called:
-            self.callback_called = True
+        if self.callback_called:
+            return
+        self.callback_called = True
 
-            def run_callback() -> None:
-                try:
-                    # Create a new event loop for the callback thread
-                    loop = asyncio.new_event_loop()
-                    asyncio.set_event_loop(loop)
+        def run_callback() -> None:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                loop.run_until_complete(self.callback())
+            except asyncio.CancelledError:
+                log.info("Callback was cancelled")
+            except Exception:
+                log.exception("Error in callback")
+            finally:
+                self._cleanup_event_loop(loop)
 
-                    try:
-                        # Run the callback in the new event loop
-                        loop.run_until_complete(self.callback())
-                    except asyncio.CancelledError:
-                        log.info("Callback was cancelled")
-                    except Exception:
-                        log.exception("Error in callback")
-                    finally:
-                        # Properly clean up pending tasks before closing the loop
-                        pending_tasks = asyncio.all_tasks(loop)
-                        if pending_tasks:
-                            log.warning(f"Cancelling {len(pending_tasks)} pending tasks before shutting down")
-                            for task in pending_tasks:
-                                task.cancel()
-
-                            # Give tasks a chance to handle cancellation
-                            with contextlib.suppress(asyncio.CancelledError):
-                                loop.run_until_complete(asyncio.gather(*pending_tasks, return_exceptions=True))
-
-                        # Close the loop properly
-                        loop.run_until_complete(loop.shutdown_asyncgens())
-                        loop.close()
-                except Exception:
-                    log.exception("Fatal error in callback thread")
-
-            # Create and start the callback thread
-            self.callback_thread = threading.Thread(target=run_callback)
-            self.callback_thread.daemon = True  # Make thread exit when main program exits
-            self.callback_thread.start()
+        self.callback_thread = threading.Thread(target=run_callback, daemon=True)
+        self.callback_thread.start()
 
     def compose(self):
         """Define the widget composition."""
@@ -322,5 +302,5 @@ class TextualUI(App):
     async def update_status(self, module: str, status: str) -> None:
         await self.module_progress.update_status(module, status)
 
-    async def update_task(self, module: str, task: str, progress: int, total: int) -> None:
-        await self.module_progress.update_task(module, task, progress, total)
+    async def update_task(self, module: str, task: str, progress: TaskProgress) -> None:
+        await self.module_progress.update_task(module, task, progress)

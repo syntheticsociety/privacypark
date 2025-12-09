@@ -8,6 +8,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Awaitable
 
 from privacypark.datatypes import WorkflowConfig
+from privacypark.modules.base.progress import TaskProgress
 
 
 if typing.TYPE_CHECKING:
@@ -40,38 +41,51 @@ class AbstractModule(ABC):
         else:
             self.logger.info("Module %s is %s", self.name, status)
 
-    async def update_task(self, task: str, progress: int, total: int):
+    async def update_task(self, task: str, progress: TaskProgress):
         """Update a task's progress in the UI."""
         if self.ui and self.ui.running_loop:
             asyncio.run_coroutine_threadsafe(
-                self.ui.update_task(self.name, task, progress, total), self.ui.running_loop
+                self.ui.update_task(self.name, task, progress),
+                self.ui.running_loop
             )
         else:
-            self.logger.info("Module %s: %s %d/%d", self.name, task, progress, total)
+            self.logger.info("Module %s: %s [%s] %d", self.name, task, progress.format_status(), progress.total)
 
     async def _collect_futures_with_progress(self, futures: list[Awaitable], task_name: str) -> list:
         results = []
-        error_count = 0
-        await self.update_task(task_name, 0, len(futures))
+        success_count = 0
+        failure_count = 0
+        total = len(futures)
 
-        for i, future in enumerate(asyncio.as_completed(futures)):
+        # Initial state: 0 success, 0 failure, all running
+        progress = TaskProgress(success=0, failure=0, running=total, total=total)
+        await self.update_task(task_name, progress)
+
+        for future in asyncio.as_completed(futures):
             try:
                 result = await future
                 results.append(result)
-                self.logger.debug("Task %s completed successfully (%d/%d)", task_name, i + 1, len(futures))
+                success_count += 1
+                self.logger.debug("Task %s completed successfully (%d/%d)", task_name, success_count, total)
             except Exception:
-                self.logger.exception("Error in task %s (%d/%d)", task_name, i + 1, len(futures))
-                error_count += 1
-                # Continue processing other tasks instead of failing immediately
+                self.logger.exception("Error in task %s", task_name)
+                failure_count += 1
             finally:
-                await self.update_task(task_name, i + 1, len(futures))
+                # Update progress with current counts
+                progress = TaskProgress(
+                    success=success_count,
+                    failure=failure_count,
+                    running=total - success_count - failure_count,
+                    total=total
+                )
+                await self.update_task(task_name, progress)
 
         # Raise if any tasks failed
-        if error_count > 0:
-            self.logger.error("Tasks failed for %s: %d/%d failed", task_name, error_count, len(futures))
+        if progress.has_failures:
+            self.logger.error("Tasks failed for %s: %d/%d failed", task_name, progress.failure, progress.total)
             await self.update_status("failed")
 
-            msg = f"Task '{task_name}' failed: {error_count}/{len(futures)} subtasks failed"
+            msg = f"Task '{task_name}' failed: {progress.failure}/{progress.total} subtasks failed"
             raise RuntimeError(msg)
 
         return results
