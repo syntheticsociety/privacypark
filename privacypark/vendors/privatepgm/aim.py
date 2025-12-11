@@ -94,6 +94,10 @@ class AIM(Mechanism):
             errors[cl] = wgt * (np.linalg.norm(x - xest, 1) - bias)
             sensitivity[cl] = abs(wgt)
 
+        if not sensitivity:
+            # No valid candidates found - all filtered out
+            return None
+        
         max_sensitivity = max(sensitivity.values())  # if all weights are 0, could be a problem
         return self.exponential_mechanism(errors, eps, max_sensitivity)
 
@@ -122,6 +126,7 @@ class AIM(Mechanism):
         # Precompute domain sizes for all candidates
         domain_sizes = {cl: data.domain.size(cl) for cl in candidates}
 
+        potentials = None  # FIX: initialize potentials to avoid reference before assignment
         terminate = False
         for t in tqdm(range(rounds), desc="Running AIM iterations"):
             if terminate:
@@ -137,7 +142,16 @@ class AIM(Mechanism):
             size_limit = self.max_model_size * rho_used / self.rho
 
             small_candidates = filter_candidates(candidates, model, size_limit)
+            
+            if not small_candidates:  # FIX: break early if no candidates remain
+                print(f"AIM: No valid candidates at iteration {t}, terminating early")
+                break
+            
             cl = self.worst_approximated(small_candidates, answers, model, epsilon, sigma)
+            
+            if cl is None:  # FIX: break early if worst_approximated returns None
+                print(f"AIM: Could not select a candidate at iteration {t}, terminating early")
+                break
 
             if cl not in answers:
                 answers[cl] = data.project(cl).datavector()
