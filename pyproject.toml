@@ -97,7 +97,7 @@ cuda = "12.1"
 cuda-version = "12.1.*"
 pytorch-cuda = {version = "12.1.*", channel="pytorch"}
 pytorch = {version = "==2.1.0", channel="pytorch"}
-numpy = ">=1.20,<2.0"
+numpy = ">=1.26.1,<2.0"
 pandas = "*"
 scikit-learn = "*"
 scipy = "*"

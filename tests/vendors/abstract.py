@@ -6,6 +6,8 @@ import pandas as pd
 import pytest
 import ray
 
+from privacypark.generators.registry import GeneratorRegistry
+
 
 def convert_df_to_csvstring(data: pd.DataFrame) -> str:
     """Convert DataFrame to CSV string."""
@@ -39,13 +41,13 @@ EDGE_CASE_DATASETS = [
 class AbstractActorTest(ABC):
     """Abstract base class for testing actors with edge-case datasets."""
 
-    runtime_env: dict[str, Any] = {}
-    num_gpus: float = 0.5
     generator_method: str = "fit_and_generate"
 
     @property
     @abstractmethod
-    def actor_class(self) -> type: ...
+    def provider(self) -> str:
+        """Return the provider name (e.g., 'sdv', 'synthcity')."""
+        ...
 
     @pytest.fixture
     @abstractmethod
@@ -55,13 +57,14 @@ class AbstractActorTest(ABC):
         self, model_name: str, model_params: dict[str, Any] | None = None, fit_params: dict[str, Any] | None = None
     ) -> ActorProtocol:
         """Create actor instance with specified parameters."""
-        return self.actor_class.options(num_gpus=self.num_gpus, runtime_env=self.runtime_env).remote(
-            model_name, model_params=model_params or {}, fit_params=fit_params or {}
+        full_model_name = f"{self.provider}:{model_name}"
+        return GeneratorRegistry.get_model(
+            full_model_name,
+            model_params=model_params or {},
+            fit_params=fit_params or {},
         )
 
-    def _get_generated_data(
-        self, actor: ActorProtocol, data: pd.DataFrame, count: int | None = None
-    ) -> pd.DataFrame:
+    def _get_generated_data(self, actor: ActorProtocol, data: pd.DataFrame, count: int | None = None) -> pd.DataFrame:
         """Helper to get generated data using the configured method."""
         if self.generator_method == "fit_and_generate":
             return ray.get(actor.fit_and_generate.remote(data, count=count))

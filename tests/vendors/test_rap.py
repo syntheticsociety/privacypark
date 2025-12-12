@@ -1,21 +1,17 @@
 import pytest
 
-from privacypark.generators.actor import RAPActor
-
 from .abstract import AbstractActorTest
 
 
 class TestRAPActor(AbstractActorTest):
     """Test suite for RAPActor."""
 
-    runtime_env: dict = {}
-    num_gpus = 0.5
-    actor_class = RAPActor
+    provider = "rap"
 
     @pytest.fixture(
         params=[
             ("rap", {}, {"T": 2}),
-            ("rapsoftmax", {}, {"epsilon": 0., "T": 2}),
+            ("rapsoftmax", {}, {"epsilon": 0.0, "T": 2}),
             ("rapsoftmax", {}, {"epsilon": 1000.0, "T": 2}),
         ]
     )
