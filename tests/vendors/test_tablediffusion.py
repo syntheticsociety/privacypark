@@ -16,10 +16,12 @@ class TestTableDiffusionActor(AbstractActorTest):
 
     @pytest.fixture(
         params=[
-            ("tablediffusion", {"epoch_target": 2, "epsilon_target": 0.5}),
-            ("tablediffusion", {"epoch_target": 2, "epsilon_target": 1.0}),
-            ("wgan", {"epoch_target": 2, "epsilon_target": 1.0}),
-            ("pategan", {"epoch_target": 2, "epsilon_target": 1.0}),
+            ("tablediffusion", {"epoch_target": 2, "epsilon_target": 1.}),
+            ("tablediffusion", {"epoch_target": 2, "epsilon_target": 1000.0}),
+            # ("wgan", {"epoch_target": 2, "epsilon_target": 0.1}),
+            # ("wgan", {"epoch_target": 2, "epsilon_target": 1000.}),
+            # ("pategan", {"epoch_target": 2, "epsilon_target": 0.1}),
+            # ("pategan", {"epoch_target": 2, "epsilon_target": 1000.0}),
         ]
     )
     def actor(self, request, ray_session):

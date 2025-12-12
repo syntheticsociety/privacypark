@@ -218,6 +218,8 @@ extend-select = [
     "S311", # Standard pseudo-random generators are not suitable for cryptographic purposes
     "F811", # redefinition of unused '...'
     "SLF", # private-member-access rules
+    "ANN001", # missing type annotations in tests (for fixtures, etc.)
+    "ARG001", # unused function arguments in tests (for fixtures, etc.)
 ]
 
 [tool.ruff.lint.isort]
@@ -244,6 +246,8 @@ asyncio_mode = "auto"
 asyncio_fixture_loop_scope = "function"
 asyncio_default_fixture_loop_scope = "function"
 generate_report_on_test = true
+log_cli = false
+log_level = "WARNING"
 
 [tool.pyrefly]
 # Configuration for PyRefly, a static type checker

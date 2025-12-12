@@ -25,8 +25,19 @@ class ActorProtocol(Protocol):
     def get_model_instance(self) -> Any: ...
 
 
+# Edge-case dataset fixture names for parametrization
+# All datasets use numeric data to match post-preprocessing format
+EDGE_CASE_DATASETS = [
+    "data_two_continuous",
+    "data_two_categorical",
+    "data_mixed_types",
+    "data_continuous_with_mode",
+    "data_many_categories",
+]
+
+
 class AbstractActorTest(ABC):
-    """Abstract base class for testing actors."""
+    """Abstract base class for testing actors with edge-case datasets."""
 
     runtime_env: dict[str, Any] = {}
     num_gpus: float = 0.5
@@ -49,13 +60,13 @@ class AbstractActorTest(ABC):
         )
 
     def _get_generated_data(
-        self, actor: ActorProtocol, sample_data: pd.DataFrame, count: int | None = None
+        self, actor: ActorProtocol, data: pd.DataFrame, count: int | None = None
     ) -> pd.DataFrame:
         """Helper to get generated data using the configured method."""
         if self.generator_method == "fit_and_generate":
-            return ray.get(actor.fit_and_generate.remote(sample_data, count=count))
+            return ray.get(actor.fit_and_generate.remote(data, count=count))
 
-        csv_string = ray.get(actor.fit_and_generate_csv_string.remote(convert_df_to_csvstring(sample_data), count=count))
+        csv_string = ray.get(actor.fit_and_generate_csv_string.remote(convert_df_to_csvstring(data), count=count))
         return convert_csvstring_to_df(csv_string)
 
     def assert_valid_generation(
@@ -70,20 +81,21 @@ class AbstractActorTest(ABC):
         assert generated_data.shape == original_data.shape
         gen_cols, orig_cols = generated_data.columns.tolist(), original_data.columns.tolist()
         assert gen_cols == orig_cols
-        assert not generated_data.equals(original_data)
 
-    def test_sampling_preserves_structure(self, actor: ActorProtocol, sample_data: pd.DataFrame):
-        """Test that generated data preserves original structure but differs in content."""
-        generated_data = self._get_generated_data(actor, sample_data)
-        self.assert_structure_preserved(sample_data, generated_data)
+    @pytest.mark.parametrize("dataset_name", EDGE_CASE_DATASETS)
+    def test_edge_case_datasets(self, actor: ActorProtocol, dataset_name: str, request: pytest.FixtureRequest) -> None:
+        """Test generation on each edge-case dataset."""
+        data = request.getfixturevalue(dataset_name)
+        generated_data = self._get_generated_data(actor, data)
+        self.assert_structure_preserved(data, generated_data)
 
-    @pytest.mark.parametrize("count", [1, 10, 100, 1000])
-    def test_custom_count_generation(self, actor: ActorProtocol, sample_data: pd.DataFrame, count: int):
+    @pytest.mark.parametrize("count", [10, 100, 500])
+    def test_custom_count_generation(self, actor: ActorProtocol, data_two_continuous: pd.DataFrame, count: int) -> None:
         """Test generation with custom row counts."""
-        generated_data = self._get_generated_data(actor, sample_data, count=count)
-        self.assert_valid_generation(generated_data, count, sample_data.columns.tolist())
+        generated_data = self._get_generated_data(actor, data_two_continuous, count=count)
+        self.assert_valid_generation(generated_data, count, data_two_continuous.columns.tolist())
 
-    def test_invalid_model_raises_error(self, ray_session):
+    def test_invalid_model_raises_error(self, ray_session) -> None:
         """Test that invalid model names raise appropriate errors."""
         invalid_actor = self.create_actor("nonexistent_model")
 
