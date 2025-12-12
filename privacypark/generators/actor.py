@@ -580,8 +580,24 @@ class TableDiffusionActor(AbstractActor):
             "n_epochs": self._model_params["epoch_target"],
             "epsilon": self._model_params["epsilon_target"],
         }
+
+        # Workaround for TableDiffusion bug: add dummy categorical if no discrete columns
+        discrete_cols = self.get_discrete_columns(data) if has_kwargs("discrete_columns") else []
+        added_dummy = False
+
+        if has_kwargs("discrete_columns") and not discrete_cols:
+            # TableDiffusion has a bug when there are no categorical columns
+            # Add a dummy categorical column as a workaround
+            self._log_info(
+                "No discrete columns detected. Adding dummy categorical column to work around TableDiffusion bug."
+            )
+            data = data.copy()
+            data["_tablediffusion_dummy_"] = 0
+            discrete_cols = ["_tablediffusion_dummy_"]
+            added_dummy = True
+
         if has_kwargs("discrete_columns"):
-            kwargs["discrete_columns"] = self.get_discrete_columns(data)
+            kwargs["discrete_columns"] = discrete_cols
             self._log_info("Identified discrete columns: %s", kwargs["discrete_columns"])
         if has_kwargs("verbose"):
             kwargs["verbose"] = self._fit_params.get("verbose", True)
@@ -594,15 +610,21 @@ class TableDiffusionActor(AbstractActor):
         else:
             # WGAN, PATEGAN, DPautoGAN, DPattentionGAN expect NumPy arrays
             model.fit(data.to_numpy(), **kwargs)
-        return (model, data.columns)
 
-    def generate_data(self, model_columns, count: int):
-        model, columns = model_columns
+        return (model, data.columns, added_dummy)
+
+    def generate_data(self, model_columns_dummy, count: int):
+        model, columns, added_dummy = model_columns_dummy
         self._log_info(f"Generating {count} samples with TableDiffusion")
         sampled_data = model.sample(n=count)
 
         if isinstance(sampled_data, np.ndarray):
-            return pd.DataFrame(sampled_data, columns=columns)
+            sampled_data = pd.DataFrame(sampled_data, columns=columns)
+
+        # Remove dummy column if we added it
+        if added_dummy:
+            self._log_info("Removing dummy categorical column from synthetic data")
+            return sampled_data.drop(columns=["_tablediffusion_dummy_"])
         return sampled_data
 
 
@@ -653,8 +675,6 @@ class TabPFNActor(AbstractActor):
 
     def fit_model(self, data: pd.DataFrame) -> tuple:
         import torch
-
-        from privacypark.generators.preprocessing import identify_continuous
 
         # Subsample to pretraining limit
         if data.shape[0] > 10000:
