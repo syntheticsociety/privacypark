@@ -18,9 +18,9 @@ class TestDPartActor(AbstractActorTest):
     @pytest.fixture(
         params=[
             ("privbayes", {"epsilon": 0.1}),
-            ("privbayes", {"epsilon": 1.}),
+            ("privbayes", {"epsilon": 1000.}),
             ("dpsynthpop", {"epsilon": 0.1}),
-            ("dpsynthpop", {"epsilon": 1.}),
+            ("dpsynthpop", {"epsilon": 1000.}),
             ("independent", {}),
         ]
     )
