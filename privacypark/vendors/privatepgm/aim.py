@@ -76,8 +76,9 @@ class AIM(Mechanism):
         max_model_size=80,
         max_iters=1000,
         structural_zeros={},
+        bounded=True,
     ):
-        super().__init__(epsilon, delta, prng)
+        super().__init__(epsilon, delta, bounded=bounded, prng=prng if prng is not None else np.random)
         self.rounds = rounds
         self.max_iters = max_iters
         self.max_model_size = max_model_size
@@ -143,14 +144,24 @@ class AIM(Mechanism):
 
             small_candidates = filter_candidates(candidates, model, size_limit)
             
-            if not small_candidates:  # FIX: break early if no candidates remain
-                print(f"AIM: No valid candidates at iteration {t}, terminating early")
+            if not small_candidates:
+                if t == 0:
+                    raise RuntimeError(
+                        f"AIM: No valid candidates at iteration 0. This typically means the privacy budget "
+                        f"(epsilon={self.epsilon}, delta={self.delta}) is too small for the given max_model_size={self.max_model_size}. "
+                        f"Try increasing epsilon, delta, or max_model_size."
+                    )
+                # After iteration 0, we've made some progress - just terminate
                 break
             
             cl = self.worst_approximated(small_candidates, answers, model, epsilon, sigma)
             
-            if cl is None:  # FIX: break early if worst_approximated returns None
-                print(f"AIM: Could not select a candidate at iteration {t}, terminating early")
+            if cl is None:
+                if t == 0:
+                    raise RuntimeError(
+                        f"AIM: Could not select a candidate at iteration 0. "
+                        f"This typically means the privacy budget is too small."
+                    )
                 break
 
             if cl not in answers:
