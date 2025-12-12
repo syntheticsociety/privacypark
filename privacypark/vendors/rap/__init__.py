@@ -37,7 +37,9 @@ class RAPBase(ABC):
                 domain = json.load(domainfile)
 
         data = wrap_data(df, domain or domain_from_df(df))
-        qm = get_qm(data, self.marginal, device)
+        # Adjust marginal to be at most the number of attributes
+        effective_marginal = min(self.marginal, len(data.domain.attrs))
+        qm = get_qm(data, effective_marginal, device)
         model = get_model(qm, self.K, device, self.seed)
         self.generator = model["G"]
 
