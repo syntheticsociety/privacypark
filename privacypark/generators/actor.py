@@ -81,10 +81,11 @@ class AbstractActor:
 
     def _normalize_dataframe_dtypes(self, df: pd.DataFrame) -> pd.DataFrame:
         """Convert JAX objects, or similar, to numpy/python equivalents."""
+
         def convert_to_numpy(obj):
-            if hasattr(obj, 'numpy'):
+            if hasattr(obj, "numpy"):
                 return obj.numpy()
-            if hasattr(obj, '__array__'):
+            if hasattr(obj, "__array__"):
                 return np.asarray(obj)
             return obj
 
@@ -135,7 +136,7 @@ class AbstractActor:
         # Ensure it's a DataFrame (some models might return other types)
         if not isinstance(synth_df, pd.DataFrame):
             # Convert to DataFrame if needed (e.g., from numpy array or tensor)
-            if hasattr(synth_df, 'cpu'):
+            if hasattr(synth_df, "cpu"):
                 synth_df = synth_df.cpu().numpy()
             if isinstance(synth_df, np.ndarray):
                 synth_df = pd.DataFrame(synth_df, columns=original_columns)
@@ -392,6 +393,7 @@ class CTABGANActor(AbstractActor):
         mixed_high_frequency_threshold: float = 0.05,
         mixed_mode_max_ratio: float = 0.5,
         cat_min_unique_threshold: int = 50,
+        continuous_as_general: bool = False,
     ) -> dict:
         """Automatically infer column types for CTABGANSynthesizer's DataTransformer.
 
@@ -447,9 +449,11 @@ class CTABGANActor(AbstractActor):
                 self._log_debug(f"Column {i} ({col_name}): integer as continuous - {n_unique} unique values")
                 continue
 
-            # Everything else is considered a general continuous feature
-            general.append(i)
-            self._log_debug(f"Column {i} ({col_name}): general continuous")
+            if continuous_as_general:
+                general.append(i)
+                self._log_debug(f"Column {i} ({col_name}): continuous as general - {n_unique} unique values")
+            else:  # GMM mode-based trasnformation with softmax instead
+                self._log_debug(f"Column {i} ({col_name}): continuous (GMM mode-based)")
 
         self._log_info(
             "Column type inference complete: %d categorical, %d mixed, %d general, %d non-categorical",
@@ -480,11 +484,13 @@ class CTABGANActor(AbstractActor):
         else:
             raise ValueError("Either 'eps' or 'sigma' must be provided in fit_params.")
 
-        if "infer_column_types" in self._fit_params:
+        if self._fit_params.get("infer_column_types", False):
             column_types = self.infer_column_types(data)
             model.fit(data, **column_types)
         else:
-            model.fit(data, categorical=list(range(data.shape[1])))
+            # Default: treat all columns as continuous with GMM mode-based transformation
+            # This is safer than marking all as categorical
+            model.fit(data, categorical=[], mixed={}, general=[], non_categorical=[])
 
         return (model, data.columns)
 
