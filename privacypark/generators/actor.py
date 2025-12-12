@@ -152,7 +152,7 @@ class AbstractActor:
         return csv_buffer.getvalue()
 
 
-@ray.remote(num_cpus=1)
+@ray.remote
 class BuiltinActor(AbstractActor):
     """A Ray actor for generating synthetic data using baseline models."""
 
@@ -171,7 +171,7 @@ class BuiltinActor(AbstractActor):
         return all_models[model_name]
 
 
-@ray.remote(num_cpus=1)
+@ray.remote
 class SDVActor(AbstractActor):
     """A Ray actor for generating synthetic data using SDV."""
 
@@ -237,7 +237,7 @@ class SDVActor(AbstractActor):
             return super().fit_model(data)
 
 
-@ray.remote(num_cpus=1)
+@ray.remote
 class SynthCityActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
         from synthcity.plugins import Plugins
@@ -258,7 +258,7 @@ class SynthCityActor(AbstractActor):
         return df
 
 
-@ray.remote(num_cpus=1)
+@ray.remote
 class DPartActor(AbstractActor):
     def __init__(self, model_name, model_params=None, fit_params=None, gen_params=None) -> None:
         super().__init__(model_name, model_params, fit_params, gen_params)
@@ -303,7 +303,7 @@ class DPartActor(AbstractActor):
         return model.sample(count)
 
 
-@ray.remote(num_cpus=1, num_gpus=1)
+@ray.remote
 class RAPActor(AbstractActor):
     """A Ray actor for generating synthetic data using RAP."""
 
@@ -322,7 +322,7 @@ class RAPActor(AbstractActor):
         return model.generate(count, **self._gen_params)
 
 
-@ray.remote(num_cpus=1, num_gpus=1)
+@ray.remote
 class CTABGANActor(AbstractActor):
     def _get_model_cls(self, model_name: str) -> type["CTABGANSynthesizer"]:
         from privacypark.vendors.ctab_gan_plus_dp import CTABGANSynthesizer
@@ -500,7 +500,7 @@ class CTABGANActor(AbstractActor):
         return pd.DataFrame(arr, columns=columns)
 
 
-@ray.remote(num_cpus=1, num_gpus=0.1, runtime_env={"env_vars": {"JAX_PLATFORMS": "gpu"}})
+@ray.remote
 class PrivatePGMActor(AbstractActor):
     def _get_model_cls(self, model_name: str):
         from privacypark.vendors.privatepgm import AIMModel, MSTModel
@@ -512,7 +512,7 @@ class PrivatePGMActor(AbstractActor):
         return models[model_name]
 
 
-@ray.remote(num_cpus=1, num_gpus=1)
+@ray.remote
 class TableDiffusionActor(AbstractActor):
     COL_NUNIQUE_THRESHOLD = 50
     MODEL_PARAMS: typing.ClassVar = {"mlflow_logging": False, "epoch_target": 100}
@@ -628,7 +628,7 @@ class TableDiffusionActor(AbstractActor):
         return sampled_data
 
 
-@ray.remote(num_cpus=1, num_gpus=1)
+@ray.remote
 class TabPFNActor(AbstractActor):
     """A Ray actor for generating synthetic data using TabPFN and TabPFN-Extensions."""
 

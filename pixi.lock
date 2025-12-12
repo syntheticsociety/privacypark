@@ -8436,7 +8436,7 @@ packages:
 - pypi: ./
   name: privacypark
   version: 0.1.0
-  sha256: 2699eecf0fc9ef2015359f34afd1ed1ad10da0eabbf9d071b896f86891387350
+  sha256: aa74c92adab348ef938ab812173b44f31dea599050943dceb6c34c403d0e7070
   requires_python: '>=3.10,<3.11'
   editable: true
 - pypi: https://files.pythonhosted.org/packages/b8/db/14bafcb4af2139e046d03fd00dea7873e48eafe18b7d2797e73d6681f210/prometheus_client-0.23.1-py3-none-any.whl

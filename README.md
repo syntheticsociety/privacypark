@@ -105,19 +105,17 @@ generators:
     gen_params:
       replace: true
 
-  # Models from SDV (requires env-sdv environment)
+  # Models from SDV
   sdv-copula:
     model: sdv:GaussianCopulaSynthesizer
-    runtime_env: {"pixi": {"env": "env-sdv"}}
 
-  # Models from SynthCity (requires env-synthcity environment)
+  # Models from SynthCity
   synthcity-privbayes:
     model: synthcity:privbayes
     model_params:
       epsilon: 0.1
-    runtime_env: {"pixi": {"env": "env-synthcity"}}
 
-  # Differentially private histograms
+  # Differentially-private histograms with RAP
   rap-dp:
     model: rap:rapsoftmax
     fit_params:

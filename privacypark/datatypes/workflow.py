@@ -25,7 +25,6 @@ class Generator:
     model_params: dict[str, Any] = field(default_factory=dict)
     gen_params: dict[str, Any] = field(default_factory=dict)
     fit_params: dict[str, Any] = field(default_factory=dict)
-    runtime_env: dict[str, Any] | None = None
     name: str | None = None  # TODO: deprecate this field in the future
 
     def __post_init__(self):
