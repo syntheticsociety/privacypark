@@ -1,0 +1,33 @@
+name: Basic Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test-basic:
+    name: Run Basic Tests
+    runs-on: ubuntu-latest
+    env:
+      CONDA_OVERRIDE_CUDA: "13.0"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pixi
+        uses: prefix-dev/setup-pixi@v0.9.3
+        with:
+          pixi-version: v0.59.0
+          cache: true
+          cache-write: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
+          frozen: true
+          environments: env-tests
+          global-environments: ruff
+          global-cache: true
+
+      - name: Run basic unit tests
+        run: pixi run -e env-tests pytest tests/basics/ -v --tb=short
+
+      - name: Run preprocessing tests
+        run: pixi run -e env-tests pytest tests/generators/preprocessing/ -v --tb=short

@@ -1,7 +1,6 @@
 ### Project specific files ###
 experiments/
-example-*
-test-*
+testbench/
 workspace
 save
 
