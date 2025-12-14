@@ -8,8 +8,6 @@ jobs:
   setup:
     name: Install & Cache Environments
     runs-on: ubuntu-latest
-    env:
-      CONDA_OVERRIDE_CUDA: "13.0"
 
     steps:
       - name: Checkout repository
@@ -20,20 +18,19 @@ jobs:
         with:
           pixi-version: v0.59.0
           cache: true
-          cache-write: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
           frozen: true
-          environments: default env-tests
+          environments: default-cpu env-tests-cpu
           global-environments: ruff
-          global-cache: true
+          global-cache: false  # fail to install ruff otherwise
 
-      - name: Verify default environment
-        run: pixi run python --version
+      - name: Verify default-cpu environment
+        run: pixi run -e default-cpu python --version
 
-      - name: Verify env-tests environment
-        run: pixi run -e env-tests python --version
+      - name: Verify env-tests-cpu environment
+        run: pixi run -e env-tests-cpu python --version
 
       - name: Check pytest available
-        run: pixi run -e env-tests pytest --version
+        run: pixi run -e env-tests-cpu pytest --version
 
       - name: Check ruff available
         run: ruff --version

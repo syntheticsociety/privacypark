@@ -9,7 +9,6 @@ jobs:
     name: Run Ray-Pixi Plugin Tests
     runs-on: ubuntu-latest
     env:
-      CONDA_OVERRIDE_CUDA: "13.0"
       RAY_RUNTIME_ENV_PLUGINS: '[{"class": "privacypark.ray_plugins.pixi:PixiPlugin"}]'
 
     steps:
@@ -23,9 +22,7 @@ jobs:
           cache: true
           cache-write: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
           frozen: true
-          environments: env-tests
-          global-environments: ruff
-          global-cache: true
+          environments: env-tests-cpu
 
       - name: Run Ray plugin tests
-        run: pixi run -e env-tests pytest tests/test_ray_pixi_plugin.py -v --tb=short
+        run: pixi run -e env-tests-cpu pytest tests/test_ray_pixi_plugin.py -v --tb=short

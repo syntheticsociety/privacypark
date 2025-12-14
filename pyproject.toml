@@ -27,11 +27,7 @@ platforms = ["linux-64"]
 [tool.pixi.tasks]
 privacypark = {cmd = ["python", "-m", "privacypark"]}
 
-[tool.pixi.system-requirements]
-cuda = "13.0"
-
 [tool.pixi.dependencies]
-pytorch-gpu = "*"
 omegaconf = "*"
 click = "==8.2.1" # Locked because of Ray and python 3.10, see https://discuss.ray.io/t/ray-start-head-failing-due-to-not-valid-sentinel/23121
 numpy = "*"
@@ -48,9 +44,12 @@ privacypark = { path = ".", editable = true }
 
 # Environments and Features
 [tool.pixi.environments]
-# Base environments
-default = ["min-reqs"]
-env-tests = ["tests", "min-reqs"]
+# Base environments (GPU for local development)
+default = {features = ["gpu", "min-reqs"], solve-group = "default"}
+env-tests = {features = ["tests", "gpu", "min-reqs"], solve-group = "default"}
+# Base environments (CPU for CI)
+default-cpu = {features = ["cpu", "min-reqs"], solve-group = "default-cpu"}
+env-tests-cpu = {features = ["tests", "cpu", "min-reqs"], solve-group = "default-cpu"}
 # SDG environments
 env-dpart = {features = ["dpart", "min-reqs"], no-default-feature = true}
 env-sdv = {features = ["sdv", "min-reqs"], no-default-feature = false}
@@ -74,6 +73,17 @@ cattrs = "*"
 [tool.pixi.feature.min-reqs.pypi-dependencies]
 ray = {version = "==2.52.0",extras = ["default"]}
 grpcio = ">=1.76.0, <2"
+
+# GPU feature with CUDA system requirements
+[tool.pixi.feature.gpu.system-requirements]
+cuda = "13.0"
+
+[tool.pixi.feature.gpu.dependencies]
+pytorch-gpu = "*"
+
+# CPU feature for CI environments (no CUDA required)
+[tool.pixi.feature.cpu.dependencies]
+pytorch-cpu = "*"
 
 # tests contains dependencies just required for testing 
 [tool.pixi.feature.tests.dependencies]
