@@ -84,12 +84,31 @@ class Mechanism:
             qualities = np.array(qualities)
             keys = np.arange(qualities.size)
 
+        # Check for zero sensitivity to prevent division by zero
+        if sensitivity == 0:
+            raise ValueError(
+                f"Exponential mechanism received sensitivity=0, which causes division by zero. "
+                f"This typically means all candidate weights are zero. "
+                f"epsilon={epsilon}, num_candidates={len(keys)}, "
+                f"quality_range=[{qualities.min():.4g}, {qualities.max():.4g}]"
+            )
+
         """ Sample a candidate from the permute-and-flip mechanism """
         q = qualities - qualities.max()
         if base_measure is None:
             p = softmax(0.5 * epsilon / sensitivity * q)
         else:
             p = softmax(0.5 * epsilon / sensitivity * q + base_measure)
+
+        # Check for NaN in probabilities (can occur if qualities contain NaN/Inf)
+        if np.isnan(p).any():
+            raise ValueError(
+                f"Exponential mechanism produced NaN probabilities. "
+                f"epsilon={epsilon}, sensitivity={sensitivity}, "
+                f"quality_range=[{qualities.min():.4g}, {qualities.max():.4g}], "
+                f"qualities_has_nan={np.isnan(qualities).any()}, "
+                f"qualities_has_inf={np.isinf(qualities).any()}"
+            )
 
         return keys[self.prng.choice(p.size, p=p)]
 

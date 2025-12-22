@@ -66,6 +66,25 @@ class AIMModel:
         from mbi import Dataset, Domain  # noqa: I001
         from privacypark.vendors.privatepgm.aim import AIM
 
+        # Validate input data for NaN/Inf values
+        if data.isna().any().any():
+            nan_cols = data.columns[data.isna().any()].tolist()
+            raise ValueError(
+                f"Input data contains NaN values in columns: {nan_cols}. "
+                f"Please handle missing values before fitting the model."
+            )
+
+        # Check for infinite values in numeric columns
+        numeric_cols = data.select_dtypes(include=["number"]).columns
+        if len(numeric_cols) > 0:
+            inf_mask = data[numeric_cols].apply(lambda x: np.isinf(x).any())
+            if inf_mask.any():
+                inf_cols = numeric_cols[inf_mask].tolist()
+                raise ValueError(
+                    f"Input data contains infinite values in columns: {inf_cols}. "
+                    f"Please handle infinite values before fitting the model."
+                )
+
         data = Dataset(data, Domain.fromdict({col: len(data[col].unique()) for col in data.columns}))
 
         workload = list(itertools.combinations(data.domain, kways))
