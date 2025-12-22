@@ -92,14 +92,40 @@ class AIM(Mechanism):
             x = answers[cl]
             bias = np.sqrt(2 / np.pi) * sigma * model.domain.size(cl)
             xest = model.project(cl).datavector()
+
+            # Check for NaN in model estimation output
+            if np.isnan(xest).any():
+                raise ValueError(
+                    f"Model projection for clique {cl} returned NaN values. "
+                    f"This may indicate model convergence issues. "
+                    f"sigma={sigma}, domain_size={model.domain.size(cl)}"
+                )
+
             errors[cl] = wgt * (np.linalg.norm(x - xest, 1) - bias)
             sensitivity[cl] = abs(wgt)
 
         if not sensitivity:
             # No valid candidates found - all filtered out
             return None
-        
-        max_sensitivity = max(sensitivity.values())  # if all weights are 0, could be a problem
+
+        # Check for NaN in computed errors
+        nan_errors = [cl for cl, err in errors.items() if np.isnan(err)]
+        if nan_errors:
+            raise ValueError(
+                f"Error computation produced NaN for cliques: {nan_errors[:5]}{'...' if len(nan_errors) > 5 else ''}. "
+                f"sigma={sigma}, eps={eps}"
+            )
+
+        max_sensitivity = max(sensitivity.values())
+
+        # Check for zero sensitivity (all weights are 0)
+        if max_sensitivity == 0:
+            raise ValueError(
+                f"All {len(candidates)} candidate cliques have zero weight (sensitivity=0). "
+                f"This prevents the exponential mechanism from selecting a candidate. "
+                f"Check your workload definition - cliques in the downward closure may not overlap with workload."
+            )
+
         return self.exponential_mechanism(errors, eps, max_sensitivity)
 
     def run(self, data: Dataset, workload, initial_cliques=None):
