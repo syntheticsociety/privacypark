@@ -11,6 +11,10 @@ import ray
 from ray.exceptions import RuntimeEnvSetupError
 
 
+PIXI_ENV = os.environ.get("PIXI_ENVIRONMENT_NAME", "env-tests-cpu")
+ENV_TESTS = "env-tests-cpu" if "cpu" in PIXI_ENV else "env-tests"
+ENV_DEFAULT = "default-cpu" if "cpu" in PIXI_ENV else "default"
+
 @pytest.fixture(autouse=True)
 def _setup_ray() -> Generator:
     """Initialize Ray for each test with plugin registered."""
@@ -28,7 +32,7 @@ def get_python_info() -> dict[str, str]:
 
 def _run_with_pixi(
     env: str, execution_method: str | None = None, timeout_s: int = 30
-) -> dict[str, str]:
+):
     runtime_env: dict = {
         "pixi": {"env": env},
         "config": {"setup_timeout_seconds": timeout_s},
@@ -41,11 +45,11 @@ def _run_with_pixi(
 @pytest.mark.parametrize(
     ("env", "execution_method", "expected_in_executable"),
     [
-        ("env-tests", "pixi-prefix", ["env-tests", "/bin/python"]),
-        ("env-tests", "pixi-run", ["env-tests", "pixi"]),
-        ("env-tests", None, ["env-tests", "/bin/python"]),
-        ("env-dpart", "pixi-prefix", ["env-dpart", "/bin/python"]),
-        ("default", "pixi-prefix", ["default", "/bin/python"]),
+        (ENV_TESTS, "pixi-prefix", [ENV_TESTS, "/bin/python"]),
+        (ENV_TESTS, "pixi-run", [ENV_TESTS, "pixi"]),
+        (ENV_TESTS, None, [ENV_TESTS, "/bin/python"]),
+        # ("env-dpart", "pixi-prefix", ["env-dpart", "/bin/python"]),  # Skipped as GPU only for now
+        (ENV_DEFAULT, "pixi-prefix", [ENV_DEFAULT, "/bin/python"]),
     ],
 )
 def test_pixi_execution_methods(
@@ -60,14 +64,13 @@ def test_pixi_execution_methods(
         assert expected in result["executable"].lower()
 
 
-
 def test_environment_switching() -> None:
     """Test that the plugin can switch between consecutive environments."""
-    baseline = _run_with_pixi("env-tests")
-    result = _run_with_pixi("default")
+    baseline = _run_with_pixi(ENV_TESTS)
+    result = _run_with_pixi(ENV_DEFAULT)
 
-    assert "env-tests" in baseline["executable"]
-    assert "default" in result["executable"]
+    assert ENV_TESTS in baseline["executable"]
+    assert ENV_DEFAULT in result["executable"]
     assert baseline["executable"] != result["executable"]
 
 
@@ -75,7 +78,7 @@ def test_environment_switching() -> None:
     ("config", "expected_error"),
     [
         ({"env": "nonexistent_env"}, "does not exist"),
-        ({"env": "env-tests", "execution_method": "invalid"}, "Unsupported execution method"),
+        ({"env": ENV_TESTS, "execution_method": "invalid"}, "Unsupported execution method"),
     ],
 )
 def test_invalid_configurations(config: dict, expected_error: str) -> None:
