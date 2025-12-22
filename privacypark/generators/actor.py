@@ -677,9 +677,9 @@ class TabPFNActor(AbstractActor):
         import torch
 
         # Subsample to pretraining limit
-        if data.shape[0] > 10000:
-            self._log_info("Subsampling data from %i to 10,000 rows", data.shape[0])
-            data = data.sample(n=10000, replace=False)
+        if data.shape[0] > 100_000:
+            self._log_info("Subsampling data from %i to 100,000 rows for TabPFN 2.5", data.shape[0])
+            data = data.sample(n=100_000, replace=False)
 
         self._log_info(
             "Training %s with %i samples of %i features",
@@ -687,6 +687,20 @@ class TabPFNActor(AbstractActor):
             data.shape[0],
             data.shape[1],
         )
+
+        # Check for potential numerical issues
+        data_arr = data.to_numpy()
+        has_nan = np.isnan(data_arr).any()
+        has_inf = np.isinf(data_arr).any()
+        if has_nan or has_inf:
+            nan_count = np.isnan(data_arr).sum()
+            inf_count = np.isinf(data_arr).sum()
+            self._log_warning(
+                "Input data contains %d NaN and %d Inf values. This may cause issues during generation.",
+                nan_count,
+                inf_count,
+            )
+
         model = self.get_model_instance()
 
         data = data.infer_objects()
@@ -700,18 +714,37 @@ class TabPFNActor(AbstractActor):
             )
             cat_cols.update(remain_cols)
 
+        # Log feature type breakdown
+        self._log_info(
+            "Feature types: %d categorical, %d continuous, %d other",
+            len(cat_cols),
+            len(con_cols),
+            len(remain_cols),
+        )
+
         model.set_categorical_features(cat_cols)
 
         model.fit(torch.tensor(data.to_numpy(), dtype=torch.float32))
         return (model, data.columns)
 
     def generate_data(self, model_columns: tuple, count: int) -> pd.DataFrame:
-        self._log_info(f"Generating {count} samples with {self.get_class_name()}")
-
         t = self._gen_params.get("t", 1.0)
         n_permutations = self._gen_params.get("n_permutations", 3)
 
+        self._log_info(f"Generating {count} samples with n_permutations={n_permutations} and temperature t={t}")
         model, columns = model_columns
         synthetic_arr = model.generate_synthetic_data(n_samples=count, t=t, n_permutations=n_permutations)
         synthetic_arr = synthetic_arr.cpu().numpy()
+
+        if np.isnan(synthetic_arr).any() or np.isinf(synthetic_arr).any():
+            total_nan = np.isnan(synthetic_arr).sum()
+            total_inf = np.isinf(synthetic_arr).sum()
+            self._log_warning(f"Generated data contains {total_nan} NaN and {total_inf} Inf values. Applying cleanup.")
+            synthetic_arr = np.nan_to_num(
+                synthetic_arr,
+                nan=0.0,
+                posinf=float(np.finfo(np.float32).max / 10),
+                neginf=float(np.finfo(np.float32).min / 10),
+            )
+
         return pd.DataFrame(synthetic_arr, columns=columns)
