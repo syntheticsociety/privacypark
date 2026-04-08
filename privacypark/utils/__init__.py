@@ -3,17 +3,9 @@
 from pathlib import Path
 
 import pandas as pd
-import ray
 
 from .decorators import *
 from .random import RANDOM_SEED, seed_random
-
-
-def to_iterator(obj_ids):
-    """Convert ray object IDs to an iterator."""
-    while obj_ids:
-        done, obj_ids = ray.wait(obj_ids)
-        yield ray.get(done[0])
 
 
 def load_df(df: (pd.DataFrame | str | Path)) -> pd.DataFrame:

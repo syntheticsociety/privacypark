@@ -3,7 +3,7 @@ name = "privacypark"
 version = "0.1.0"
 description = "A Python package for privacy-preserving data generation and analysis"
 readme = "README.md"
-requires-python = ">= 3.10,<3.11"
+requires-python = ">= 3.10"
 license = "Apache-2.0"
 keywords = ["privacy", "data-generation", "synthetic-data"]
 authors = [{name = "Luc Rocher", email = "luc@rocher.lc"}]
@@ -12,7 +12,7 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering",
 ]
 
@@ -29,7 +29,7 @@ privacypark = {cmd = ["python", "-m", "privacypark"]}
 
 [tool.pixi.dependencies]
 omegaconf = "*"
-click = "==8.2.1" # Locked because of Ray and python 3.10, see https://discuss.ray.io/t/ray-start-head-failing-due-to-not-valid-sentinel/23121
+click = "*"
 numpy = "*"
 scipy = "*"
 pandas = "*"
@@ -37,6 +37,7 @@ tqdm = "*"
 scikit-learn = "*"
 rich = "*"
 textual = "*"
+fastparquet = "*"
 
 [tool.pixi.pypi-dependencies]
 privacypark = { path = ".", editable = true }
@@ -45,34 +46,38 @@ privacypark = { path = ".", editable = true }
 # Environments and Features
 [tool.pixi.environments]
 # Base environments (GPU for local development)
-default = {features = ["gpu", "min-reqs"], solve-group = "default"}
-env-tests = {features = ["tests", "gpu", "min-reqs"], solve-group = "default"}
+default = {features = ["gpu", "min-reqs", "py314"], solve-group = "default"}
+env-tests = {features = ["tests", "gpu", "min-reqs", "py314"], solve-group = "default"}
 # Base environments (CPU for CI)
-default-cpu = {features = ["cpu", "min-reqs"], solve-group = "default-cpu"}
-env-tests-cpu = {features = ["tests", "cpu", "min-reqs"], solve-group = "default-cpu"}
+default-cpu = {features = ["cpu", "min-reqs", "py314"], solve-group = "default-cpu"}
+env-tests-cpu = {features = ["tests", "cpu", "min-reqs", "py314"], solve-group = "default-cpu"}
 # SDG environments
-env-dpart = {features = ["dpart", "min-reqs"], no-default-feature = true}
-env-sdv = {features = ["sdv", "min-reqs"], no-default-feature = false}
-env-synthcity = {features = ["synthcity", "min-reqs"], no-default-feature = true}
-env-ctabgan = {features = ["ctabgan", "min-reqs"], no-default-feature = true}
-env-tabpfn = {features = ["tabpfn", "min-reqs"], no-default-feature = true}
-env-privatepgm = {features = ["privatepgm", "min-reqs"], no-default-feature = true}
-env-tablediffusion = {features = ["tablediffusion", "min-reqs"], no-default-feature = true}
+env-dpart = {features = ["dpart", "min-reqs", "py310"], no-default-feature = true}
+env-sdv = {features = ["sdv", "min-reqs", "py314"], no-default-feature = true}
+env-synthcity = {features = ["synthcity", "min-reqs", "py310"], no-default-feature = true}
+env-ctabgan = {features = ["ctabgan", "min-reqs", "py310"], no-default-feature = true}
+env-tabpfn = {features = ["tabpfn", "min-reqs", "py310"], no-default-feature = true}
+env-privatepgm = {features = ["privatepgm", "min-reqs", "py310"], no-default-feature = true}
+env-tablediffusion = {features = ["tablediffusion", "min-reqs", "py310"], no-default-feature = true}
 
 ###############################################################################
 #                         Configuration for features                          #
 ###############################################################################
 
+# Python 3.14 for default/test environments
+[tool.pixi.feature.py314.dependencies]
+python = "3.14.*"
+
+# Python 3.10 for SDG environments
+[tool.pixi.feature.py310.dependencies]
+python = "3.10.*"
+
 # min-reqs are all common dependencies among environments 
 [tool.pixi.feature.min-reqs.dependencies]
-python = "3.10.*"
 packaging = ">=20,<22"
 attrs = "*"
 cattrs = "*"
-
-[tool.pixi.feature.min-reqs.pypi-dependencies]
-ray = {version = "==2.52.0",extras = ["default"]}
-grpcio = ">=1.76.0, <2"
+filelock = "*"
 
 # GPU feature with CUDA system requirements
 [tool.pixi.feature.gpu.system-requirements]
@@ -120,14 +125,16 @@ pandas = "==1.4.2"
 scikit-learn = "==1.0.2"
 diffprivlib = "==0.5.1"
 tqdm = ">=4.67.1,<4.68"
-certifi = "*"  # for requests (to remove when dependency is fixed)
+pyarrow = "*"
 
 [tool.pixi.feature.dpart.pypi-dependencies]
 dpart = ">=0.1.2,<0.2"
 
 # SDV requirements
+[tool.pixi.feature.sdv.dependencies]
+pandas = ">=2,<3"
 [tool.pixi.feature.sdv.pypi-dependencies]
-sdv = ">=1.17.2,<1.18"
+sdv = ">=1.34,<1.35"
 
 # synthcity requirements
 [tool.pixi.feature.synthcity.pypi-dependencies]
@@ -159,7 +166,10 @@ scikit-learn = ">=1.6.1,<2"
 [tool.pixi.feature.privatepgm.pypi-dependencies]
 jax = {version = "==0.6.2", extras = ["cuda12"] }  # CUDA managed by jax
 tensorflow = ">=2.19,<2.20"
-mbi = "==1.0.0"
+# https://github.com/ryan112358/mbi, commit 97d9bf16449bfcaee1f9f558833e76056894e4e5:
+mbi = {git = "https://github.com/ryan112358/mbi.git", rev = "97d9bf16449bfcaee1f9f558833e76056894e4e5"}
+fastparquet = "*"
+
 
 # TableDiffusion requirements
 [tool.pixi.feature.tablediffusion]
@@ -183,7 +193,7 @@ line-length = 120
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py314"
 src = ["privacypark", "tests"]
 exclude = ["privacypark/vendors/"]
 
@@ -270,5 +280,5 @@ site-package-path = [
     ".pixi/envs/env-*/lib/python3.10/site-packages",
 
 ]
-python-version = "3.10"
+python-version = "3.14"
 python-interpreter = ".pixi/envs/env-tests/bin/python"

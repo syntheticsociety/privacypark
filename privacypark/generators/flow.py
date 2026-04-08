@@ -18,6 +18,7 @@ from privacypark.utils.decorators import checkpoint
 log = logging.getLogger(__name__)
 
 
+# TODO: This should go when the preprocessing is unified
 def determine_encoder_types(classname):
     # Determine encoder types based on actor class
     encoder_config = {
@@ -34,10 +35,10 @@ def determine_encoder_types(classname):
         nominal_encoder = "OrdinalEncoder"
         continuous_encoder = "minmax"
 
-    log.debug("Using encoders: nominal=%s, continuous=%s for %s",
-                nominal_encoder, continuous_encoder, classname)
+    log.debug("Using encoders: nominal=%s, continuous=%s for %s", nominal_encoder, continuous_encoder, classname)
 
     return nominal_encoder, continuous_encoder
+
 
 class SingleRunGenerator:
     def __init__(
@@ -67,12 +68,14 @@ class SingleRunGenerator:
         """Generate encoded synthetic data."""
         actor = GeneratorRegistry.get_model_from_config(self.generator_config)
 
+        # TODO: remove
         # Set bounds for DPartActor if needed
         if self.classname == "DPartActor":
             bounds = get_bounds_from_preprocessor(data, preprocessor)
             log.info("Setting bounds for DPartActor: %s", bounds)
             await actor.set_bounds.remote(bounds)
 
+        # TODO: always use csv
         np_version_mismatch = np.__version__ != await actor.get_numpy_version.remote()
         if np_version_mismatch:
             log.info("Numpy version mismatch. Using CSV serialization fallback.")
@@ -106,6 +109,7 @@ class SingleRunGenerator:
         return synth_df
 
 
+# TODO: This should not be a Module anymore. Reading cfg is unnecessary, and it doesn't need ui access. The parameters should be passed and that's it
 class GeneratorFlow(AbstractModule):
     def __init__(self, module_name: str, cfg: WorkflowConfig, ui) -> None:
         super().__init__(module_name, cfg, ui)
