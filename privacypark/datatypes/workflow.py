@@ -40,6 +40,15 @@ class BaseModule:
 
 
 @dataclass
+class GenerationModule(BaseModule):
+    value: int = 9
+    reps: int = 1
+    output_path: str = "./evaluation/"
+    use_symlinks: bool = False
+    sample_count: int | None = None
+
+
+@dataclass
 class EvaluationModule(BaseModule):
     reps: int = 1
     symlink_orig: bool = False
@@ -77,6 +86,7 @@ class Modules:
     evaluation: EvaluationModule | None = None
     membership_inference: MembershipInferenceModule | None = None
     attribute_inference: AttributeInferenceModule | None = None
+    generation: GenerationModule | None = None
 
 
 @dataclass
