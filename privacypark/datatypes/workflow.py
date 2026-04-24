@@ -1,87 +1,112 @@
-from dataclasses import dataclass, field
+from __future__ import annotations
+
+from pathlib import Path
 from typing import Any
 
+from attrs import Factory, define, field
+from cattrs import Converter
 
-@dataclass
+
+# Module-level converter: prefer_attrib_converters=True makes cattrs pass raw
+# values straight into attrs' __init__, so field converters (e.g. _expand_glob
+# on Dataset) handle type mismatches like YAML's `str` -> `list[Path]`.
+converter = Converter(prefer_attrib_converters=True)
+
+
+def _expand_glob(value: str | list[str | Path]) -> list[Path]:
+    """Expand a glob pattern (or list of patterns) into a sorted list of Paths."""
+    if not value:
+        return []
+    patterns = [value] if isinstance(value, str) else [str(v) for v in value]
+    matches: list[Path] = []
+    for pattern in patterns:
+        p = Path(pattern)
+        matches.extend(p.parent.glob(p.name))
+
+    if not matches:
+        raise ValueError(f"No files matching glob pattern(s) {patterns}")
+    return sorted(matches)
+
+
+@define
 class Settings:
     num_cpus: int | None = None
     num_gpus: int | None = None
     seed: int | None = None
-    modules: list[str] = field(default_factory=list)
+    modules: list[str] = Factory(list)
     log_dir: str | None = None
 
 
-@dataclass
+@define
 class Dataset:
-    filename: str = ""
+    filename: list[Path] = field(factory=list, converter=_expand_glob)
+    domain: list[Path] = field(factory=list, converter=_expand_glob)
     secret_attr: str | None = None
     secret_val: Any | None = None
-    domain: str | None = None
 
 
-@dataclass
+def _validate_model_format(_instance, _attribute, value: str) -> None:
+    if value.count(":") != 1:
+        raise ValueError("model must be in the format 'module:Class'")
+
+
+@define
 class Generator:
-    model: str
-    model_params: dict[str, Any] = field(default_factory=dict)
-    gen_params: dict[str, Any] = field(default_factory=dict)
-    fit_params: dict[str, Any] = field(default_factory=dict)
+    model: str = field(validator=_validate_model_format)
+    model_params: dict[str, Any] = Factory(dict)
+    gen_params: dict[str, Any] = Factory(dict)
+    fit_params: dict[str, Any] = Factory(dict)
     name: str | None = None  # TODO: deprecate this field in the future
 
-    def __post_init__(self):
-        if self.model.count(":") != 1:
-            raise ValueError("model must be in the format 'module:Class'")
 
-
-@dataclass
+@define
 class BaseModule:
     output_path: str
     reps: int
     synth_count: int | None = None
 
 
-@dataclass
-class GenerationModule(BaseModule):
-    value: int = 9
-    reps: int = 1
+@define
+class GenerationModule:
     output_path: str = "./evaluation/"
-    use_symlinks: bool = False
+    reps: int = 1
+    synth_count: int | None = None
     sample_count: int | None = None
 
 
-@dataclass
-class EvaluationModule(BaseModule):
+@define
+class EvaluationModule:
     reps: int = 1
-    symlink_orig: bool = False
     orig_count: int | None = None
     output_path: str = "./evaluation/"
 
 
-@dataclass
-class MembershipInferenceModule(BaseModule):
+@define
+class MembershipInferenceModule:
     reps: int = 1
     orig_count: int = 1000
     ref_count: int = 1000
     synth_count: int = 500
     output_path: str = "./membership_inference/"
-    classifier: dict[str, Any] = field(default_factory=dict)
+    classifier: dict[str, Any] = Factory(dict)
     target_size: int = 1000
 
 
-@dataclass
+@define
 class QueryConfig:
     k: int = 3
     count: int = 1000
 
 
-@dataclass
-class AttributeInferenceModule(BaseModule):
+@define
+class AttributeInferenceModule:
     orig_count: int = 1000
     reps: int = 1
     output_path: str = "./attribute_inference/"
-    queries: QueryConfig = field(default_factory=QueryConfig)
+    queries: QueryConfig = Factory(QueryConfig)
 
 
-@dataclass
+@define
 class Modules:
     evaluation: EvaluationModule | None = None
     membership_inference: MembershipInferenceModule | None = None
@@ -89,9 +114,11 @@ class Modules:
     generation: GenerationModule | None = None
 
 
-@dataclass
+@define
 class WorkflowConfig:
-    settings: Settings = field(default_factory=Settings)
-    dataset: Dataset = field(default_factory=Dataset)
-    generators: dict[str, Generator] = field(default_factory=dict)
-    modules: Modules = field(default_factory=Modules)
+    settings: Settings = Factory(Settings)
+    dataset: Dataset = Factory(Dataset)
+    generators: dict[str, Generator] = Factory(dict)
+    modules: Modules = Factory(Modules)
+
+

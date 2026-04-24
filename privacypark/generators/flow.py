@@ -2,11 +2,12 @@ import asyncio
 import io
 import logging
 
-from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from attrs import evolve
 
 from privacypark.datatypes import DomainConfig, Generator, WorkflowConfig
 from privacypark.generators.preprocessing import get_bounds_from_preprocessor, inverse_transform_data, transform_data
@@ -114,7 +115,7 @@ class GeneratorFlow(AbstractModule):
     def __init__(self, module_name: str, cfg: WorkflowConfig, ui) -> None:
         super().__init__(module_name, cfg, ui)
 
-        module_name_short = module_name.split(".")[-1]
+        module_name_short = module_name.rsplit(".", maxsplit=1)[-1]
         module = getattr(cfg.modules, module_name_short)
 
         self.reps = module.reps
@@ -152,7 +153,7 @@ class GeneratorFlow(AbstractModule):
         """
         # Run all generators in parallel
         tasks = [
-            self.run_each(replace(generator, name=generator_name))
+            self.run_each(evolve(generator, name=generator_name))
             for generator_name, generator in self.cfg.generators.items()
         ]
         await asyncio.gather(*tasks)
