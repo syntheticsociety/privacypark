@@ -178,7 +178,7 @@ def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> 
 
         slice_ = output_indices[t_name]
         t_indices = list(range(slice_.start, slice_.stop, 1 if slice_.step is None else slice_.step))
-        slice_data = data.iloc[:, t_indices].to_numpy()
+        slice_data = data.iloc[:, t_indices].to_numpy().copy()
 
         inv_cols = inverse_transform_columns(data, t, t_cols, t_indices, slice_data)
 
@@ -278,7 +278,9 @@ def identify_categorical(df: pd.DataFrame) -> list[str]:
     return categorical_cols
 
 
-def get_bounds_from_preprocessor(data: pd.DataFrame, preprocessor: ColumnTransformer) -> dict[str, dict[str, float | list]]:
+def get_bounds_from_preprocessor(
+    data: pd.DataFrame, preprocessor: ColumnTransformer
+) -> dict[str, dict[str, float | list]]:
     """Extract DP bounds for dpart from a fitted ColumnTransformer."""
     bounds = {}
     MIN_RANGE = 1e-8
