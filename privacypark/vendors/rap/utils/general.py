@@ -55,7 +55,7 @@ def get_data_onehot(data):
     for attr in data.domain.attrs:
         df_data.loc[df_data[attr] >= 0, attr] += i  # ignore -1
         i += data.domain[attr]
-    data_values = df_data.values
+    data_values = np.copy(df_data.values)
 
     data_onehot = np.zeros((len(data_values), dim))
     arange = np.arange(len(data_values))
