@@ -3,7 +3,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from privacypark.generators.flow import GeneratorFlow
+from privacypark.generators import GeneratorFlow
 from privacypark.modules.base.module import AbstractModule
 from privacypark.utils import load_df
 from privacypark.utils.decorators import checkpoint, deterministic
