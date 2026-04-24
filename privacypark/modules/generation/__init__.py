@@ -66,6 +66,11 @@ class GenerationModule(AbstractModule):
                 sample.to_csv(sample_path, index=False)
             log.info("Created %s", sample_path)
 
+        for domain_path in self.domain_paths:
+            domain_copy_path = output_dir / (domain_path.stem + ".sample.csv.json")
+            domain_copy_path.symlink_to(domain_path.resolve())
+            log.info("Created %s", domain_copy_path)
+
     async def run(self) -> None:
         # 1. Prepare the samples
         self.logger.info("Creating samples of the input dataset")
