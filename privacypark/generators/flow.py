@@ -47,8 +47,6 @@ class SingleRunGenerator:
         rep: int,
         synth_count: int,
         output_path: Path,
-        resource_pool: ResourcePool,
-        generator_timeout: float | None,
     ) -> None:
         self.module_name = module_name
         self.sample_df_path = sample_df_path
@@ -58,8 +56,6 @@ class SingleRunGenerator:
         self.synth_count = synth_count
         self.output_path = output_path
         self.output_path.mkdir(parents=True, exist_ok=True)
-        self.resource_pool = resource_pool
-        self.generator_timeout = generator_timeout
 
         self.provider_config, _ = GeneratorRegistry.resolve_config(self.generator_config)
 
@@ -119,7 +115,7 @@ class SingleRunGenerator:
             process_log.debug("[%s][%s] %s", run_id, stream_name, line)
         return lines
 
-    async def run_generator_subprocess(  # noqa: C901, PLR0912, PLR0915
+    async def run_generator_subprocess(
         self,
         data: pd.DataFrame,
         *,
@@ -157,12 +153,13 @@ class SingleRunGenerator:
                 async with self.resource_pool.acquire(
                     num_gpus=gpus,
                     num_cpus=cpus,
-                    timeout=self.generator_timeout,
                     job_id=run_id,
                 ) as gpu_id:
                     if gpu_id is not None:
                         env["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
-                    log.debug("[%s] Resources acquired (GPU=%s), launching subprocess: %s", name, gpu_id, " ".join(command))
+                    log.debug(
+                        "[%s] Resources acquired (GPU=%s), launching subprocess: %s", name, gpu_id, " ".join(command)
+                    )
                     try:
                         process = await asyncio.create_subprocess_exec(
                             *command,
@@ -183,26 +180,12 @@ class SingleRunGenerator:
                     stdout_task = asyncio.create_task(self._stream_pipe(run_id, "stdout", process.stdout))
                     stderr_task = asyncio.create_task(self._stream_pipe(run_id, "stderr", process.stderr))
                     completed_returncode: int | None = None
-                    try:
-                        if self.generator_timeout is None:
-                            completed_returncode = await process.wait()
-                        else:
-                            completed_returncode = await asyncio.wait_for(
-                                process.wait(), timeout=self.generator_timeout
-                            )
-                    except TimeoutError:
-                        process.kill()
-                        await process.wait()
-                        stdout_lines, stderr_lines = await asyncio.gather(stdout_task, stderr_task)
-                        error_message = f"Generator '{name}' timed out after {self.generator_timeout} seconds"
-                        if self.resource_pool.monitor is not None:
-                            self.resource_pool.monitor.mark_process_timed_out(run_id=run_id, error=error_message)
-                        if stderr_lines:
-                            log.exception("Generator %s stderr before timeout:\n%s", name, "\n".join(stderr_lines))
-                        raise TimeoutError(error_message) from None
+                    completed_returncode = await process.wait()
 
                     stdout_lines, stderr_lines = await asyncio.gather(stdout_task, stderr_task)
-                    completed_returncode = process.returncode if process.returncode is not None else completed_returncode
+                    completed_returncode = (
+                        process.returncode if process.returncode is not None else completed_returncode
+                    )
                     if completed_returncode != 0:
                         error_output = "\n".join(line for line in (*stderr_lines, *stdout_lines) if line).strip()
                         if not error_output:
@@ -230,11 +213,9 @@ class SingleRunGenerator:
 
                 result = pd.read_parquet(output_path)
                 if self.resource_pool.monitor is not None:
-                    self.resource_pool.monitor.mark_process_finished(run_id=run_id, returncode=completed_returncode or 0)
-            except TimeoutError as exc:
-                if self.resource_pool.monitor is not None:
-                    self.resource_pool.monitor.mark_process_timed_out(run_id=run_id, error=str(exc))
-                raise
+                    self.resource_pool.monitor.mark_process_finished(
+                        run_id=run_id, returncode=completed_returncode or 0
+                    )
             except Exception as exc:
                 if self.resource_pool.monitor is not None and not isinstance(exc, RuntimeError):
                     self.resource_pool.monitor.mark_process_failed(run_id=run_id, error=str(exc))
@@ -273,16 +254,14 @@ class GeneratorFlow(AbstractModule):
         module_name: str,
         cfg: WorkflowConfig,
         ui: TextualUI | None,
-        resource_pool: ResourcePool,
     ) -> None:
-        super().__init__(module_name, cfg, ui, resource_pool)
+        super().__init__(module_name, cfg, ui)
 
         module_name_short = module_name.rsplit(".", maxsplit=1)[-1]
         module = getattr(cfg.modules, module_name_short)
         self.reps = module.reps
         self.synth_count = module.synth_count
         self.output_path = Path(module.output_path)
-        self.generator_timeout = cfg.settings.generator_timeout
 
     async def run_each(self, generator_config: Generator) -> None:
         futures = []
@@ -308,8 +287,6 @@ class GeneratorFlow(AbstractModule):
                     rep=rep,
                     synth_count=self.synth_count,
                     output_path=rep_folder / f"model={generator_config.name}",
-                    resource_pool=self.resource_pool,
-                    generator_timeout=self.generator_timeout,
                 )
                 futures.append(single_run.run())
 
