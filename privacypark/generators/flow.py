@@ -289,7 +289,8 @@ class GeneratorFlow(AbstractModule):
         for rep in range(self.reps):
             rep_folder = self.output_path / f"rep={rep}"
             all_sample_paths = sorted(rep_folder.glob("*.sample.csv"))
-            all_domain_paths = sorted(rep_folder.glob("*.sample.json"))
+            all_domain_paths = sorted(rep_folder.glob("*.sample.csv.json"))
+
             log.debug(
                 "[%s] rep=%d: found %d sample(s) and %d domain(s)",
                 generator_config.name,
