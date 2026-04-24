@@ -22,11 +22,11 @@ from privacypark.generators.registry import GeneratorRegistry
 from privacypark.modules.base.module import AbstractModule
 from privacypark.utils.decorators import checkpoint
 from privacypark.utils.pixi import pixi_command
+from privacypark.utils.resources import ResourcePool
 
 
 if TYPE_CHECKING:
     from privacypark.ui.textual import TextualUI
-    from privacypark.utils.resources import ResourcePool
 
 
 log = logging.getLogger(__name__)
@@ -47,6 +47,7 @@ class SingleRunGenerator:
         rep: int,
         synth_count: int,
         output_path: Path,
+        resource_pool: ResourcePool,
     ) -> None:
         self.module_name = module_name
         self.sample_df_path = sample_df_path
@@ -56,6 +57,7 @@ class SingleRunGenerator:
         self.synth_count = synth_count
         self.output_path = output_path
         self.output_path.mkdir(parents=True, exist_ok=True)
+        self.resource_pool = resource_pool
 
         self.provider_config, _ = GeneratorRegistry.resolve_config(self.generator_config)
 
@@ -81,13 +83,14 @@ class SingleRunGenerator:
             str(input_path),
             "--output",
             str(output_path),
-            "--count",
-            str(self.synth_count),
             "--seed",
             str(utils.random.RANDOM_SEED or 0),
             "--seed-offset",
             str(self.rep),
         ]
+
+        if self.synth_count:
+            command.extend(["--count", str(self.synth_count)])
 
         for flag, payload in (
             ("--model-params", self.generator_config.model_params),
@@ -261,7 +264,10 @@ class GeneratorFlow(AbstractModule):
         module = getattr(cfg.modules, module_name_short)
         self.reps = module.reps
         self.synth_count = module.synth_count
-        self.output_path = Path(module.output_path)
+        self.output_path = Path(module.output_path)  # Add after super().__init__
+        num_cpus = cfg.settings.num_cpus or max(1, os.cpu_count() or 1)
+        num_gpus = cfg.settings.num_gpus or 0
+        self.resource_pool = ResourcePool(num_gpus=num_gpus, num_cpus=num_cpus)
 
     async def run_each(self, generator_config: Generator) -> None:
         futures = []
@@ -287,6 +293,7 @@ class GeneratorFlow(AbstractModule):
                     rep=rep,
                     synth_count=self.synth_count,
                     output_path=rep_folder / f"model={generator_config.name}",
+                    resource_pool=self.resource_pool,
                 )
                 futures.append(single_run.run())
 
