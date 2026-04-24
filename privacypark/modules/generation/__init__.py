@@ -57,7 +57,7 @@ class GenerationModule(AbstractModule):
             if self.sample_count is None:
                 if sample_path.exists():
                     sample_path.unlink()
-                dataset_path.symlink_to(sample_path.resolve())
+                sample_path.symlink_to(dataset_path.resolve())
             else:
                 dataset = load_df(dataset_path)
                 if self.sample_count > len(dataset):
