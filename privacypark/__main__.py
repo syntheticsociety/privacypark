@@ -5,13 +5,13 @@ import os
 
 from pathlib import Path
 
-import cattrs
 import click
 
 from omegaconf import OmegaConf
 
 from privacypark.core.workflow import run_workflow
 from privacypark.datatypes import WorkflowConfig
+from privacypark.datatypes.workflow import converter
 
 
 @click.command()
@@ -48,7 +48,7 @@ def main(
 
     # Load workflow configuration
     dictionary_config = OmegaConf.to_container(OmegaConf.load(config), resolve=True)
-    cfg = cattrs.structure(dictionary_config, WorkflowConfig)
+    cfg = converter.structure(dictionary_config, WorkflowConfig)
 
     # Limit memory usage by jax:
     os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"

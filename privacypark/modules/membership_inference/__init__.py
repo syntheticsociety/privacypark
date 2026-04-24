@@ -2,8 +2,9 @@ import asyncio
 import importlib
 import logging
 
-from dataclasses import replace
 from pathlib import Path
+
+from attrs import evolve
 
 import numpy as np
 import ray
@@ -72,11 +73,13 @@ class MIAFlow(AbstractModule):
 
         self.rng = np.random.default_rng(42)
 
-        # Load original data
-        if cfg.dataset.domain is None:
+        # Load original data (MIA assumes a single dataset + domain file)
+        if not cfg.dataset.domain:
             raise ValueError("Domain configuration not found")
-        self.orig_df = load_df(cfg.dataset.filename)
-        self.orig_domain = DomainConfig.from_json_string(Path(cfg.dataset.domain).read_text())
+        if not cfg.dataset.filename:
+            raise ValueError("Dataset file not found")
+        self.orig_df = load_df(cfg.dataset.filename[0])
+        self.orig_domain = DomainConfig.from_json_string(cfg.dataset.domain[0].read_text())
         self.orig_histogram_domain = get_histogram_domain(self.orig_df, HISTOGRAM_BIN_COUNT)
 
     @property
@@ -170,7 +173,7 @@ class MIAFlow(AbstractModule):
 
         # Run attacks sequentially
         all_results = [
-            await self.run_for_generator(replace(generator, name=name), target_df, remaining_df)
+            await self.run_for_generator(evolve(generator, name=name), target_df, remaining_df)
             for name, generator in self.cfg.generators.items()
         ]
 
