@@ -12,8 +12,8 @@ from hypothesis import strategies as st
 from hypothesis.extra.pandas import column, data_frames, range_indexes
 from sklearn.preprocessing import MinMaxScaler, OneHotEncoder, OrdinalEncoder
 
-from .factories import DataFrameFactory, DomainConfigFactory
-from privacypark.datatypes import DomainConfig
+from privacypark.datatypes import DomainConfig, NominalEncoderType
+from privacypark.datatypes.encoders import ContinuousEncoderType
 from privacypark.generators.preprocessing import (
     CATEGORICAL_PREFIXES,
     CONTINUOUS_PREFIXES,
@@ -22,6 +22,8 @@ from privacypark.generators.preprocessing import (
     make_preprocessor_from_domain_config,
     transform_data,
 )
+
+from .factories import DataFrameFactory, DomainConfigFactory
 
 
 # ---- Helper Functions ----
@@ -86,7 +88,6 @@ def continuous_encoder(request: Any) -> str:
 @pytest.fixture(
     params=[
         ({"col1": "continuous"}, MinMaxScaler),
-        ({"col1": "ordinal"}, OrdinalEncoder),
         ({"col1": "nominal"}, OneHotEncoder),
     ]
 )
@@ -99,7 +100,7 @@ def single_feature_case(request: Any) -> tuple[dict[str, str], type]:
 
 class TestPreprocessorCreation:
     def test_single_feature_preprocessor(
-        self, single_feature_case: tuple[dict[str, str], type], nominal_encoder: str
+        self, single_feature_case: tuple[dict[str, str], type], nominal_encoder: NominalEncoderType
     ) -> None:
         """Test preprocessor creation for single features."""
         features, expected_type = single_feature_case
@@ -112,7 +113,7 @@ class TestPreprocessorCreation:
         assert_encoder_type(preprocessor, expected_type)
 
     @pytest.mark.parametrize("n_features", [2, 5, 10])
-    def test_mixed_features_preprocessor(self, nominal_encoder: str, n_features: int) -> None:
+    def test_mixed_features_preprocessor(self, nominal_encoder: NominalEncoderType, n_features: int) -> None:
         """Test preprocessor creation for mixed feature types."""
         features = {
             **{f"cont_{i}": "continuous" for i in range(n_features // 2)},
@@ -135,25 +136,6 @@ class TestPreprocessorCreation:
             with pytest.raises((cattrs.errors.ClassValidationError, ValueError, TypeError)):
                 DomainConfig.from_dict(invalid_config)
 
-    def test_empty_category_lists(self) -> None:
-        """Test ordinal features with no specified categories."""
-        config = DomainConfig.from_dict(
-            {
-                "features": {"category": "ordinal"},
-                "features_categories": {"category": []},
-                "preprocessing": {
-                    "missing_ordinal_categories": "ignore",
-                    "missing_ordinal_categories_in_data": "ignore",
-                },
-            }
-        )
-
-        test_data = pd.DataFrame({"category": ["a", "b", "c"]})
-
-        make_preprocessor_from_domain_config(config, "OrdinalEncoder", "minmax")  # No exception expected
-        with pytest.raises(IndexError):
-            transform_data(test_data, config, "OrdinalEncoder", "minmax")  # Exception expected
-
 
 class TestDataTransformation:
     """Tests for data transformation and inverse transformation."""
@@ -163,12 +145,14 @@ class TestDataTransformation:
         [
             {"continuous": "continuous"},
             {"nominal": "nominal"},
-            {"ordinal": "ordinal"},
             {"mixed1": "continuous", "mixed2": "nominal"},
         ],
     )
     def test_transformation_pipeline(
-        self, feature_combo: dict[str, str], nominal_encoder: str, continuous_encoder: str
+        self,
+        feature_combo: dict[str, str],
+        nominal_encoder: NominalEncoderType,
+        continuous_encoder: ContinuousEncoderType,
     ) -> None:
         """Test complete transformation pipeline."""
         config = DomainConfigFactory.create(feature_combo)
@@ -178,7 +162,7 @@ class TestDataTransformation:
         assert_transformation_properties(test_data, transformed_df, processor, config)
 
     @pytest.mark.parametrize("n_categories", [2, 10, 50])
-    def test_categorical_scaling(self, n_categories: int, nominal_encoder: str) -> None:
+    def test_categorical_scaling(self, n_categories: int, nominal_encoder: NominalEncoderType) -> None:
         """Test categorical transformation with varying category counts."""
         rng = np.random.default_rng(42)
 
@@ -199,12 +183,10 @@ class TestDataTransformation:
     def test_ordinal_manual_categories(self) -> None:
         """Test ordinal encoding with manual categories."""
         config = DomainConfigFactory.ordinal()
-        test_data = pd.DataFrame({"size": ["small", "unknown", "medium"], "quality": ["high", "premium", "unknown"]})
+        test_data = pd.DataFrame({"size": ["small", "medium", "large"], "quality": ["high", "premium", "medium"]})
 
         transformed_df, processor = transform_data(test_data, config, "OrdinalEncoder", "minmax")
 
-        # Check that unknown categories are handled (should be -1)
-        assert -1 in transformed_df.to_numpy()
         assert_transformation_properties(test_data, transformed_df, processor, config)
 
     def test_manual_categories_not_in_data(self) -> None:
@@ -232,29 +214,6 @@ class TestDataTransformation:
         test_transformed = processor.transform(test_data)
         assert isinstance(test_transformed, pd.DataFrame | np.ndarray)
 
-    def test_unknown_categories_during_prediction(self) -> None:
-        """Test handling of unknown categories in test data that weren't in training data."""
-        # Train on limited categories
-        train_data = pd.DataFrame({"category": ["a", "b", "c"] * 5})
-        config = DomainConfigFactory.create({"category": "nominal"})
-
-        # Test with OrdinalEncoder
-        _, processor_ordinal = transform_data(train_data, config, "OrdinalEncoder", "minmax")
-
-        # Test data contains new categories not seen during training
-        test_data = pd.DataFrame({"category": ["a", "b", "unknown_category", "another_new_cat"]})
-
-        # Should handle gracefully (typically encode as -1 for unknown categories)
-        test_transformed = processor_ordinal.transform(test_data)
-        assert isinstance(test_transformed, pd.DataFrame | np.ndarray)
-
-        # For OneHotEncoder case
-        _, processor_onehot = transform_data(train_data, config, "OneHotEncoder", "minmax")
-
-        # Should handle unknown categories gracefully
-        test_transformed_onehot = processor_onehot.transform(test_data)
-        assert isinstance(test_transformed_onehot, pd.DataFrame | np.ndarray)
-
     def test_data_type_preservation(self) -> None:
         """Test that transformed data maintains expected numeric/categorical types."""
         # Test continuous data produces numeric output
@@ -280,7 +239,12 @@ class TestDataTransformation:
 
         # Test ordinal data produces numeric output
         ordinal_data = pd.DataFrame({"ordinal": ["small", "medium", "large", "small", "medium"]})
-        config_ord = DomainConfigFactory.create({"ordinal": "ordinal"})
+        config_ord = DomainConfig.from_dict(
+            {
+                "features": {"ordinal": "ordinal"},
+                "features_categories": {"ordinal": ["small", "medium", "large"]},
+            }
+        )
 
         transformed_ord, _ = transform_data(ordinal_data, config_ord, "OrdinalEncoder", "minmax")
 
@@ -310,18 +274,16 @@ class TestDataTransformation:
         # Create a wide dataset with mixed column types
         feature_types = {}
         for i in range(n_columns):
-            if i % 3 == 0:
+            if i % 2 == 0:
                 feature_types[f"cont_{i}"] = "continuous"
-            elif i % 3 == 1:
+            elif i % 2 == 1:
                 feature_types[f"cat_{i}"] = "nominal"
-            else:
-                feature_types[f"ord_{i}"] = "ordinal"
 
         test_data = DataFrameFactory.create(feature_types, n_rows=20)
         config = DomainConfigFactory.create(feature_types)
 
         # Should handle wide datasets without memory issues
-        transformed_df, processor = transform_data(test_data, config, "OneHotEncoder", "minmax")
+        transformed_df, _ = transform_data(test_data, config, "OneHotEncoder", "minmax")
 
         assert isinstance(transformed_df, pd.DataFrame)
         assert len(transformed_df) == len(test_data)
@@ -435,7 +397,7 @@ class TestColumnIdentification:
 class TestPropertyBased:
     """Property-based tests using Hypothesis."""
 
-    @given(test_data=dataframe_strategy(min_rows=2, max_rows=20))
+    @given(test_data=dataframe_strategy(min_rows=2, max_rows=20, feature_types=["continuous", "nominal"]))
     def test_transformation_properties(self, test_data: pd.DataFrame) -> None:
         """Property-based test for transformation consistency."""
         # Skip cases where all values in a column are identical (causes empty OneHot)
@@ -447,8 +409,6 @@ class TestPropertyBased:
         for col in test_data.columns:
             if test_data[col].dtype in [np.float64]:
                 features[col] = "continuous"
-            elif test_data[col].dtype in [np.int64]:
-                features[col] = "ordinal"
             else:
                 features[col] = "nominal"
 

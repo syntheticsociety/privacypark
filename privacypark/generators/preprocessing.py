@@ -1,4 +1,19 @@
+from __future__ import annotations
+
 import logging
+
+
+try:
+    from enum import StrEnum
+except ImportError:  # Python 3.10
+    from enum import Enum
+
+    class StrEnum(str, Enum):
+        """Small Python 3.10-compatible fallback for enum.StrEnum."""
+
+        def __str__(self) -> str:
+            return str(self.value)
+
 
 import numpy as np
 import pandas as pd
@@ -7,22 +22,13 @@ from sklearn.base import BaseEstimator
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import FunctionTransformer, KBinsDiscretizer, MinMaxScaler, OneHotEncoder, OrdinalEncoder
 
-from privacypark.datatypes import DomainConfig
+from privacypark.datatypes import ContinuousEncoderType, DomainConfig, FeatureType, NominalEncoderType
 
 
 log = logging.getLogger(__name__)
 
 
-# Define structured column naming conventions
-class ColumnType:
-    CONTINUOUS = "continuous"
-    CATEGORICAL = "categorical"
-    NOMINAL = "nominal"
-    ORDINAL = "ordinal"
-    PASSTHROUGH = "passthrough"
-
-
-class TransformType:
+class Prefixes(StrEnum):
     MINMAX = "minmax"
     KBIN = "kbin"
     ONEHOT = "nominal_onehot"
@@ -32,95 +38,110 @@ class TransformType:
     PASSTHROUGH_EXTRA = "passthrough_extra"
 
 
+CONTINUOUS_PREFIXES: tuple[str, ...] = (
+    Prefixes.MINMAX.value,
+    Prefixes.KBIN.value,
+)
+
+CATEGORICAL_PREFIXES: tuple[str, ...] = (
+    Prefixes.ONEHOT.value,
+    Prefixes.ORDINAL.value,
+    Prefixes.NOMINAL_AS_ORDINAL.value,
+)
+
+PASSTHROUGH_PREFIXES: tuple[str, ...] = (
+    Prefixes.PASSTHROUGH.value,
+    Prefixes.PASSTHROUGH_EXTRA.value,
+)
+
+
 def make_preprocessor_from_domain_config(
-    domain_conf: DomainConfig, nominal_encoder: str, continuous_encoder: str
+    domain_conf: DomainConfig, nominal_encoder: NominalEncoderType, continuous_encoder: ContinuousEncoderType
 ) -> ColumnTransformer:
     """Creates a column transformer preprocessor based on the provided domain configuration.
 
     Args:
         domain_conf (DomainConfig): The domain configuration object that specifies the features and their types.
-        nominal_encoder (str): Specifies how to encode nominal features. Must be one of
-                               'passthrough', 'OneHotEncoder', or 'OrdinalEncoder'.
-        continuous_encoder (str): Specifies how to encode continuous features. Must be one of
-                                  'minmax' or 'kbin', where 'kbin' uses KBinsDiscretizer to discretize the data.
+        nominal_encoder: Specifies how to encode nominal features. Must be one of
+                         'passthrough', 'OneHotEncoder', or 'OrdinalEncoder'.
+        continuous_encoder: Specifies how to encode continuous features. Must be one of
+                            'minmax' or 'kbin', where 'kbin' uses KBinsDiscretizer to discretize the data.
 
     Returns:
         ColumnTransformer: Preprocessor that applies:
             - MinMaxScaler or KBinsDiscretizer to continuous columns
             - OrdinalEncoder to ordinal columns (manual and auto)
-            - OneHotEncoder/OrdinalEncoder to nominal columns
-            - Passthrough for any remaining columns not caught by the above.
+            - OneHotEncoder OrdinalEncoder or PassThrough to nominal columns
     """
-    if nominal_encoder not in ("passthrough", "OneHotEncoder", "OrdinalEncoder"):
-        msg = f"Nominal encoder must be 'passthrough', 'OneHotEncoder', or 'OrdinalEncoder', but got {nominal_encoder}."
-        raise ValueError(msg)
-    if continuous_encoder not in ("minmax", "kbin"):
-        msg = f"Continuous encoder must be 'minmax' or 'kbin', but got {continuous_encoder}."
-        raise ValueError(msg)
-
     transformers = []
 
-    # Continuous columns
-    continuous_cols = [col for col, feat in domain_conf.features.items() if feat == "continuous"]
+    continuous_cols, ordinal_cols, nominal_cols = [], [], []
+    for col, feat in domain_conf.features.items():
+        if feat == FeatureType.continuous:
+            continuous_cols.append(col)
+        elif feat == FeatureType.ordinal:
+            ordinal_cols.append(col)
+        elif feat == FeatureType.nominal:
+            nominal_cols.append(col)
+
     if continuous_cols:
         if continuous_encoder == "minmax":
-            transformers.append((TransformType.MINMAX, MinMaxScaler(), continuous_cols))
-        else:  # continuous_encoder == "kbin"
-            n_bins = domain_conf.preprocessing.continuous_binning
+            transformers.append((Prefixes.MINMAX.value, MinMaxScaler(), continuous_cols))
+        elif continuous_encoder == "kbin":
             transformers.append(
                 (
-                    TransformType.KBIN,
-                    KBinsDiscretizer(n_bins=n_bins, encode="ordinal", strategy="uniform"),
+                    Prefixes.KBIN.value,
+                    KBinsDiscretizer(
+                        n_bins=domain_conf.preprocessing.continuous_binning, encode="ordinal", strategy="uniform"
+                    ),
                     continuous_cols,
                 )
             )
 
-    def add_ordinal_transformers(transformer_name, columns, features_order):
-        manual_ordinal_cols = [col for col in columns if col in features_order]
-        auto_ordinal_cols = [col for col in columns if col not in features_order]
+    if ordinal_cols:
+        ordinal_categories = [domain_conf.features_categories[col] for col in ordinal_cols]
 
-        if manual_ordinal_cols:
-            manual_categories = [features_order[col] for col in manual_ordinal_cols]
-            encoder_manual = OrdinalEncoder(
-                categories=manual_categories, dtype=int, handle_unknown="use_encoded_value", unknown_value=-1
+        transformers.append(
+            (
+                Prefixes.ORDINAL.value,
+                OrdinalEncoder(
+                    categories=ordinal_categories,
+                    dtype=int,
+                ),
+                ordinal_cols,
             )
-            transformers.append((f"{transformer_name}_manual", encoder_manual, manual_ordinal_cols))
-        if auto_ordinal_cols:
-            encoder_auto = OrdinalEncoder(
-                categories="auto", dtype=int, handle_unknown="use_encoded_value", unknown_value=-1
-            )
-            transformers.append((f"{transformer_name}_auto", encoder_auto, auto_ordinal_cols))
+        )
 
-    # Ordinal columns
-    ordinal_cols = [col for col, feat in domain_conf.features.items() if feat == "ordinal"]
-    add_ordinal_transformers(TransformType.ORDINAL, ordinal_cols, domain_conf.features_categories)
-
-    # Nominal columns
-    nominal_cols = [col for col, feat in domain_conf.features.items() if feat == "nominal"]
     if nominal_cols:
         if nominal_encoder == "OneHotEncoder":
-            encoder_nominal = OneHotEncoder(dtype=int, drop="first", handle_unknown="ignore", sparse_output=False)
-            transformers.append((TransformType.ONEHOT, encoder_nominal, nominal_cols))
+            transformers.append(
+                (
+                    Prefixes.ONEHOT.value,
+                    OneHotEncoder(dtype=int, drop="first", handle_unknown="ignore", sparse_output=False),
+                    nominal_cols,
+                )
+            )
         elif nominal_encoder == "OrdinalEncoder":
-            add_ordinal_transformers(TransformType.NOMINAL_AS_ORDINAL, nominal_cols, domain_conf.features_categories)
-        else:  # passthrough
-            transformers.append((TransformType.PASSTHROUGH, "passthrough", nominal_cols))
+            transformers.append(
+                (
+                    Prefixes.NOMINAL_AS_ORDINAL.value,
+                    OrdinalEncoder(categories="auto", dtype=int),
+                    nominal_cols,
+                )
+            )
+        elif nominal_encoder == "passthrough":
+            transformers.append((Prefixes.PASSTHROUGH.value, "passthrough", nominal_cols))
 
-    # Ensure any column not caught by continuous, ordinal, or nominal goes through a passthrough.
-    processed_cols = set(continuous_cols) | set(ordinal_cols) | set(nominal_cols)
-    all_cols = list(domain_conf.features.keys())
-    leftover_cols = [col for col in all_cols if col not in processed_cols]
-    if leftover_cols:
-        transformers.append((TransformType.PASSTHROUGH_EXTRA, "passthrough", leftover_cols))
-
-    # When all columns are explicitly handled, set remainder to "drop"
     preprocessor = ColumnTransformer(transformers, remainder="drop")
     preprocessor.set_output(transform="pandas")
     return preprocessor
 
 
 def transform_data(
-    df: pd.DataFrame, domain_conf: DomainConfig, nominal_encoder: str, continuous_encoder: str
+    df: pd.DataFrame,
+    domain_conf: DomainConfig,
+    nominal_encoder: NominalEncoderType,
+    continuous_encoder: ContinuousEncoderType,
 ) -> tuple[pd.DataFrame, ColumnTransformer]:
     if df.shape[0] == 0:
         msg = "The provided DataFrame is empty and cannot be transformed by ColumnTransformer."
@@ -141,7 +162,7 @@ def transform_data(
                 break
 
     preprocessed_df: pd.DataFrame = processor.fit_transform(df)  # type: ignore[assignment]
-    preprocessed_df.convert_dtypes()
+    preprocessed_df = preprocessed_df.convert_dtypes()
 
     return preprocessed_df, processor
 
@@ -161,11 +182,6 @@ def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> 
         pandas.DataFrame: A DataFrame with the transformations inverted, maintaining the column order
                           as specified by processor.feature_names_in_.
     """
-    if not isinstance(data, pd.DataFrame):
-        msg = "The data to be inverted from a ColumnTransformer must be a Pandas DataFrame."
-        msg += f" Got {type(data)} instead."
-        raise TypeError(msg)
-
     inv_data = data.copy()
 
     log.debug("Transforming dataframe from %s to %s", processor.feature_names_in_, processor.get_feature_names_out())
@@ -203,7 +219,7 @@ def inverse_transform_columns(
     elif isinstance(t, MinMaxScaler):
         slice_data = np.clip(slice_data, *t.feature_range)
         inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
-    elif isinstance(t, OrdinalEncoder | OneHotEncoder):
+    elif isinstance(t, (OrdinalEncoder, OneHotEncoder)):
         # Clip the data to the number of categories if OrdinalEncoder or OneHotEncoder was used
         for j, cats in enumerate(t.categories_):
             slice_data[:, j] = np.clip(slice_data[:, j], 0, len(cats) - 1)
@@ -219,15 +235,6 @@ def inverse_transform_columns(
         msg = f"Unsupported transformer type: {type(t)}"
         raise ValueError(msg)
     return inv_cols
-
-
-CONTINUOUS_PREFIXES = (TransformType.MINMAX,)
-CATEGORICAL_PREFIXES = (
-    TransformType.KBIN,
-    TransformType.ONEHOT,
-    TransformType.ORDINAL,
-    TransformType.NOMINAL_AS_ORDINAL,
-)
 
 
 def identify_column_types(df: pd.DataFrame) -> tuple[list[str], list[str]]:
@@ -251,7 +258,7 @@ def identify_column_types(df: pd.DataFrame) -> tuple[list[str], list[str]]:
             categorical_cols.append(col)
             continue
 
-        if not col.startswith((TransformType.PASSTHROUGH, TransformType.PASSTHROUGH_EXTRA)):
+        if not col.startswith(PASSTHROUGH_PREFIXES):
             log.warning("Column %s does not start with any known prefix. It may not be processed correctly.", col)
 
         # Use dtype as fallback
@@ -325,7 +332,7 @@ def get_bounds_from_preprocessor(
 
             case _:
                 # Unknown transformer - try to infer from output data
-                log.warning(f"Unknown transformer type {type(transformer)}, inferring bounds from data")
+                log.warning("Unknown transformer type %s, inferring bounds from data", type(transformer))
                 output_data = preprocessor.transform(data)[:, slice_obj]
 
                 for i, col in enumerate(output_cols):
