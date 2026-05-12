@@ -11,7 +11,7 @@ from privacypark.core.exceptions import ModelClassFormatError, ProviderNotFoundE
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-    from privacypark.datatypes import Generator
+    from privacypark.datatypes import ContinuousEncoderType, Generator, NominalEncoderType
 
 
 @dataclass(frozen=True)
@@ -21,8 +21,8 @@ class ProviderConfig:
     actor_class_name: str
     pixi_env: str | None = None
     env_vars: dict[str, str] = field(default_factory=dict)
-    nominal_encoder: str = "OrdinalEncoder"
-    continuous_encoder: str = "minmax"
+    nominal_encoder: NominalEncoderType = "OrdinalEncoder"
+    continuous_encoder: ContinuousEncoderType = "minmax"
     num_cpus: float | Callable[[str], float] = 1.0
     num_gpus: float | Callable[[str], float] = 0.0
 
@@ -33,6 +33,8 @@ class GeneratorRegistry:
     _providers: ClassVar[dict[str, ProviderConfig]] = {
         "builtin": ProviderConfig(
             actor_class_name="BuiltinActor",
+            nominal_encoder="passthrough",
+            continuous_encoder="kbin",
         ),
         "sdv": ProviderConfig(
             actor_class_name="SDVActor",
@@ -51,7 +53,7 @@ class GeneratorRegistry:
         "dpart": ProviderConfig(
             actor_class_name="DPartActor",
             pixi_env="env-dpart",
-            nominal_encoder="OneHotEncoder",
+            nominal_encoder="OrdinalEncoder",
             continuous_encoder="minmax",
         ),
         "rap": ProviderConfig(
@@ -63,6 +65,8 @@ class GeneratorRegistry:
         "ctabgan": ProviderConfig(
             actor_class_name="CTABGANActor",
             pixi_env="env-ctabgan",
+            nominal_encoder="passthrough",
+            continuous_encoder="passthrough",
             num_gpus=1.0,
         ),
         "privatepgm": ProviderConfig(
@@ -76,11 +80,15 @@ class GeneratorRegistry:
         "tablediffusion": ProviderConfig(
             actor_class_name="TableDiffusionActor",
             pixi_env="env-tablediffusion",
+            nominal_encoder="OneHotEncoder",
+            continuous_encoder="minmax",
             num_gpus=1.0,
         ),
         "tabpfn": ProviderConfig(
             actor_class_name="TabPFNActor",
             pixi_env="env-tabpfn",
+            nominal_encoder="passthrough",
+            continuous_encoder="minmax",
             num_gpus=0.5,
         ),
     }
