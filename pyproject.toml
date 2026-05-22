@@ -72,7 +72,7 @@ python = "3.14.*"
 [tool.pixi.feature.py310.dependencies]
 python = "3.10.*"
 
-# min-reqs are all common dependencies among environments 
+# min-reqs are all common dependencies among environments
 [tool.pixi.feature.min-reqs.dependencies]
 packaging = ">=20,<22"
 attrs = "*"
@@ -90,7 +90,7 @@ pytorch-gpu = "*"
 [tool.pixi.feature.cpu.dependencies]
 pytorch-cpu = "*"
 
-# tests contains dependencies just required for testing 
+# tests contains dependencies just required for testing
 [tool.pixi.feature.tests.dependencies]
 pytest = "*"
 memray = "*"
@@ -133,12 +133,13 @@ dpart = ">=0.1.2,<0.2"
 # SDV requirements
 [tool.pixi.feature.sdv.dependencies]
 pandas = ">=2,<3"
+fastparquet = "*"
 [tool.pixi.feature.sdv.pypi-dependencies]
 sdv = ">=1.34,<1.35"
 
 # synthcity requirements
 [tool.pixi.feature.synthcity.pypi-dependencies]
-opacus = "==1.5.3" # synthcity v0.2.12 doesn't restrict <1.5.4 (see https://github.com/vanderschaarlab/synthcity/pull/338), >=1.5.4 requires pytorch >=2.4 but does not report this(see https://github.com/meta-pytorch/opacus/pull/770) 
+opacus = "==1.5.3" # synthcity v0.2.12 doesn't restrict <1.5.4 (see https://github.com/vanderschaarlab/synthcity/pull/338), >=1.5.4 requires pytorch >=2.4 but does not report this(see https://github.com/meta-pytorch/opacus/pull/770)
 synthcity = ">=0.2.12, <0.3"
 
 [tool.pixi.feature.synthcity.tasks]
