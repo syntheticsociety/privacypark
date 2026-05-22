@@ -23,6 +23,7 @@ from privacypark.modules.base.module import AbstractModule
 from privacypark.utils.decorators import checkpoint
 from privacypark.utils.pixi import pixi_command
 from privacypark.utils.resources import ResourcePool
+from privacypark.utils.stream_pipe import StreamPipe
 
 
 if TYPE_CHECKING:
@@ -105,19 +106,6 @@ class SingleRunGenerator:
 
         return command
 
-    async def _stream_pipe(self, run_id: str, stream_name: str, pipe: asyncio.StreamReader | None) -> list[str]:
-        lines: list[str] = []
-        if pipe is None:
-            return lines
-
-        while chunk := await pipe.readline():
-            line = chunk.decode(errors="replace").rstrip()
-            lines.append(line)
-            if self.resource_pool.monitor is not None:
-                self.resource_pool.monitor.append_process_log(run_id=run_id, stream=stream_name, line=line)
-            process_log.debug("[%s][%s] %s", run_id, stream_name, line)
-        return lines
-
     async def run_generator_subprocess(
         self,
         data: pd.DataFrame,
@@ -180,8 +168,12 @@ class SingleRunGenerator:
                         self.resource_pool.monitor.mark_process_started(run_id=run_id, pid=process.pid)
 
                     log.debug("[%s] Subprocess started (pid=%s), waiting for completion", name, process.pid)
-                    stdout_task = asyncio.create_task(self._stream_pipe(run_id, "stdout", process.stdout))
-                    stderr_task = asyncio.create_task(self._stream_pipe(run_id, "stderr", process.stderr))
+                    stdout_task = asyncio.create_task(
+                        StreamPipe(run_id, "stdout", self.resource_pool).stream(process.stdout)
+                    )
+                    stderr_task = asyncio.create_task(
+                        StreamPipe(run_id, "stderr", self.resource_pool).stream(process.stderr)
+                    )
                     completed_returncode: int | None = None
                     completed_returncode = await process.wait()
 
