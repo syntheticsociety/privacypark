@@ -119,7 +119,7 @@ def transform_data(data, supports):
                 mapping[i] = idx
                 idx += 1
         assert idx == size
-        df[col] = df[col].map(mapping)
+        df[col] = df[col].map(mapping).astype(int)
     newdom = Domain.fromdict(newdom)
     return Dataset(df, newdom)
 
