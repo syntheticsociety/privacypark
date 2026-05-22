@@ -228,7 +228,7 @@ class SingleRunGenerator:
 
         return await self.run_generator_subprocess(data, bounds=bounds)
 
-    @checkpoint(relative_path="{self.sample_df_path.stem}.synthetic.parquet", no_reload=True)
+    @checkpoint(relative_path="{self.sample_df_path.stem}.synthetic.csv", no_reload=True)
     async def run(self) -> pd.DataFrame:
         """Run the complete synthetic data generation pipeline."""
         domain = DomainConfig.from_json_string(self.domain_path.read_text())
