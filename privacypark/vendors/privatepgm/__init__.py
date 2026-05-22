@@ -19,7 +19,7 @@ class MSTModel:
         self.delta = delta
         self.model = None
         self.undo_compress_fn = None
-        
+
         if force_cpu:
             reset_jax_to_cpu()
 
@@ -27,6 +27,12 @@ class MSTModel:
         from mbi import Dataset, Domain, estimation  # noqa: I001
         from privacypark.vendors.privatepgm.cdp2adp import cdp_rho
         from privacypark.vendors.privatepgm.mst import compress_domain, measure, select
+
+        # Convert pandas nullable integers to numpy integers for mbi compatibility
+        data = data.copy()
+        for col in data.columns:
+            if pd.api.types.is_extension_array_dtype(data[col].dtype):
+                data[col] = data[col].astype(data[col].dtype.numpy_dtype)
 
         dataset = Dataset(data, Domain.fromdict({col: len(data[col].unique()) for col in data.columns}))
 
@@ -84,6 +90,11 @@ class AIMModel:
                     f"Input data contains infinite values in columns: {inf_cols}. "
                     f"Please handle infinite values before fitting the model."
                 )
+
+        # Convert pandas nullable integers to numpy integers for mbi compatibility
+        for col in data.columns:
+            if pd.api.types.is_extension_array_dtype(data[col].dtype):
+                data[col] = data[col].astype(data[col].dtype.numpy_dtype)
 
         data = Dataset(data, Domain.fromdict({col: len(data[col].unique()) for col in data.columns}))
 
