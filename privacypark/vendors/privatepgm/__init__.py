@@ -28,11 +28,15 @@ class MSTModel:
         from privacypark.vendors.privatepgm.cdp2adp import cdp_rho
         from privacypark.vendors.privatepgm.mst import compress_domain, measure, select
 
-        # Convert pandas nullable integers to numpy integers for mbi compatibility
+        # Convert pandas nullable integers and encode object columns for mbi compatibility
         data = data.copy()
         for col in data.columns:
             if pd.api.types.is_extension_array_dtype(data[col].dtype):
+                # Convert pandas nullable integers (Int64Dtype, etc.) to numpy integers
                 data[col] = data[col].astype(data[col].dtype.numpy_dtype)
+            elif data[col].dtype == object:
+                # Encode object (string) columns to integers for mbi
+                data[col] = pd.Categorical(data[col]).codes
 
         dataset = Dataset(data, Domain.fromdict({col: len(data[col].unique()) for col in data.columns}))
 
@@ -91,10 +95,14 @@ class AIMModel:
                     f"Please handle infinite values before fitting the model."
                 )
 
-        # Convert pandas nullable integers to numpy integers for mbi compatibility
+        # Convert pandas nullable integers and encode object columns for mbi compatibility
         for col in data.columns:
             if pd.api.types.is_extension_array_dtype(data[col].dtype):
+                # Convert pandas nullable integers (Int64Dtype, etc.) to numpy integers
                 data[col] = data[col].astype(data[col].dtype.numpy_dtype)
+            elif data[col].dtype == object:
+                # Encode object (string) columns to integers for mbi
+                data[col] = pd.Categorical(data[col]).codes
 
         data = Dataset(data, Domain.fromdict({col: len(data[col].unique()) for col in data.columns}))
 
