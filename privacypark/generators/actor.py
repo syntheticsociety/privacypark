@@ -316,7 +316,7 @@ class TableDiffusionActor(AbstractActor):
                 self._model_params["epsilon_target"],
             )
 
-        self._logger.info(
+        self._log_info(
             "Training TableDiffusion with epsilon=%s, epochs=%s",
             self._model_params["epsilon_target"],
             self._model_params["epoch_target"],
@@ -330,7 +330,7 @@ class TableDiffusionActor(AbstractActor):
         self._added_dummy = False
 
         if "discrete_columns" in fit_params and not discrete_cols:
-            self._logger.info("No discrete columns detected. Adding dummy categorical column for TableDiffusion.")
+            self._log_info("No discrete columns detected. Adding dummy categorical column for TableDiffusion.")
             data = data.copy()
             data["_tablediffusion_dummy_"] = 0
             discrete_cols = ["_tablediffusion_dummy_"]
@@ -338,7 +338,7 @@ class TableDiffusionActor(AbstractActor):
 
         if "discrete_columns" in fit_params:
             kwargs["discrete_columns"] = discrete_cols
-            self._logger.info("Identified discrete columns: %s", kwargs["discrete_columns"])
+            self._log_info("Identified discrete columns: %s", kwargs["discrete_columns"])
         if "verbose" in fit_params:
             kwargs["verbose"] = self._fit_params.get("verbose", True)
 
@@ -351,14 +351,14 @@ class TableDiffusionActor(AbstractActor):
         return model
 
     def generate_data(self, model: ModelProtocol, count: int) -> pd.DataFrame:
-        self._logger.info("Generating %d samples with TableDiffusion", count)
+        self._log_info("Generating %d samples with TableDiffusion", count)
         sampled_data = model.sample(n=count)
 
         if isinstance(sampled_data, np.ndarray):
             sampled_data = pd.DataFrame(sampled_data, columns=self._columns)
 
         if self._added_dummy:
-            self._logger.info("Removing dummy categorical column from synthetic data")
+            self._log_info("Removing dummy categorical column from synthetic data")
             return sampled_data.drop(columns=["_tablediffusion_dummy_"])
         return sampled_data
 
@@ -376,10 +376,10 @@ class TabPFNActor(AbstractActor):
         from tabpfn.model_loading import download_all_models, get_cache_dir
 
         cache_dir = get_cache_dir()
-        self._logger.info("Using TabPFN cache directory: %s", cache_dir)
+        self._log_info("Using TabPFN cache directory: %s", cache_dir)
         lock_path = Path(cache_dir.parent) / ".tabpfn_download.lock"
         with FileLock(lock_path, timeout=300):
-            self._logger.info("Downloading TabPFN models to %s", cache_dir)
+            self._log_info("Downloading TabPFN models to %s", cache_dir)
             download_all_models(cache_dir)
         return cache_dir
 
@@ -394,7 +394,7 @@ class TabPFNActor(AbstractActor):
         from tabpfn import TabPFNClassifier, TabPFNRegressor
 
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        self._logger.info("Instantiating TabPFN with torch using %s", device)
+        self._log_info("Instantiating TabPFN with torch using %s", device)
 
         clf = TabPFNClassifier(device=device, ignore_pretraining_limits=False)
         reg = TabPFNRegressor(device=device, ignore_pretraining_limits=False)
@@ -405,10 +405,10 @@ class TabPFNActor(AbstractActor):
         import torch
 
         if data.shape[0] > 100_000:
-            self._logger.info("Subsampling data from %i to 100,000 rows for TabPFN 2.5", data.shape[0])
+            self._log_info("Subsampling data from %i to 100,000 rows for TabPFN 2.5", data.shape[0])
             data = data.sample(n=100_000, replace=False)
 
-        self._logger.info(
+        self._log_info(
             "Training with %i samples of %i features",
             data.shape[0],
             data.shape[1],
@@ -436,7 +436,7 @@ class TabPFNActor(AbstractActor):
             )
             cat_cols.update(remain_cols)
 
-        self._logger.info(
+        self._log_info(
             "Feature types: %d categorical, %d continuous, %d other",
             len(cat_cols),
             len(con_cols),
@@ -452,7 +452,7 @@ class TabPFNActor(AbstractActor):
         t = self._gen_params.get("t", 1.0)
         n_permutations = self._gen_params.get("n_permutations", 3)
 
-        self._logger.info("Generating %d samples with n_permutations=%s and temperature t=%s", count, n_permutations, t)
+        self._log_info("Generating %d samples with n_permutations=%s and temperature t=%s", count, n_permutations, t)
         synthetic_arr = model.generate_synthetic_data(n_samples=count, t=t, n_permutations=n_permutations)
         synthetic_arr = synthetic_arr.cpu().numpy()
 
