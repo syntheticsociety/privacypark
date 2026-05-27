@@ -415,13 +415,14 @@ class TabPFNActor(AbstractActor):
         )
 
         data_arr = data.to_numpy()
-        has_nan = np.isnan(data_arr).any()
-        has_inf = np.isinf(data_arr).any()
-        if has_nan or has_inf:
+        has_na = pd.isna(data_arr).any()
+        # np.isinf doesn't work on object arrays, so check only if numeric
+        has_inf = False if data_arr.dtype == object else np.isinf(data_arr).any()
+        if has_na or has_inf:
             self._log_warning(
-                "Input data contains %d NaN and %d Inf values. This may cause issues during generation.",
-                np.isnan(data_arr).sum(),
-                np.isinf(data_arr).sum(),
+                "Input data contains %d Na and %d Inf values. This may cause issues during generation.",
+                pd.isna(data_arr).sum(),
+                np.isinf(data_arr).sum() if data_arr.dtype != object else 0,
             )
 
         model = self.get_model_instance()
