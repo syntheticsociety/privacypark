@@ -27,6 +27,8 @@ class _GPU:
     id: int
     committed: float = 0.0
     capacity: float = 1.0
+    # Owner of a pending whole-GPU request that is draining this device; blocks new fractional commits.
+    reserved_by: str | None = None
 
     @property
     def avail(self) -> float:
@@ -76,13 +78,31 @@ class ResourcePool:
             cpu_threshold,
         )
 
-    def _best_fit(self, need: float) -> int | None:
-        """Pack onto the fullest GPU that still fits ``need``, keeping whole GPUs free for large jobs."""
+    def _best_fit(self, need: float, owner: str) -> int | None:
+        """Pack onto the fullest GPU that still fits ``need``, skipping devices reserved for another job."""
         best, best_avail = None, float("inf")
         for gpu in self._gpus:
+            if gpu.reserved_by not in (None, owner):
+                continue
             if gpu.can_fit(need) and gpu.avail < best_avail:
                 best, best_avail = gpu.id, gpu.avail
         return best
+
+    def _reserve_gpu(self, owner: str) -> None:
+        if any(gpu.reserved_by == owner for gpu in self._gpus):
+            return
+        candidates = [gpu for gpu in self._gpus if gpu.reserved_by is None]
+        if candidates:
+            # Reserve the device closest to empty so it frees up fastest.
+            min(candidates, key=lambda gpu: gpu.committed).reserved_by = owner
+
+    def _clear_reservation(self, owner: str) -> bool:
+        cleared = False
+        for gpu in self._gpus:
+            if gpu.reserved_by == owner:
+                gpu.reserved_by = None
+                cleared = True
+        return cleared
 
     @staticmethod
     def _remaining(loop: asyncio.AbstractEventLoop, deadline: float | None) -> float | None:
@@ -113,20 +133,29 @@ class ResourcePool:
         """Atomically commit a GPU (if needed) and CPU slots, or wait until both are available."""
         loop = asyncio.get_running_loop()
         async with self._cond:
-            while True:
-                gpu_id = self._best_fit(gpu_need) if needs_gpu else None
-                slots = self._find_cpu_slots(cpu_count)
-                if (not needs_gpu or gpu_id is not None) and slots is not None:
-                    if gpu_id is not None:
-                        self._gpus[gpu_id].commit(gpu_need)
-                    for slot in slots:
-                        self._cpu_slots[slot] = owner
-                    return gpu_id, slots
-                timeout = self._remaining(loop, deadline)
-                if timeout is None:
-                    await self._cond.wait()
-                else:
-                    await asyncio.wait_for(self._cond.wait(), timeout=timeout)
+            try:
+                while True:
+                    gpu_id = self._best_fit(gpu_need, owner) if needs_gpu else None
+                    slots = self._find_cpu_slots(cpu_count)
+                    if (not needs_gpu or gpu_id is not None) and slots is not None:
+                        if gpu_id is not None:
+                            self._gpus[gpu_id].commit(gpu_need)
+                            self._clear_reservation(owner)
+                        for slot in slots:
+                            self._cpu_slots[slot] = owner
+                        return gpu_id, slots
+                    # Whole-GPU requests would otherwise starve behind fractional churn: reserve a device to drain.
+                    if needs_gpu and gpu_need >= 1.0:
+                        self._reserve_gpu(owner)
+                    timeout = self._remaining(loop, deadline)
+                    if timeout is None:
+                        await self._cond.wait()
+                    else:
+                        await asyncio.wait_for(self._cond.wait(), timeout=timeout)
+            finally:
+                # If we bailed out (timeout/cancellation) still holding a reservation, free it for others.
+                if self._clear_reservation(owner):
+                    self._cond.notify_all()
 
     async def _release(self, *, owner: str, gpu_id: int | None, gpu_need: float) -> None:
         async with self._cond:
