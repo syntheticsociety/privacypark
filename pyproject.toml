@@ -130,6 +130,7 @@ pandas = "*"
 scikit-learn = "*"
 scipy = "*"
 tqdm = "*"
+fastparquet = "*"  # parquet engine for the shared generator worker
 
 # dpart requirements
 [tool.pixi.feature.dpart.dependencies]
@@ -167,6 +168,7 @@ pytorch = ">=2.1,<3"
 pytorch-gpu = ">=2.1,<3"
 tabpfn  = ">=7.0,<8"
 tabpfn-extensions = ">=0.4.1,<0.5"
+fastparquet = "*"  # parquet engine for the shared generator worker
 
 
 # PPGM requirements
@@ -194,6 +196,8 @@ cuda = "11.7"
 pytorch = {version = ">=1.13.0,<2.0", channel="pytorch"}
 pytorch-cuda = {version = ">=11.7,<11.8", channel="pytorch"}
 mkl = "2024.0.*"
+pandas = "<2"  # required with fastparquet
+fastparquet = "*"  # parquet engine for the shared generator worker
 [tool.pixi.feature.tablediffusion.pypi-dependencies]
 TableDiffusion = {git = "https://github.com/gianlucatruda/TableDiffusion.git"}
 

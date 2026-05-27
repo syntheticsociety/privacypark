@@ -79,6 +79,8 @@ class TestCheckpointManager:
         [
             ("file.csv", None, "csv"),
             ("file.json", None, "json"),
+            ("file.parquet", None, "parquet"),
+            ("file.pq", None, "parquet"),
             ("file.pkl", None, "pickle"),
             ("file.pickle", None, "pickle"),
             ("file.txt", None, "pickle"),  # default
@@ -95,6 +97,7 @@ class TestCheckpointManager:
         [
             ("csv", pd.DataFrame({"a": [1, 2, 3], "b": ["x", "y", "z"]}), "csv"),
             ("json", {"name": "test", "values": [1, 2, 3]}, "json"),
+            ("parquet", pd.DataFrame({"a": [1, 2, 3], "b": [1.5, 2.5, 3.5]}), "parquet"),
             ("pickle", {"complex": (1, 2, 3), "nested": {"a": [1, 2]}}, "pkl"),
         ],
     )
@@ -110,6 +113,17 @@ class TestCheckpointManager:
             pd.testing.assert_frame_equal(data, loaded_data)
         else:
             assert data == loaded_data
+
+    def test_parquet_checkpoint_is_real_parquet(self, tmp_path: Path) -> None:
+        """A .parquet checkpoint is a genuine parquet file, not a pickle with a misleading extension."""
+        data = pd.DataFrame({"a": [1, 2, 3], "b": [1.5, 2.5, 3.5]})
+        file_path = tmp_path / "data.parquet"
+
+        CheckpointManager.save(data, file_path)
+
+        # Parquet files start with the magic bytes "PAR1"; a pickle would not.
+        assert file_path.read_bytes()[:4] == b"PAR1"
+        pd.testing.assert_frame_equal(pd.read_parquet(file_path), data)
 
     def test_explicit_format_override(self, tmp_path: Path) -> None:
         """Test that explicit format parameter overrides file extension."""
