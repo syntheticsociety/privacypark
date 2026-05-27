@@ -42,7 +42,7 @@ async def run_modules(cfg: WorkflowConfig, ui: TextualUI | None = None) -> None:
             await mod.run(cfg, ui)
         except Exception:
             log.exception("Module %s failed", modpath)
-            break
+            raise
 
         log.info("Finished module %s", modpath)
 
@@ -125,3 +125,7 @@ async def run_workflow(
     ui = TextualUI(callback, monitor=runtime_monitor)
     setup_logging(log_dir, textual=True, textual_verbose=verbose)
     await ui.run_async()
+
+    # Surface a worker-thread failure so the process exits non-zero (already logged in the callback).
+    if ui.callback_error is not None:
+        raise ui.callback_error

@@ -114,6 +114,7 @@ class TextualUI(App):
         self.callback_thread = None
         self.running_loop = None
         self.monitor = monitor
+        self.callback_error: BaseException | None = None
         self._monitor_log_handler = None
         self._task_update_lock = threading.Lock()
 
@@ -141,8 +142,9 @@ class TextualUI(App):
                 loop.run_until_complete(self.callback())
             except asyncio.CancelledError:
                 log.info("Callback was cancelled")
-            except Exception:
+            except Exception as exc:
                 log.exception("Error in callback")
+                self.callback_error = exc
             finally:
                 self._cleanup_event_loop(loop)
 
