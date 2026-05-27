@@ -1,5 +1,7 @@
 """Sample/domain pairing is keyed by dataset stem and survives partial-failure reruns."""
 
+import asyncio
+
 from typing import TYPE_CHECKING
 
 import pytest
@@ -92,3 +94,32 @@ async def test_run_each_raises_when_sample_has_no_domain(tmp_path: Path) -> None
 
     with pytest.raises(MissingDomainError, match=r"orphan\.sample\.csv\.json"):
         await flow.run_each(next(iter(cfg.generators.values())))
+
+
+@pytest.mark.asyncio
+async def test_run_isolates_generator_failures(tmp_path: Path) -> None:
+    """One generator failing must not cancel its siblings; run() aggregates the failures."""
+    cfg = WorkflowConfig(
+        modules=Modules(generation=GenerationModule(output_path=str(tmp_path / "out"), reps=1)),
+        generators={
+            "boom": Generator(model="mod:Cls", name="boom"),
+            "ok": Generator(model="mod:Cls", name="ok"),
+        },
+    )
+    flow = GeneratorFlow("module.generation", cfg, ui=None)
+
+    completed = []
+
+    async def fake_run_each(generator_config: Generator) -> None:
+        if generator_config.name == "boom":
+            raise RuntimeError("boom failed")
+        await asyncio.sleep(0.01)  # still in flight when boom fails
+        completed.append(generator_config.name)
+
+    flow.run_each = fake_run_each
+
+    with pytest.raises(ExceptionGroup) as excinfo:
+        await flow.run()
+
+    assert completed == ["ok"]  # sibling ran to completion despite the sibling failure
+    assert len(excinfo.value.exceptions) == 1

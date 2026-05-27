@@ -338,9 +338,9 @@ class GeneratorFlow(AbstractModule):
             self.run_each(evolve(generator, name=generator_name))
             for generator_name, generator in self.cfg.generators.items()
         ]
-        if hasattr(asyncio, "TaskGroup"):
-            async with asyncio.TaskGroup() as task_group:
-                for task in tasks:
-                    task_group.create_task(task)
-            return
-        await asyncio.gather(*tasks)
+        # Isolate generators: a failure in one must not cancel the others
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        failures = [result for result in results if isinstance(result, Exception)]
+        if failures:
+            msg = f"{len(failures)}/{len(tasks)} generator(s) failed"
+            raise ExceptionGroup(msg, failures)

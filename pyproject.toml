@@ -231,6 +231,7 @@ ignore = [
     "EM101",
     "EM102",
     "T201",
+    "TRY003",
 ]
 extend-select = [
     "B",    # flake8-bugbear
