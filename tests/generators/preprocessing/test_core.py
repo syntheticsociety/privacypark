@@ -252,21 +252,31 @@ class TestDataTransformation:
         assert all(pd.api.types.is_numeric_dtype(transformed_ord[col]) for col in transformed_ord.columns)
 
     def test_mismatched_data_structures_inverse_transformation(self) -> None:
-        """Test inverse transformation with mismatched data structures."""
+        """Mismatched encoded columns are rejected explicitly rather than mis-decoded."""
         test_data = pd.DataFrame({"cont": [1.0, 2.0, 3.0], "cat": ["a", "b", "c"]})
         config = DomainConfigFactory.create({"cont": "continuous", "cat": "nominal"})
         transformed_df, processor = transform_data(test_data, config, "OneHotEncoder", "minmax")
 
-        # Test with wrong column structure
+        # Wrong column names
         wrong_columns_df = pd.DataFrame({"wrong_col": [1, 2, 3]})
-        with pytest.raises(IndexError):
+        with pytest.raises(ValueError, match="do not match the fitted encoder output"):
             inverse_transform_data(wrong_columns_df, processor)
 
-        # Test with wrong shape (if applicable)
+        # Missing a column
         if len(transformed_df.columns) > 1:
             partial_df = transformed_df.iloc[:, :-1]
-            with pytest.raises(IndexError):
+            with pytest.raises(ValueError, match="do not match the fitted encoder output"):
                 inverse_transform_data(partial_df, processor)
+
+    def test_reordered_encoded_columns_are_rejected(self) -> None:
+        """Columns present but reordered would silently mis-decode."""
+        test_data = pd.DataFrame({"cont": [1.0, 2.0, 3.0], "cat": ["a", "b", "c"]})
+        config = DomainConfigFactory.create({"cont": "continuous", "cat": "nominal"})
+        transformed_df, processor = transform_data(test_data, config, "OneHotEncoder", "minmax")
+
+        reordered = transformed_df[transformed_df.columns[::-1]]
+        with pytest.raises(ValueError, match="do not match the fitted encoder output"):
+            inverse_transform_data(reordered, processor)
 
     @pytest.mark.parametrize("n_columns", [50, 100])
     def test_very_wide_datasets(self, n_columns: int) -> None:
