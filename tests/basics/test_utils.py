@@ -71,6 +71,12 @@ class TestDeterministic:
         results = [sample_random(_random_seed=seed) for _ in range(3)]
         assert all(np.allclose(results[0], result) for result in results[1:])
 
+    def test_seed_zero_is_honored(self) -> None:
+        """Seed 0 must be used as-is, not treated as falsy and replaced by RANDOM_SEED."""
+        result_zero = sample_random(_random_seed=0)
+        assert np.allclose(result_zero, sample_random(_random_seed=0))
+        assert not np.allclose(result_zero, sample_random())
+
     def test_global_random_seed(self, mocker) -> None:
         """Test using module-level RANDOM_SEED."""
         mocker.patch.object(utils.random, "RANDOM_SEED", 42)
