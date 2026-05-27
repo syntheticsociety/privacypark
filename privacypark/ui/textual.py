@@ -10,14 +10,23 @@ from textual.app import App
 from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.events import Print
-from textual.widgets import Footer, Header, RichLog, Static, TabbedContent, TabPane, Tree
+from textual.widgets import DataTable, Footer, Header, RichLog, Static, TabbedContent, TabPane, Tree
 
 from privacypark.modules.base.progress import TaskProgress
 from privacypark.ui.runtime import (
+    CPU_COLUMNS,
+    GPU_COLUMNS,
+    QUEUE_COLUMNS,
+    RUNTIME_COLUMNS,
     MonitorLogHandler,
+    cpu_rows,
+    gpu_rows,
+    queue_rows,
     render_log_view,
-    render_process_overview,
-    render_resource_packing,
+    render_queue_summary,
+    render_resource_summary,
+    render_runtime_summary,
+    runtime_rows,
 )
 
 
@@ -98,6 +107,22 @@ class TextualUI(App):
         height: 50%;
         width: 100%;
     }
+
+    .summary {
+        color: $text-muted;
+        padding: 0 1;
+    }
+
+    .table-label {
+        text-style: bold;
+        padding: 1 1 0 1;
+    }
+
+    DataTable {
+        height: auto;
+        max-height: 100%;
+        margin-bottom: 1;
+    }
     """
 
     TITLE = "🦕 PrivacyPark 🦖"
@@ -157,16 +182,31 @@ class TextualUI(App):
 
         self.module_progress = ModuleProgress(id="module-progress")
         self.output_log = PrintLog(markup=True, id="output-log")
-        self.process_overview = Static(id="process-overview")
-        self.resource_packing = Static(id="resource-packing")
         self.app_log_view = Static(id="app-log-view")
+
+        self.runtime_summary = Static(classes="summary", id="runtime-summary")
+        self.runtime_table = DataTable(id="runtime-table", zebra_stripes=True, cursor_type="row")
+        self.resource_summary = Static(classes="summary", id="resource-summary")
+        self.gpu_table = DataTable(id="gpu-table", zebra_stripes=True, cursor_type="row")
+        self.cpu_table = DataTable(id="cpu-table", zebra_stripes=True, cursor_type="row")
+        self.queue_summary = Static(classes="summary", id="queue-summary")
+        self.queue_table = DataTable(id="queue-table", zebra_stripes=True, cursor_type="row")
 
         with TabbedContent():
             with TabPane("Progress", id="tab-progress"):
                 yield self.module_progress
             with TabPane("Runtime", id="tab-runtime"), VerticalScroll():
-                yield self.process_overview
-                yield self.resource_packing
+                yield self.runtime_summary
+                yield self.runtime_table
+            with TabPane("Resources", id="tab-resources"), VerticalScroll():
+                yield self.resource_summary
+                yield Static("GPUs", classes="table-label")
+                yield self.gpu_table
+                yield Static("CPU slots", classes="table-label")
+                yield self.cpu_table
+            with TabPane("Queue", id="tab-queue"), VerticalScroll():
+                yield self.queue_summary
+                yield self.queue_table
             with TabPane("Activity", id="tab-activity"), VerticalScroll():
                 yield self.app_log_view
             with TabPane("Logs", id="tab-logs"):
@@ -179,6 +219,10 @@ class TextualUI(App):
 
     def on_mount(self) -> None:
         """Start runtime telemetry rendering once the monitor is available."""
+        self.runtime_table.add_columns(*RUNTIME_COLUMNS)
+        self.gpu_table.add_columns(*GPU_COLUMNS)
+        self.cpu_table.add_columns(*CPU_COLUMNS)
+        self.queue_table.add_columns(*QUEUE_COLUMNS)
         if self.monitor is None:
             return
         self._monitor_log_handler = MonitorLogHandler(self.monitor)
@@ -192,9 +236,25 @@ class TextualUI(App):
         if self.monitor is None:
             return
         snapshot = self.monitor.snapshot()
-        self.process_overview.update(render_process_overview(snapshot))
-        self.resource_packing.update(render_resource_packing(snapshot))
+
+        self.runtime_summary.update(render_runtime_summary(snapshot))
+        self._fill_table(self.runtime_table, runtime_rows(snapshot))
+
+        self.resource_summary.update(render_resource_summary(snapshot))
+        self._fill_table(self.gpu_table, gpu_rows(snapshot))
+        self._fill_table(self.cpu_table, cpu_rows(snapshot))
+
+        self.queue_summary.update(render_queue_summary(snapshot))
+        self._fill_table(self.queue_table, queue_rows(snapshot))
+
         self.app_log_view.update(render_log_view(snapshot, ("application", "")))
+
+    @staticmethod
+    def _fill_table(table: DataTable, rows: list) -> None:
+        """Replace a table's rows, preserving its columns."""
+        table.clear()
+        if rows:
+            table.add_rows(rows)
 
     def on_unmount(self) -> None:
         """Handle application shutdown gracefully."""

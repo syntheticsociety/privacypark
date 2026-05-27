@@ -64,7 +64,7 @@ class ProcessRecord:
 
     @property
     def display_name(self) -> str:
-        return f"rep={self.rep} · {self.sample_name}"
+        return f"{self.sample_name} (rep {self.rep})"
 
     def runtime_seconds(self, now: float | None = None) -> float | None:
         start = self.started_at or self.resources_acquired_at
@@ -331,9 +331,25 @@ class MonitorLogHandler(logging.Handler):
         self._monitor.append_app_log(logger_name=record.name, level=record.levelname, message=message)
 
 
-def render_process_overview(snapshot: RuntimeSnapshot, *, limit: int = 16) -> Text:
-    """Render a compact table of tracked subprocesses."""
-    text = Text()
+# Column headers for the three monitor-backed DataTables.
+RUNTIME_COLUMNS = ("Status", "Model", "Sample", "Rep", "PID", "GPU", "CPUs", "Runtime")
+GPU_COLUMNS = ("GPU", "Committed", "Model", "Sample", "Req GPU", "Runtime")
+CPU_COLUMNS = ("Slot", "Model", "Sample", "Runtime")
+QUEUE_COLUMNS = ("Model", "Sample", "Rep", "Req GPU", "Req CPU", "Waiting")
+
+Row = list[Text]
+
+
+def render_runtime_summary(snapshot: RuntimeSnapshot) -> Text:
+    """One-line summary of process states for the Runtime tab."""
+    active = sum(record.status in {"running", "launching"} for record in snapshot.processes)
+    queued = sum(record.status == "queued" for record in snapshot.processes)
+    failed = sum(record.status in {"failed", "timed_out"} for record in snapshot.processes)
+    return Text(f"active={active}  queued={queued}  failed={failed}  tracked={len(snapshot.processes)}", style="dim")
+
+
+def runtime_rows(snapshot: RuntimeSnapshot, *, limit: int = 200) -> list[Row]:
+    """Build rows for the tracked-process table."""
     processes = sorted(
         snapshot.processes,
         key=lambda record: (
@@ -342,97 +358,112 @@ def render_process_overview(snapshot: RuntimeSnapshot, *, limit: int = 16) -> Te
             record.group_name,
         ),
     )
-    active = sum(record.status in {"running", "launching"} for record in processes)
-    queued = sum(record.status == "queued" for record in processes)
-    failed = sum(record.status in {"failed", "timed_out"} for record in processes)
-
-    text.append("Runtime\n", style="bold")
-    text.append(f"active={active}  queued={queued}  failed={failed}  tracked={len(processes)}\n\n", style="dim")
-    text.append("status      model                pid    place            runtime  sample\n", style="bold")
-
+    rows: list[Row] = []
     for record in processes[:limit]:
-        runtime = format_elapsed(record.runtime_seconds(snapshot.captured_at))
-        place = []
-        if record.gpu_id is not None:
-            place.append(f"GPU{record.gpu_id}")
-        if record.cpu_slots:
-            place.append(f"CPU{len(record.cpu_slots)}")
-        place_text = ",".join(place) if place else "-"
-        pid_text = str(record.pid) if record.pid is not None else "-"
-        status_text = record.status.upper()
-        text.append(f"{status_text:<11}", style=_status_style(record.status))
-        text.append(f"{record.group_name[:20]:<21}")
-        text.append(f"{pid_text:<7}")
-        text.append(f"{place_text:<16}")
-        text.append(f"{runtime:<8}")
-        text.append(f"{record.display_name}\n")
-
-    if len(processes) > limit:
-        text.append(f"\n… {len(processes) - limit} more process(es) not shown", style="dim")
-    return text
+        cpu_text = ",".join(str(slot) for slot in record.cpu_slots) if record.cpu_slots else "-"
+        rows.append(
+            [
+                Text(record.status.upper(), style=_status_style(record.status)),
+                Text(record.group_name),
+                Text(record.sample_name),
+                Text(str(record.rep)),
+                Text(str(record.pid) if record.pid is not None else "-"),
+                Text(f"GPU{record.gpu_id}" if record.gpu_id is not None else "-"),
+                Text(cpu_text),
+                Text(format_elapsed(record.runtime_seconds(snapshot.captured_at))),
+            ]
+        )
+    return rows
 
 
-def render_resource_packing(snapshot: RuntimeSnapshot) -> Text:  # noqa: C901, PLR0912
-    """Render the current CPU/GPU packing state."""
-    text = Text()
-    by_run_id = {record.run_id: record for record in snapshot.processes}
-    active = sum(record.status in {"launching", "running"} for record in snapshot.processes)
-    queued = sum(record.status == "queued" for record in snapshot.processes)
-    text.append("Resource Packing\n", style="bold")
-    text.append(f"active={active}  queued={queued}  tracked={len(snapshot.processes)}\n\n", style="dim")
-
-    if snapshot.total_gpus == 0:
-        text.append("GPUs: none configured\n", style="dim")
-    else:
-        for gpu_id in range(snapshot.total_gpus):
-            allocations = list(snapshot.gpu_allocations.get(gpu_id, ()))
-            committed = sum(allocation.requested_gpus for allocation in allocations)
-            text.append(f"GPU {gpu_id:<2} {committed:>4.2f}/1.00  ", style="bold")
-            if not allocations:
-                text.append("idle\n", style="dim")
-                continue
-            for index, allocation in enumerate(allocations):
-                record = by_run_id.get(allocation.run_id)
-                runtime = format_elapsed(
-                    (snapshot.captured_at - allocation.acquired_at) if record is None else record.runtime_seconds(snapshot.captured_at)
-                )
-                text.append(
-                    f"{allocation.label} [{allocation.requested_gpus:0.2f}] {runtime}",
-                    style="green" if index == 0 else "cyan",
-                )
-                if index != len(allocations) - 1:
-                    text.append("  |  ", style="dim")
-            text.append("\n")
-
-    text.append("\n", style="dim")
+def render_resource_summary(snapshot: RuntimeSnapshot) -> Text:
+    """One-line summary of cluster capacity for the Resources tab."""
     used_cpu = sum(owner is not None for owner in snapshot.cpu_slots)
-    text.append(f"CPU slots in use: {used_cpu}/{snapshot.total_cpu_slots}\n", style="bold")
-    if snapshot.total_cpu_slots == 0:
-        text.append("No CPU slots configured\n", style="dim")
-    else:
-        for slot, owner in enumerate(snapshot.cpu_slots):
-            text.append(f"CPU {slot:<2} ", style="bold")
-            if owner is None:
-                text.append("idle\n", style="dim")
-                continue
-            record = by_run_id.get(owner)
-            if record is None:
-                text.append("unknown\n", style="red")
-                continue
-            text.append(f"{record.group_name} · {record.display_name} · {format_elapsed(record.runtime_seconds(snapshot.captured_at))}\n")
+    active = sum(record.status in {"launching", "running"} for record in snapshot.processes)
+    return Text(
+        f"active={active}  GPUs={snapshot.total_gpus}  CPU slots in use={used_cpu}/{snapshot.total_cpu_slots}",
+        style="dim",
+    )
 
+
+def gpu_rows(snapshot: RuntimeSnapshot) -> list[Row]:
+    """Build rows for the per-GPU allocation table (one row per allocation)."""
+    by_run_id = {record.run_id: record for record in snapshot.processes}
+    rows: list[Row] = []
+    for gpu_id in range(snapshot.total_gpus):
+        allocations = list(snapshot.gpu_allocations.get(gpu_id, ()))
+        committed = f"{sum(allocation.requested_gpus for allocation in allocations):.2f}/1.00"
+        if not allocations:
+            rows.append(
+                [Text(str(gpu_id)), Text(committed), Text("idle", style="dim"), Text("-"), Text("-"), Text("-")]
+            )
+            continue
+        for index, allocation in enumerate(allocations):
+            record = by_run_id.get(allocation.run_id)
+            runtime = format_elapsed(
+                (snapshot.captured_at - allocation.acquired_at)
+                if record is None
+                else record.runtime_seconds(snapshot.captured_at)
+            )
+            rows.append(
+                [
+                    Text(str(gpu_id) if index == 0 else ""),
+                    Text(committed if index == 0 else ""),
+                    Text(record.group_name if record is not None else allocation.label),
+                    Text(record.sample_name if record is not None else "-"),
+                    Text(f"{allocation.requested_gpus:.2f}"),
+                    Text(runtime),
+                ]
+            )
+    return rows
+
+
+def cpu_rows(snapshot: RuntimeSnapshot) -> list[Row]:
+    """Build rows for the per-CPU-slot table."""
+    by_run_id = {record.run_id: record for record in snapshot.processes}
+    rows: list[Row] = []
+    for slot, owner in enumerate(snapshot.cpu_slots):
+        if owner is None:
+            rows.append([Text(str(slot)), Text("idle", style="dim"), Text("-"), Text("-")])
+            continue
+        record = by_run_id.get(owner)
+        if record is None:
+            rows.append([Text(str(slot)), Text("unknown", style="red"), Text("-"), Text("-")])
+            continue
+        rows.append(
+            [
+                Text(str(slot)),
+                Text(record.group_name),
+                Text(record.sample_name),
+                Text(format_elapsed(record.runtime_seconds(snapshot.captured_at))),
+            ]
+        )
+    return rows
+
+
+def render_queue_summary(snapshot: RuntimeSnapshot) -> Text:
+    """One-line summary for the Queue tab."""
+    queued = sum(record.status == "queued" for record in snapshot.processes)
+    return Text(f"queued={queued}", style="dim")
+
+
+def queue_rows(snapshot: RuntimeSnapshot) -> list[Row]:
+    """Build rows for queued tasks, including the resources each one needs."""
     waiting = sorted(
         (record for record in snapshot.processes if record.status == "queued"),
         key=lambda record: record.queued_at,
     )
-    if waiting:
-        text.append("\nQueue\n", style="bold")
-        for record in waiting[:8]:
-            queued_for = format_elapsed(snapshot.captured_at - record.queued_at)
-            text.append(f"{record.group_name} · {record.display_name} · waiting {queued_for}\n", style="yellow")
-        if len(waiting) > 8:
-            text.append(f"… {len(waiting) - 8} more queued process(es)\n", style="dim")
-    return text
+    return [
+        [
+            Text(record.group_name),
+            Text(record.sample_name),
+            Text(str(record.rep)),
+            Text(f"{record.requested_gpus:.2f}"),
+            Text(str(record.requested_cpus)),
+            Text(format_elapsed(snapshot.captured_at - record.queued_at), style="yellow"),
+        ]
+        for record in waiting
+    ]
 
 
 def render_log_view(snapshot: RuntimeSnapshot, selection: LogSelection) -> Text:  # noqa: C901, PLR0911
@@ -455,8 +486,10 @@ def render_log_view(snapshot: RuntimeSnapshot, selection: LogSelection) -> Text:
     if selection_type == "model":
         matching = [record for record in snapshot.processes if record.group_name == selection_id]
         title = selection_id
-        logs = sorted(((entry, record) for record in matching for entry in record.logs), key=lambda pair: pair[0].wall_time)
-        text.append(f"Model Logs · {title}\n", style="bold")
+        logs = sorted(
+            ((entry, record) for record in matching for entry in record.logs), key=lambda pair: pair[0].wall_time
+        )
+        text.append(f"Model Logs: {title}\n", style="bold")
         if not logs:
             text.append("No logs captured for this model yet.", style="dim")
             return text
@@ -472,7 +505,7 @@ def render_log_view(snapshot: RuntimeSnapshot, selection: LogSelection) -> Text:
         if record is None:
             text.append("Selected process no longer exists.", style="red")
             return text
-        text.append(f"Process Logs · {record.group_name} · {record.display_name}\n", style="bold")
+        text.append(f"Process Logs: {record.group_name} — {record.display_name}\n", style="bold")
         text.append(
             f"status={record.status}  pid={record.pid or '-'}  model={record.provider_model}  "
             f"runtime={format_elapsed(record.runtime_seconds(snapshot.captured_at))}\n\n",
