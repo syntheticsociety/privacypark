@@ -38,7 +38,8 @@ class MSTModel:
                 # Encode object (string) columns to integers for mbi
                 data[col] = pd.Categorical(data[col]).codes
 
-        dataset = Dataset(data, Domain.fromdict({col: len(data[col].unique()) for col in data.columns}))
+        # Use max+1 for domain size to handle non-contiguous bin indices from KBinsDiscretizer
+        dataset = Dataset(data, Domain.fromdict({col: int(data[col].max()) + 1 for col in data.columns}))
 
         rho = cdp_rho(self.epsilon, self.delta)
         sigma = np.sqrt(3 / (2 * rho))
@@ -104,7 +105,8 @@ class AIMModel:
                 # Encode object (string) columns to integers for mbi
                 data[col] = pd.Categorical(data[col]).codes
 
-        data = Dataset(data, Domain.fromdict({col: len(data[col].unique()) for col in data.columns}))
+        # Use max+1 for domain size to handle non-contiguous bin indices from KBinsDiscretizer
+        data = Dataset(data, Domain.fromdict({col: int(data[col].max()) + 1 for col in data.columns}))
 
         workload = list(itertools.combinations(data.domain, kways))
         workload = [cl for cl in workload if data.domain.size(cl) <= max_cells]
