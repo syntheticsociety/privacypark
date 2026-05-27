@@ -8,13 +8,11 @@ import typing
 from datetime import datetime
 from pathlib import Path
 
-from fsspec.utils import os
 from rich.logging import RichHandler
 
 from privacypark import utils
 from privacypark.datatypes import WorkflowConfig
 from privacypark.ui.runtime import RuntimeMonitor
-from privacypark.utils.resources import ResourcePool
 
 
 if typing.TYPE_CHECKING:
@@ -25,7 +23,7 @@ if typing.TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-async def run_modules(cfg: WorkflowConfig, ui: "TextualUI|None" = None) -> None:
+async def run_modules(cfg: WorkflowConfig, ui: TextualUI | None = None) -> None:
     """Run workflow modules."""
     seed = cfg.settings.seed
     if seed:
@@ -109,10 +107,6 @@ async def run_workflow(
     """Run a PrivacyPark workflow defined in a YAML configuration file."""
     log_dir = Path(cfg.settings.log_dir).resolve() if cfg.settings.log_dir else (config_path.parent / "logs").resolve()
 
-    num_cpus = cfg.settings.num_cpus or max(1, os.cpu_count() or 1)
-    num_gpus = cfg.settings.num_gpus or 0
-    runtime_monitor = None if no_rich_ui else RuntimeMonitor()
-    resource_pool = ResourcePool(num_gpus=num_gpus, num_cpus=num_cpus, monitor=runtime_monitor)
     if no_rich_ui:
         setup_logging(log_dir)
         await run_modules(cfg, ui=None)
@@ -121,10 +115,13 @@ async def run_workflow(
     # Initialize UI first if enabled to provide a user interface for monitoring the workflow progress
     from privacypark.ui.textual import TextualUI
 
+    # Single RuntimeMonitor shared with the generator ResourcePool
+    runtime_monitor = RuntimeMonitor()
+
     async def callback() -> None:
         await asyncio.sleep(0.5)
         await run_modules(cfg, ui)
 
-    ui = TextualUI(callback)
+    ui = TextualUI(callback, monitor=runtime_monitor)
     setup_logging(log_dir, textual=True, textual_verbose=verbose)
     await ui.run_async()
