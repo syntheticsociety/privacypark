@@ -35,20 +35,15 @@ process_log = logging.getLogger("privacypark.process")
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
-class SampleDomainMismatchError(ValueError):
-    """Raised when a rep folder has a different number of sample and domain files."""
+class MissingDomainError(FileNotFoundError):
+    """Raised when a sample file has no matching domain alongside it."""
 
-    def __init__(self, rep_folder: Path, sample_paths: list[Path], domain_paths: list[Path]) -> None:
-        samples = ", ".join(p.name for p in sample_paths) or "(none)"
-        domains = ", ".join(p.name for p in domain_paths) or "(none)"
+    def __init__(self, sample_path: Path, domain_path: Path) -> None:
         msg = (
-            f"Sample/domain mismatch in {rep_folder}: found {len(sample_paths)} '*.sample.csv' file(s) "
-            f"but {len(domain_paths)} '*.sample.csv.json' domain file(s); each sample needs exactly one domain "
-            f"(paired by sorted filename order).\n"
-            f"  samples: [{samples}]\n"
-            f"  domains: [{domains}]\n"
-            f"Re-run the generation 'preparation' step (delete the '.symlinks.chk' checkpoint) to regenerate the "
-            f"domain symlinks, and verify 'dataset.domain' in the workflow config matches the dataset files."
+            f"No domain file '{domain_path.name}' found next to sample '{sample_path.name}' in "
+            f"{sample_path.parent}. Re-run the generation 'preparation' step (delete the '.symlinks.chk' "
+            f"checkpoint) to regenerate the domain symlinks, and verify 'dataset.domain' in the workflow "
+            f"config matches the dataset files."
         )
         super().__init__(msg)
 
@@ -285,20 +280,19 @@ class GeneratorFlow(AbstractModule):
         for rep in range(self.reps):
             rep_folder = self.output_path / f"rep={rep}"
             all_sample_paths = sorted(rep_folder.glob("*.sample.csv"))
-            all_domain_paths = sorted(rep_folder.glob("*.sample.csv.json"))
 
             log.debug(
-                "[%s] rep=%d: found %d sample(s) and %d domain(s)",
+                "[%s] rep=%d: found %d sample(s)",
                 generator_config.name,
                 rep,
                 len(all_sample_paths),
-                len(all_domain_paths),
             )
 
-            if len(all_sample_paths) != len(all_domain_paths):
-                raise SampleDomainMismatchError(rep_folder, all_sample_paths, all_domain_paths)
-
-            for sample_df_path, domain_path in zip(all_sample_paths, all_domain_paths, strict=True):
+            for sample_df_path in all_sample_paths:
+                # The domain is keyed by the same stem as the sample (see create_samples).
+                domain_path = sample_df_path.with_name(sample_df_path.name + ".json")
+                if not domain_path.exists():
+                    raise MissingDomainError(sample_df_path, domain_path)
                 single_run = SingleRunGenerator(
                     module_name=self.name,
                     sample_df_path=sample_df_path,

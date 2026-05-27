@@ -30,6 +30,19 @@ class InsufficientRecordsError(ValueError):
         super().__init__(msg)
 
 
+class DatasetDomainCountError(ValueError):
+    def __init__(self, dataset_paths: list[Path], domain_paths: list[Path]) -> None:
+        datasets = ", ".join(p.name for p in dataset_paths) or "(none)"
+        domains = ", ".join(p.name for p in domain_paths) or "(none)"
+        msg = (
+            f"'dataset.filename' matched {len(dataset_paths)} file(s) but 'dataset.domain' matched "
+            f"{len(domain_paths)}; each dataset needs exactly one domain (paired by sorted order).\n"
+            f"  filenames: [{datasets}]\n"
+            f"  domains:   [{domains}]"
+        )
+        super().__init__(msg)
+
+
 class GenerationModule(AbstractModule):
     def __init__(self, cfg: "WorkflowConfig", ui) -> None:
         super().__init__(__name__, cfg, ui)
@@ -39,6 +52,8 @@ class GenerationModule(AbstractModule):
 
         self.dataset_paths = cfg.dataset.filename
         self.domain_paths = cfg.dataset.domain
+        if len(self.dataset_paths) != len(self.domain_paths):
+            raise DatasetDomainCountError(self.dataset_paths, self.domain_paths)
         self.output_path = Path(cfg.modules.generation.output_path)
         self.sample_count = cfg.modules.generation.sample_count
         self.reps = cfg.modules.generation.reps
@@ -52,11 +67,13 @@ class GenerationModule(AbstractModule):
         output_dir = self.output_path / f"rep={repetition}"
         output_dir.mkdir(parents=True, exist_ok=True)
 
-        for dataset_path in self.dataset_paths:
+        # Pair each dataset with its domain and key both files by the dataset stem so the
+        # association is carried in the filenames ("foo.sample.csv" <-> "foo.sample.csv.json").
+        # unlink(missing_ok=True) keeps the step idempotent if a previous run failed partway.
+        for dataset_path, domain_path in zip(self.dataset_paths, self.domain_paths, strict=True):
             sample_path = output_dir / (dataset_path.stem + ".sample.csv")
+            sample_path.unlink(missing_ok=True)
             if self.sample_count is None:
-                if sample_path.exists():
-                    sample_path.unlink()
                 sample_path.symlink_to(dataset_path.resolve())
             else:
                 dataset = load_df(dataset_path)
@@ -66,8 +83,8 @@ class GenerationModule(AbstractModule):
                 sample.to_csv(sample_path, index=False)
             log.info("Created %s", sample_path)
 
-        for domain_path in self.domain_paths:
-            domain_copy_path = output_dir / (domain_path.stem + ".sample.csv.json")
+            domain_copy_path = output_dir / (dataset_path.stem + ".sample.csv.json")
+            domain_copy_path.unlink(missing_ok=True)
             domain_copy_path.symlink_to(domain_path.resolve())
             log.info("Created %s", domain_copy_path)
 

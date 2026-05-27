@@ -1,0 +1,94 @@
+"""Sample/domain pairing is keyed by dataset stem and survives partial-failure reruns."""
+
+from typing import TYPE_CHECKING
+
+import pytest
+
+from privacypark.datatypes.workflow import Dataset, GenerationModule, Generator, Modules, WorkflowConfig
+from privacypark.generators.flow import GeneratorFlow, MissingDomainError
+from privacypark.modules.generation import DatasetDomainCountError
+from privacypark.modules.generation import GenerationModule as GenerationModuleRunner
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def _make_dataset(tmp_path: Path) -> tuple[Dataset, Path]:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    for stem in ("alpha", "beta"):
+        (data_dir / f"{stem}.csv").write_text("x\n1\n")
+        (data_dir / f"{stem}.json").write_text("{}")
+    return Dataset(filename=str(data_dir / "*.csv"), domain=str(data_dir / "*.json")), data_dir
+
+
+@pytest.mark.asyncio
+async def test_create_samples_keys_domain_by_dataset_stem(tmp_path: Path) -> None:
+    """Each domain symlink is named after its dataset and resolves to the matching domain file."""
+    dataset, data_dir = _make_dataset(tmp_path)
+    cfg = WorkflowConfig(
+        dataset=dataset,
+        modules=Modules(generation=GenerationModule(output_path=str(tmp_path / "out"), reps=1)),
+    )
+    module = GenerationModuleRunner(cfg, ui=None)
+
+    await module.create_samples(repetition=0)
+
+    rep = tmp_path / "out" / "rep=0"
+    for stem in ("alpha", "beta"):
+        assert (rep / f"{stem}.sample.csv").resolve() == (data_dir / f"{stem}.csv").resolve()
+        assert (rep / f"{stem}.sample.csv.json").resolve() == (data_dir / f"{stem}.json").resolve()
+
+
+@pytest.mark.asyncio
+async def test_create_samples_is_idempotent_after_partial_failure(tmp_path: Path) -> None:
+    """A rerun after a crash (checkpoint never written) recreates symlinks without FileExistsError."""
+    dataset, _ = _make_dataset(tmp_path)
+    cfg = WorkflowConfig(
+        dataset=dataset,
+        modules=Modules(generation=GenerationModule(output_path=str(tmp_path / "out"), reps=1)),
+    )
+    module = GenerationModuleRunner(cfg, ui=None)
+
+    await module.create_samples(repetition=0)
+    # Simulate a crash before the checkpoint was touched: symlinks exist, .chk does not.
+    (tmp_path / "out" / "rep=0" / ".symlinks.chk").unlink()
+
+    await module.create_samples(repetition=0)  # must not raise
+
+    assert (tmp_path / "out" / "rep=0" / "alpha.sample.csv.json").is_symlink()
+
+
+def test_dataset_domain_count_mismatch_is_rejected(tmp_path: Path) -> None:
+    """Unequal filename/domain counts raise an explicit error instead of silently mispairing."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "alpha.csv").write_text("x\n1\n")
+    (data_dir / "beta.csv").write_text("x\n1\n")
+    (data_dir / "only.json").write_text("{}")
+    dataset = Dataset(filename=str(data_dir / "*.csv"), domain=str(data_dir / "only.json"))
+    cfg = WorkflowConfig(
+        dataset=dataset,
+        modules=Modules(generation=GenerationModule(output_path=str(tmp_path / "out"))),
+    )
+
+    with pytest.raises(DatasetDomainCountError):
+        GenerationModuleRunner(cfg, ui=None)
+
+
+@pytest.mark.asyncio
+async def test_run_each_raises_when_sample_has_no_domain(tmp_path: Path) -> None:
+    """run_each derives the domain from each sample name and flags a missing one per-sample."""
+    out = tmp_path / "out"
+    (out / "rep=0").mkdir(parents=True)
+    (out / "rep=0" / "orphan.sample.csv").write_text("x\n1\n")  # no orphan.sample.csv.json
+
+    cfg = WorkflowConfig(
+        modules=Modules(generation=GenerationModule(output_path=str(out), reps=1)),
+        generators={"g": Generator(model="mod:Cls", name="g")},
+    )
+    flow = GeneratorFlow("module.generation", cfg, ui=None)
+
+    with pytest.raises(MissingDomainError, match=r"orphan\.sample\.csv\.json"):
+        await flow.run_each(next(iter(cfg.generators.values())))
