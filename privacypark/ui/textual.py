@@ -8,9 +8,8 @@ import threading
 
 from textual.app import App
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
 from textual.events import Print
-from textual.widgets import DataTable, Footer, Header, RichLog, Static, TabbedContent, Tree
+from textual.widgets import Footer, Header, RichLog, Static, TabbedContent, Tree
 
 from privacypark.modules.base.progress import TaskProgress
 
@@ -100,13 +99,14 @@ class TextualUI(App):
         Binding("ctrl+c", "quit", "Quit"),
     ]
 
-    def __init__(self, callback, **kwargs):
+    def __init__(self, callback, *, monitor=None, **kwargs):
         super().__init__(**kwargs)
         self.theme = "nord"
         self.callback_called = False
         self.callback = callback
         self.callback_thread = None
         self.running_loop = None
+        self.monitor = monitor
         self._task_update_lock = threading.Lock()
 
     def _cleanup_event_loop(self, loop: asyncio.AbstractEventLoop) -> None:

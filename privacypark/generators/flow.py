@@ -259,7 +259,8 @@ class GeneratorFlow(AbstractModule):
         self.output_path = Path(module.output_path)  # Add after super().__init__
         num_cpus = cfg.settings.num_cpus or max(1, os.cpu_count() or 1)
         num_gpus = cfg.settings.num_gpus or 0
-        self.resource_pool = ResourcePool(num_gpus=num_gpus, num_cpus=num_cpus)
+        monitor = ui.monitor if ui is not None else None
+        self.resource_pool = ResourcePool(num_gpus=num_gpus, num_cpus=num_cpus, monitor=monitor)
 
     async def run_each(self, generator_config: Generator) -> None:
         futures = []
