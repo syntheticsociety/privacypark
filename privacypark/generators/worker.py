@@ -52,6 +52,9 @@ def main() -> None:
     )
 
     if args.bounds:
+        if not hasattr(actor, "set_bounds"):
+            msg = f"{actor_class.__name__} does not support bounds, but --bounds was provided"
+            raise TypeError(msg)
         actor.set_bounds(json.loads(args.bounds))
 
     synth_df = actor.fit_and_generate(
