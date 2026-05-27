@@ -44,7 +44,7 @@ def main(
 ) -> None:
     """Run a PrivacyPark workflow defined in a YAML configuration file."""
     # Add custom resolver for config parent folder path
-    OmegaConf.register_new_resolver("workdir", lambda: config.parent)
+    OmegaConf.register_new_resolver("workdir", lambda: config.parent, replace=True)
 
     # Load workflow configuration
     dictionary_config = OmegaConf.to_container(OmegaConf.load(config), resolve=True)
