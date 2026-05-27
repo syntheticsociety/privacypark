@@ -137,6 +137,8 @@ class TextualUI(App):
         self.callback_called = False
         self.callback = callback
         self.callback_thread = None
+        self.callback_loop: asyncio.AbstractEventLoop | None = None
+        self.callback_task: asyncio.Task | None = None
         self.running_loop = None
         self.monitor = monitor
         self.callback_error: BaseException | None = None
@@ -163,18 +165,35 @@ class TextualUI(App):
         def run_callback() -> None:
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
+            self.callback_loop = loop
+            task = loop.create_task(self.callback())
+            self.callback_task = task
             try:
-                loop.run_until_complete(self.callback())
+                loop.run_until_complete(task)
             except asyncio.CancelledError:
                 log.info("Callback was cancelled")
             except Exception as exc:
                 log.exception("Error in callback")
                 self.callback_error = exc
             finally:
+                self.callback_loop = None
+                self.callback_task = None
                 self._cleanup_event_loop(loop)
 
         self.callback_thread = threading.Thread(target=run_callback, daemon=True)
         self.callback_thread.start()
+
+    def _shutdown_callback_thread(self, timeout: float = 10.0) -> None:
+        """Cancel the worker-loop task and wait for the daemon thread to unwind."""
+        loop = self.callback_loop
+        task = self.callback_task
+        if loop is not None and task is not None and not loop.is_closed():
+            loop.call_soon_threadsafe(task.cancel)
+        thread = self.callback_thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=timeout)
+            if thread.is_alive():
+                log.warning("Worker thread still alive after %.0fs; subprocesses may not be fully terminated", timeout)
 
     def compose(self):
         """Define the widget composition."""
@@ -261,6 +280,11 @@ class TextualUI(App):
         if self._monitor_log_handler is not None:
             logging.getLogger("privacypark").removeHandler(self._monitor_log_handler)
             self._monitor_log_handler = None
+
+        # Cooperatively stop the worker loop so in-flight generator subprocesses are terminated
+        # rather than orphaned when the daemon thread is killed at process exit.
+        self._shutdown_callback_thread()
+
         # Cancel any pending tasks in the main event loop
         if self.running_loop and not self.running_loop.is_closed():
             pending_tasks = asyncio.all_tasks(self.running_loop)
