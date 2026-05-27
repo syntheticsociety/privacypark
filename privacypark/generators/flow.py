@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -46,6 +47,21 @@ class MissingDomainError(FileNotFoundError):
             f"config matches the dataset files."
         )
         super().__init__(msg)
+
+
+async def terminate_process(process: asyncio.subprocess.Process, *, grace: float = 5.0) -> None:
+    """Terminate a still-running child, escalating to SIGKILL, so shutdown doesn't orphan it."""
+    if process.returncode is not None:
+        return
+    with contextlib.suppress(ProcessLookupError):
+        process.terminate()
+    try:
+        await asyncio.wait_for(process.wait(), timeout=grace)
+    except TimeoutError:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        with contextlib.suppress(ProcessLookupError):
+            await process.wait()
 
 
 class SingleRunGenerator:
@@ -188,9 +204,18 @@ class SingleRunGenerator:
                         StreamPipe(run_id, "stderr", self.resource_pool).stream(process.stderr)
                     )
                     completed_returncode: int | None = None
-                    completed_returncode = await process.wait()
-
-                    stdout_lines, stderr_lines = await asyncio.gather(stdout_task, stderr_task)
+                    try:
+                        completed_returncode = await process.wait()
+                        stdout_lines, stderr_lines = await asyncio.gather(stdout_task, stderr_task)
+                    finally:
+                        # Unwinding with the child still alive (e.g. the worker loop was cancelled on
+                        # UI quit) would reparent/orphan a long-running GPU job — terminate it instead.
+                        if process.returncode is None:
+                            stdout_task.cancel()
+                            stderr_task.cancel()
+                            await terminate_process(process)
+                            if self.resource_pool.monitor is not None:
+                                self.resource_pool.monitor.mark_process_failed(run_id=run_id, error="cancelled")
                     completed_returncode = (
                         process.returncode if process.returncode is not None else completed_returncode
                     )
