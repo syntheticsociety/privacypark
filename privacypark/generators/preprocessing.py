@@ -210,6 +210,14 @@ def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> 
         pandas.DataFrame: A DataFrame with the transformations inverted, maintaining the column order
                           as specified by processor.feature_names_in_.
     """
+    expected_columns = list(processor.get_feature_names_out())
+    if list(data.columns) != expected_columns:
+        msg = (
+            "Encoded data columns do not match the fitted encoder output; positional inverse "
+            f"transform would mis-decode. Expected {expected_columns}, got {list(data.columns)}."
+        )
+        raise ValueError(msg)
+
     inv_data = data.copy()
 
     log.debug("Transforming dataframe from %s to %s", processor.feature_names_in_, processor.get_feature_names_out())
