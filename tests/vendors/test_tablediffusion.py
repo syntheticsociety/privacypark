@@ -3,12 +3,15 @@ import pytest
 from .abstract import AbstractActorTest
 
 
+pytest.importorskip(
+    "tablediffusion", reason="tablediffusion not installed; run via `pixi run test-vendors` (env-tests-tablediffusion)"
+)
+
+
 class TestTableDiffusionActor(AbstractActorTest):
     """Test suite for TableDiffusionActor."""
 
     provider = "tablediffusion"
-    # Use CSV string method to avoid NumPy serialization issues between environments
-    generator_method = "fit_and_generate_csv_string"
 
     @pytest.fixture(
         params=[
@@ -20,7 +23,7 @@ class TestTableDiffusionActor(AbstractActorTest):
             # ("pategan", {"epoch_target": 2, "epsilon_target": 1000.0}),
         ]
     )
-    def actor(self, request, ray_session):
+    def actor(self, request):
         """Create a TableDiffusion actor with various models and epsilon values for testing."""
         model_name, model_params = request.param
         return self.create_actor(model_name, model_params)

@@ -50,7 +50,7 @@ class MockModuleSimple(AbstractModule):
 class MockModule(AbstractModule):
     """Mock module for testing."""
 
-    def __init__(self, name: str, cfg: WorkflowConfig, ui: "MockUI | None", should_fail: bool = False) -> None:
+    def __init__(self, name: str, cfg: WorkflowConfig, ui: MockUI | None, should_fail: bool = False) -> None:
         super().__init__(name, cfg, ui)
         self.should_fail = should_fail
         self.called = False
@@ -71,7 +71,7 @@ class MockModule(AbstractModule):
 class MockModuleMixedTasks(AbstractModule):
     """Mock module that has some failing tasks."""
 
-    def __init__(self, name: str, cfg: WorkflowConfig, ui: "MockUI") -> None:
+    def __init__(self, name: str, cfg: WorkflowConfig, ui: MockUI) -> None:
         super().__init__(name, cfg, ui)
 
     async def run(self) -> list:
@@ -97,7 +97,7 @@ class MockModuleMixedTasks(AbstractModule):
 class MockModuleAllFail(AbstractModule):
     """Mock module where all tasks fail."""
 
-    def __init__(self, name: str, cfg: WorkflowConfig, ui: "MockUI") -> None:
+    def __init__(self, name: str, cfg: WorkflowConfig, ui: MockUI) -> None:
         super().__init__(name, cfg, ui)
 
     async def run(self) -> list:

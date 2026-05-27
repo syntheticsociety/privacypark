@@ -26,6 +26,15 @@ platforms = ["linux-64"]
 
 [tool.pixi.tasks]
 privacypark = {cmd = ["python", "-m", "privacypark"]}
+# Run the core test suite on CPU (env-tests-cpu); vendor tests skip without their deps.
+test-cpu = {depends-on = [{task = "pytest", environment = "env-tests-cpu"}]}
+test-vendors = {depends-on = [
+    {task = "pytest-file", environment = "env-tests-dpart", args = ["tests/vendors/test_dpart.py"]},
+    {task = "pytest-file", environment = "env-tests-ctabgan", args = ["tests/vendors/test_ctab.py"]},
+    {task = "pytest-file", environment = "env-tests-privatepgm", args = ["tests/vendors/test_privatepgm.py"]},
+    {task = "pytest-file", environment = "env-tests-tablediffusion", args = ["tests/vendors/test_tablediffusion.py"]},
+    {task = "pytest-file", environment = "env-tests-tabpfn", args = ["tests/vendors/test_tabpfn.py"]},
+]}
 
 [tool.pixi.dependencies]
 omegaconf = "*"
@@ -59,6 +68,11 @@ env-ctabgan = {features = ["ctabgan", "min-reqs", "py310"], no-default-feature =
 env-tabpfn = {features = ["tabpfn", "min-reqs", "py310"], no-default-feature = true}
 env-privatepgm = {features = ["privatepgm", "min-reqs", "py310"], no-default-feature = true}
 env-tablediffusion = {features = ["tablediffusion", "min-reqs", "py310"], no-default-feature = true}
+env-tests-dpart = {features = ["dpart", "min-reqs", "py310", "tests"], no-default-feature = true}
+env-tests-ctabgan = {features = ["ctabgan", "min-reqs", "py310", "tests"], no-default-feature = true}
+env-tests-privatepgm = {features = ["privatepgm", "min-reqs", "py310", "tests"], no-default-feature = true}
+env-tests-tablediffusion = {features = ["tablediffusion", "min-reqs", "py310", "tests"], no-default-feature = true}
+env-tests-tabpfn = {features = ["tabpfn", "min-reqs", "py310", "tests"], no-default-feature = true}
 
 ###############################################################################
 #                         Configuration for features                          #
@@ -93,14 +107,13 @@ pytorch-cpu = "*"
 # tests contains dependencies just required for testing
 [tool.pixi.feature.tests.dependencies]
 pytest = "*"
-memray = "*"
-pytest-memray = "*"
 pytest-mock = "*"
 hypothesis = "*"
 pytest-asyncio = "*"
 
 [tool.pixi.feature.tests.tasks]
 pytest = {cmd= ["python", "-m", "pytest"]}
+pytest-file = {cmd = "python -m pytest {{ file }}", args = ["file"]}
 
 
 # CTAB-GAN requirements
@@ -152,9 +165,9 @@ cuda = "12.9"
 [tool.pixi.feature.tabpfn.dependencies]
 pytorch = ">=2.1,<3"
 pytorch-gpu = ">=2.1,<3"
-[tool.pixi.feature.tabpfn.pypi-dependencies]
-tabpfn  = ">= 6.0,<7"
-tabpfn-extensions = {git = "https://github.com/PriorLabs/tabpfn-extensions.git", extras = ["all"]}
+tabpfn  = ">=7.0,<8"
+tabpfn-extensions = ">=0.4.1,<0.5"
+
 
 # PPGM requirements
 [tool.pixi.feature.privatepgm.dependencies]

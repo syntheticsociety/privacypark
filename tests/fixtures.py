@@ -1,7 +1,4 @@
-import os
-
 import pytest
-import ray
 
 from privacypark.datatypes import WorkflowConfig
 
@@ -13,14 +10,3 @@ def workflow_config() -> WorkflowConfig:
     cfg.settings.modules = ["test.module"]
     cfg.settings.seed = 42
     return cfg
-
-
-@pytest.fixture(scope="session")
-def ray_init() -> None:
-    """Initialize Ray for tests."""
-    if not ray.is_initialized():
-        os.environ["RAY_RUNTIME_ENV_PLUGINS"] = '[{"class": "privacypark.ray_plugins.pixi:PixiPlugin"}]'
-        ray.init(local_mode=True)
-    yield
-    if ray.is_initialized():
-        ray.shutdown()

@@ -46,24 +46,20 @@ async def test_run_modules_failure(mocker: MockerFixture, workflow_config: Workf
 @pytest.mark.asyncio
 async def test_run_workflow_no_ui(mocker: MockerFixture, workflow_config: WorkflowConfig, tmp_path) -> None:
     """Test workflow execution without UI."""
-    mock_ray_init = mocker.patch("ray.init")
     mock_run_modules = mocker.patch("privacypark.core.workflow.run_modules")
     config_path = tmp_path / "workflow.yaml"
 
-    await run_workflow(workflow_config,  config_path=config_path, no_rich_ui=True)
+    await run_workflow(workflow_config, config_path=config_path, no_rich_ui=True)
 
-    mock_ray_init.assert_called_once()
     mock_run_modules.assert_called_once_with(workflow_config, ui=None)
 
 
 @pytest.mark.asyncio
 async def test_run_workflow_with_ui(mocker: MockerFixture, workflow_config: WorkflowConfig, tmp_path) -> None:
     """Test workflow execution with UI."""
-    mock_ray_init = mocker.patch("ray.init")
     mock_ui_class = mocker.patch("privacypark.ui.textual.TextualUI", return_value=MockUI())
     config_path = tmp_path / "workflow.yaml"
 
     await run_workflow(workflow_config, config_path=config_path, no_rich_ui=False)
 
-    mock_ray_init.assert_called_once()
     mock_ui_class.assert_called_once()

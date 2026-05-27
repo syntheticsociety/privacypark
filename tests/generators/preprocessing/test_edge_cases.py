@@ -9,11 +9,12 @@ import pytest
 from pytest_mock import MockerFixture
 from sklearn.exceptions import NotFittedError
 
-from .factories import DataFrameFactory, DomainConfigFactory
 from privacypark.generators.preprocessing import (
     make_preprocessor_from_domain_config,
     transform_data,
 )
+
+from .factories import DataFrameFactory, DomainConfigFactory
 
 
 class TestEdgeCases:
