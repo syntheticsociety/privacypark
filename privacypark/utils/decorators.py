@@ -40,11 +40,14 @@ def deterministic(fn: Callable[P, T | Awaitable[T]]) -> Callable[Concatenate[Det
     """Decorator to ensure deterministic behavior by seeding random number generators before function execution."""
 
     def reset_seed(_random_seed: int | None = None, _random_seed_offset: int | None = None):
-        _random_seed = _random_seed or utils.random.RANDOM_SEED
-        _random_seed_offset = _random_seed_offset or 0
+        if _random_seed is None:
+            _random_seed = utils.random.RANDOM_SEED
+        if _random_seed_offset is None:
+            _random_seed_offset = 0
+        if _random_seed is None:
+            return
         log.info("Seeding random number generators with seed %i", _random_seed + _random_seed_offset)
-        if _random_seed:
-            seed_random(_random_seed + _random_seed_offset)
+        seed_random(_random_seed + _random_seed_offset)
 
     @functools.wraps(fn)
     def decorated(*args: Any, _random_seed: int | None = None, _random_seed_offset: int | None = None, **kwargs: Any):
@@ -92,7 +95,7 @@ def _format_path_with_params(func, obj, args, kwargs, path_template):
     try:
         # If this is an instance method, include the object in params for formatting
         if obj is not None:
-            params['self'] = obj
+            params["self"] = obj
         return string.Formatter().vformat(path_template, (), params)
     except KeyError as e:
         error_message = f"Missing parameter in path template: {e}"

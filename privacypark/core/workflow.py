@@ -26,7 +26,7 @@ log = logging.getLogger(__name__)
 async def run_modules(cfg: WorkflowConfig, ui: TextualUI | None = None) -> None:
     """Run workflow modules."""
     seed = cfg.settings.seed
-    if seed:
+    if seed is not None:
         log.info("Using random seed: %s", seed)
         utils.random.RANDOM_SEED = seed
         utils.seed_random(seed)
