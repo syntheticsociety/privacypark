@@ -15,6 +15,7 @@ class MockUI:
     def __init__(self) -> None:
         self.status_updates: list[tuple[str, str]] = []
         self.task_updates: list[tuple[str, str, TaskProgress]] = []
+        self.callback_error: BaseException | None = None
         try:
             self.running_loop = asyncio.get_running_loop()
         except RuntimeError:
