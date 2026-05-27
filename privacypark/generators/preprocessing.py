@@ -28,6 +28,34 @@ from privacypark.datatypes import ContinuousEncoderType, DomainConfig, FeatureTy
 log = logging.getLogger(__name__)
 
 
+def ensure_numpy_dtypes(df: pd.DataFrame) -> pd.DataFrame:
+    """Convert pandas extension dtypes and object dtypes to numpy-compatible types.
+
+    pandas 2.x uses nullable Arrow dtypes (Float64Dtype, Int64Dtype, etc.)
+    by default when reading parquet files. Some libraries use numpy's
+    np.issubdtype() which cannot handle these ExtensionDtype objects.
+
+    Also converts object dtype columns (strings) to categorical integer codes
+    for compatibility with libraries like TabPFN that only accept numeric data.
+
+    Args:
+        df: DataFrame potentially with extension or object dtypes
+
+    Returns:
+        DataFrame with numpy-compatible dtypes
+    """
+    df = df.copy()
+    for col in df.columns:
+        if pd.api.types.is_extension_array_dtype(df[col].dtype):
+            # Convert pandas extension dtypes (Float64Dtype, Int64Dtype, etc.) to numpy dtypes
+            df[col] = df[col].astype(df[col].dtype.numpy_dtype)
+        elif df[col].dtype == object:
+            # Convert object dtype (strings) to categorical integer codes
+            # This is needed for libraries like TabPFN that can't handle string columns
+            df[col] = pd.Categorical(df[col]).codes
+    return df
+
+
 class Prefixes(StrEnum):
     MINMAX = "minmax"
     KBIN = "kbin"

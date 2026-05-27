@@ -9,6 +9,7 @@ import pandas as pd
 
 from privacypark import utils
 from privacypark.generators import actor as actor_module
+from privacypark.generators.preprocessing import ensure_numpy_dtypes
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.utils.random import seed_random
 
@@ -42,6 +43,7 @@ def main() -> None:
     seed_random(args.seed + args.seed_offset)
 
     input_df = pd.read_parquet(args.input)
+    input_df = ensure_numpy_dtypes(input_df)
     actor = actor_class(
         model_name,
         model_params=_json_arg(args.model_params),

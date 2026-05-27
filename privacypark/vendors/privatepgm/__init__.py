@@ -28,16 +28,6 @@ class MSTModel:
         from privacypark.vendors.privatepgm.cdp2adp import cdp_rho
         from privacypark.vendors.privatepgm.mst import compress_domain, measure, select
 
-        # Convert pandas nullable integers and encode object columns for mbi compatibility
-        data = data.copy()
-        for col in data.columns:
-            if pd.api.types.is_extension_array_dtype(data[col].dtype):
-                # Convert pandas nullable integers (Int64Dtype, etc.) to numpy integers
-                data[col] = data[col].astype(data[col].dtype.numpy_dtype)
-            elif data[col].dtype == object:
-                # Encode object (string) columns to integers for mbi
-                data[col] = pd.Categorical(data[col]).codes
-
         # Use max+1 for domain size to handle non-contiguous bin indices from KBinsDiscretizer
         dataset = Dataset(data, Domain.fromdict({col: int(data[col].max()) + 1 for col in data.columns}))
 
@@ -95,15 +85,6 @@ class AIMModel:
                     f"Input data contains infinite values in columns: {inf_cols}. "
                     f"Please handle infinite values before fitting the model."
                 )
-
-        # Convert pandas nullable integers and encode object columns for mbi compatibility
-        for col in data.columns:
-            if pd.api.types.is_extension_array_dtype(data[col].dtype):
-                # Convert pandas nullable integers (Int64Dtype, etc.) to numpy integers
-                data[col] = data[col].astype(data[col].dtype.numpy_dtype)
-            elif data[col].dtype == object:
-                # Encode object (string) columns to integers for mbi
-                data[col] = pd.Categorical(data[col]).codes
 
         # Use max+1 for domain size to handle non-contiguous bin indices from KBinsDiscretizer
         data = Dataset(data, Domain.fromdict({col: int(data[col].max()) + 1 for col in data.columns}))

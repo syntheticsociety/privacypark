@@ -87,7 +87,7 @@ class AbstractActor:
     def fit_model(self, data: pd.DataFrame) -> ModelProtocol:
         self._log_debug("Fitting model with data shape %s and parameters %s", data.shape, self._fit_params)
         model = self.get_model_instance()
-        model.fit(data.copy(), **self._fit_params)
+        model.fit(data, **self._fit_params)
         return model
 
     def generate_data(self, model: ModelProtocol, count: int) -> pd.DataFrame:
