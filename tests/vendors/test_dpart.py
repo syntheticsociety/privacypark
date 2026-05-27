@@ -3,12 +3,13 @@ import pytest
 from .abstract import AbstractActorTest
 
 
+pytest.importorskip("dpart", reason="dpart not installed; run via `pixi run test-vendors` (env-tests-dpart)")
+
+
 class TestDPartActor(AbstractActorTest):
     """Test suite for DPartActor."""
 
     provider = "dpart"
-    # Use CSV string method to avoid NumPy serialization issues
-    generator_method = "fit_and_generate_csv_string"
 
     @pytest.fixture(
         params=[
@@ -19,6 +20,6 @@ class TestDPartActor(AbstractActorTest):
             ("independent", {}),
         ]
     )
-    def actor(self, request, ray_session):
+    def actor(self, request):
         model_name, model_params = request.param
         return self.create_actor(model_name, model_params)

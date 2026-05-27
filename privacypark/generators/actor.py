@@ -16,6 +16,7 @@ import pandas as pd
 from filelock import FileLock
 
 from privacypark.core.exceptions import ModelNotFoundError
+from privacypark.generators.ctabgan_utils import compute_sigma, infer_column_types
 from privacypark.generators.preprocessing import identify_categorical, identify_continuous
 from privacypark.utils import deterministic
 

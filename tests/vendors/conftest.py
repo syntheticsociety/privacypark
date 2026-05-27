@@ -1,24 +1,9 @@
-import os
-
 import numpy as np
 import pandas as pd
 import pytest
-import ray
 
 
 N_SAMPLES = 200
-
-
-@pytest.fixture(scope="session")
-def ray_session():
-    """Initialize Ray once per test session."""
-    if not ray.is_initialized():
-        os.environ["RAY_RUNTIME_ENV_PLUGINS"] = '[{"class": "privacypark.ray_plugins.pixi:PixiPlugin"}]'
-        os.environ["TQDM_DISABLE"] = "1"
-        ray.init(ignore_reinit_error=True, logging_level="ERROR")
-    yield
-    if ray.is_initialized():
-        ray.shutdown()
 
 
 @pytest.fixture

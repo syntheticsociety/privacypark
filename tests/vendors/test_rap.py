@@ -1,6 +1,11 @@
 import pytest
+import torch
 
 from .abstract import AbstractActorTest
+
+
+# RAP is a GPU-only generator
+pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="RAP requires a CUDA GPU")
 
 
 class TestRAPActor(AbstractActorTest):
@@ -15,6 +20,6 @@ class TestRAPActor(AbstractActorTest):
             ("rapsoftmax", {}, {"epsilon": 1000.0, "T": 2}),
         ]
     )
-    def actor(self, request, ray_session):
+    def actor(self, request):
         model_name, model_params, fit_params = request.param
         return self.create_actor(model_name, model_params, fit_params)

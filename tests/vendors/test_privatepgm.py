@@ -3,6 +3,11 @@ import pytest
 from .abstract import AbstractActorTest
 
 
+pytest.importorskip(
+    "mbi", reason="private-pgm (mbi) not installed; run via `pixi run test-vendors` (env-tests-privatepgm)"
+)
+
+
 # PrivatePGM only works with discrete/categorical data - continuous data creates
 # domains that are too large (each unique value becomes a category)
 PRIVATEPGM_DATASETS = [
@@ -31,7 +36,7 @@ class TestPrivatePGMActor(AbstractActorTest):
             ("mst", {"epsilon": 10.0}),
         ]
     )
-    def actor(self, request, ray_session):
+    def actor(self, request):
         model_name, model_params = request.param
         return self.create_actor(model_name, model_params)
 

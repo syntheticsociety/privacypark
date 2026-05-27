@@ -22,7 +22,7 @@ def test_all_providers_registered() -> None:
 def test_builtin_config() -> None:
     """Builtin provider has no pixi env and no GPU."""
     config = GeneratorRegistry._providers["builtin"]
-    assert config.runtime_env == {}
+    assert config.pixi_env is None
     assert config.num_gpus == 0
     assert config.num_cpus == 1.0
 
@@ -30,7 +30,7 @@ def test_builtin_config() -> None:
 def test_sdv_config() -> None:
     """SDV provider has pixi env and callable num_gpus."""
     config = GeneratorRegistry._providers["sdv"]
-    assert config.runtime_env == {"pixi": {"env": "env-sdv"}}
+    assert config.pixi_env == "env-sdv"
     assert callable(config.num_gpus)
     assert config.num_gpus("GaussianCopulaSynthesizer") == 0.01
     assert config.num_gpus("TVAESynthesizer") == 0.1
@@ -39,7 +39,7 @@ def test_sdv_config() -> None:
 def test_synthcity_config() -> None:
     """SynthCity provider has pixi env and callable num_gpus."""
     config = GeneratorRegistry._providers["synthcity"]
-    assert config.runtime_env == {"pixi": {"env": "env-synthcity"}}
+    assert config.pixi_env == "env-synthcity"
     assert callable(config.num_gpus)
     # Small GPU models
     assert config.num_gpus("pategan") == 0.1
@@ -54,15 +54,15 @@ def test_synthcity_config() -> None:
 def test_privatepgm_config() -> None:
     """PrivatePGM provider has both pixi env and env_vars."""
     config = GeneratorRegistry._providers["privatepgm"]
-    assert config.runtime_env["pixi"]["env"] == "env-privatepgm"
-    assert config.runtime_env["env_vars"]["JAX_PLATFORMS"] == "gpu"
+    assert config.pixi_env == "env-privatepgm"
+    assert config.env_vars["JAX_PLATFORMS"] == "gpu"
     assert config.num_gpus == 0.1
 
 
 def test_rap_config() -> None:
     """RAP provider has no pixi env but requires GPU."""
     config = GeneratorRegistry._providers["rap"]
-    assert config.runtime_env == {}
+    assert config.pixi_env is None
     assert config.num_gpus == 1
 
 

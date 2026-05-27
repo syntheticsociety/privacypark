@@ -11,17 +11,14 @@ from privacypark.generators.actor import AbstractActor, ModelNotFoundError, Mode
 
 
 ACTOR_CLASSES = [
-    actor_cls.__ray_actor_class__
-    for actor_cls in [
-        actor_module.BuiltinActor,
-        actor_module.SDVActor,
-        actor_module.SynthCityActor,
-        actor_module.DPartActor,
-        actor_module.RAPActor,
-        actor_module.CTABGANActor,
-        actor_module.PrivatePGMActor,
-        actor_module.TableDiffusionActor,
-    ]
+    actor_module.BuiltinActor,
+    actor_module.SDVActor,
+    actor_module.SynthCityActor,
+    actor_module.DPartActor,
+    actor_module.RAPActor,
+    actor_module.CTABGANActor,
+    actor_module.PrivatePGMActor,
+    actor_module.TableDiffusionActor,
 ]
 
 
@@ -29,7 +26,7 @@ class MockModel(ModelProtocol):
     def __init__(self, **kwargs: any) -> None:
         self.init_kwargs = kwargs
 
-    def fit(self, data: pd.DataFrame, **kwargs: any) -> "MockModel":
+    def fit(self, data: pd.DataFrame, **kwargs: any) -> MockModel:
         return self
 
     def sample(self, count: int, **kwargs: any) -> pd.DataFrame:
@@ -57,11 +54,6 @@ def sample_csv_path(tmp_path: Path, sample_dataframe: pd.DataFrame) -> Path:
     path = tmp_path / "test_data.csv"
     sample_dataframe.to_csv(path, index=False)
     return path
-
-
-@pytest.fixture
-def sample_csv_string(sample_dataframe: pd.DataFrame) -> str:
-    return sample_dataframe.to_csv(index=False)
 
 
 def test_abstract_actor_init_params() -> None:
@@ -148,22 +140,6 @@ def test_abstract_actor_fit_and_generate_default_count(sample_dataframe: pd.Data
     actor.fit_and_generate(sample_dataframe)
 
     mock_generate.assert_called_once_with(mock_model, len(sample_dataframe))
-
-
-def test_abstract_actor_fit_and_generate_csv_string(
-    sample_csv_string: str, sample_dataframe: pd.DataFrame, mocker: Mock
-) -> None:
-    """Verify fit_and_generate_csv_string works correctly."""
-    actor = ConcreteTestActor("mock_model")
-    dummy_synth_df = pd.DataFrame({"synth_col": [4, 5]})
-    mock_fit_gen = mocker.patch.object(actor, "fit_and_generate", return_value=dummy_synth_df)
-
-    result = actor.fit_and_generate_csv_string(sample_csv_string, 10)
-
-    pd.testing.assert_frame_equal(mock_fit_gen.call_args[0][0], sample_dataframe)
-    assert mock_fit_gen.call_args[0][1] == 10
-    assert mock_fit_gen.call_args[1] == {"_random_seed_offset": 0}
-    assert result == dummy_synth_df.to_csv(index=False)
 
 
 @pytest.mark.parametrize("actor_cls", ACTOR_CLASSES)
