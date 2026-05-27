@@ -35,6 +35,24 @@ process_log = logging.getLogger("privacypark.process")
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
+class SampleDomainMismatchError(ValueError):
+    """Raised when a rep folder has a different number of sample and domain files."""
+
+    def __init__(self, rep_folder: Path, sample_paths: list[Path], domain_paths: list[Path]) -> None:
+        samples = ", ".join(p.name for p in sample_paths) or "(none)"
+        domains = ", ".join(p.name for p in domain_paths) or "(none)"
+        msg = (
+            f"Sample/domain mismatch in {rep_folder}: found {len(sample_paths)} '*.sample.csv' file(s) "
+            f"but {len(domain_paths)} '*.sample.csv.json' domain file(s); each sample needs exactly one domain "
+            f"(paired by sorted filename order).\n"
+            f"  samples: [{samples}]\n"
+            f"  domains: [{domains}]\n"
+            f"Re-run the generation 'preparation' step (delete the '.symlinks.chk' checkpoint) to regenerate the "
+            f"domain symlinks, and verify 'dataset.domain' in the workflow config matches the dataset files."
+        )
+        super().__init__(msg)
+
+
 class SingleRunGenerator:
     """Single generator execution for one sample file and repetition."""
 
@@ -276,6 +294,9 @@ class GeneratorFlow(AbstractModule):
                 len(all_sample_paths),
                 len(all_domain_paths),
             )
+
+            if len(all_sample_paths) != len(all_domain_paths):
+                raise SampleDomainMismatchError(rep_folder, all_sample_paths, all_domain_paths)
 
             for sample_df_path, domain_path in zip(all_sample_paths, all_domain_paths, strict=True):
                 single_run = SingleRunGenerator(
