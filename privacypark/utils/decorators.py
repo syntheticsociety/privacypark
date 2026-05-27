@@ -113,6 +113,8 @@ class CheckpointManager:
                 return "csv"
             case ".json":
                 return "json"
+            case ".parquet" | ".pq":
+                return "parquet"
             case ".pkl" | ".pickle":
                 return "pickle"
             case _:
@@ -128,6 +130,8 @@ class CheckpointManager:
                 return pd.read_csv(file_path)
             case "json":
                 return json.loads(file_path.read_text())
+            case "parquet":
+                return pd.read_parquet(file_path)
             case "pickle":
                 return pickle.loads(file_path.read_bytes())  # noqa: S301
             case _:
@@ -143,6 +147,8 @@ class CheckpointManager:
                 data.to_csv(file_path, index=False)
             case "json":
                 file_path.write_text(json.dumps(data, indent=2))
+            case "parquet":
+                data.to_parquet(file_path, index=False)
             case "pickle":
                 file_path.write_bytes(pickle.dumps(data))
             case _:
@@ -164,7 +170,7 @@ def checkpoint(
         fn: The function to decorate
         relative_path: Path template for checkpoints, relative to self.output_path
         absolute_path: Absolute path template for checkpoints
-        file_format: Override serialization format ("pickle", "json", or "csv")
+        file_format: Override serialization format ("pickle", "json", "csv", or "parquet")
         no_reload: If True, doesn't reload data even if checkpoint exists (returns None)
 
     TODO: replace no_reload with no_return or similar
