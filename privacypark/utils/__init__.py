@@ -20,7 +20,7 @@ def load_df(df: (pd.DataFrame | str | Path)) -> pd.DataFrame:
 def load_int(i: (int | str | Path)) -> int:
     """Load an integer from a file or return it if it's already an integer."""
     if isinstance(i, str | Path):
-        return int(Path(i).open().read())
+        return int(Path(i).read_text())
     return i
 
 
