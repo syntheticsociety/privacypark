@@ -8,10 +8,17 @@ import threading
 
 from textual.app import App
 from textual.binding import Binding
+from textual.containers import VerticalScroll
 from textual.events import Print
-from textual.widgets import Footer, Header, RichLog, Static, TabbedContent, Tree
+from textual.widgets import Footer, Header, RichLog, Static, TabbedContent, TabPane, Tree
 
 from privacypark.modules.base.progress import TaskProgress
+from privacypark.ui.runtime import (
+    MonitorLogHandler,
+    render_log_view,
+    render_process_overview,
+    render_resource_packing,
+)
 
 
 # Configure logging
@@ -107,6 +114,7 @@ class TextualUI(App):
         self.callback_thread = None
         self.running_loop = None
         self.monitor = monitor
+        self._monitor_log_handler = None
         self._task_update_lock = threading.Lock()
 
     def _cleanup_event_loop(self, loop: asyncio.AbstractEventLoop) -> None:
@@ -145,19 +153,52 @@ class TextualUI(App):
         """Define the widget composition."""
         yield Header()
 
-        with TabbedContent("Progress", "Logs"):
-            self.module_progress = ModuleProgress(id="module-progress")
-            yield self.module_progress
-            self.output_log = PrintLog(markup=True, id="output-log")
-            yield self.output_log
+        self.module_progress = ModuleProgress(id="module-progress")
+        self.output_log = PrintLog(markup=True, id="output-log")
+        self.process_overview = Static(id="process-overview")
+        self.resource_packing = Static(id="resource-packing")
+        self.app_log_view = Static(id="app-log-view")
+
+        with TabbedContent():
+            with TabPane("Progress", id="tab-progress"):
+                yield self.module_progress
+            with TabPane("Runtime", id="tab-runtime"), VerticalScroll():
+                yield self.process_overview
+                yield self.resource_packing
+            with TabPane("Activity", id="tab-activity"), VerticalScroll():
+                yield self.app_log_view
+            with TabPane("Logs", id="tab-logs"):
+                yield self.output_log
 
         yield Footer()
 
         self.running_loop = asyncio.get_event_loop()
         self.call_callback_once()
 
+    def on_mount(self) -> None:
+        """Start runtime telemetry rendering once the monitor is available."""
+        if self.monitor is None:
+            return
+        self._monitor_log_handler = MonitorLogHandler(self.monitor)
+        self._monitor_log_handler.setFormatter(logging.Formatter("%(message)s"))
+        logging.getLogger("privacypark").addHandler(self._monitor_log_handler)
+        self.set_interval(1.0, self._refresh_runtime)
+        self._refresh_runtime()
+
+    def _refresh_runtime(self) -> None:
+        """Render the latest runtime snapshot into the monitor-backed tabs."""
+        if self.monitor is None:
+            return
+        snapshot = self.monitor.snapshot()
+        self.process_overview.update(render_process_overview(snapshot))
+        self.resource_packing.update(render_resource_packing(snapshot))
+        self.app_log_view.update(render_log_view(snapshot, ("application", "")))
+
     def on_unmount(self) -> None:
         """Handle application shutdown gracefully."""
+        if self._monitor_log_handler is not None:
+            logging.getLogger("privacypark").removeHandler(self._monitor_log_handler)
+            self._monitor_log_handler = None
         # Cancel any pending tasks in the main event loop
         if self.running_loop and not self.running_loop.is_closed():
             pending_tasks = asyncio.all_tasks(self.running_loop)
