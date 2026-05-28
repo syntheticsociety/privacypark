@@ -111,6 +111,31 @@ async def test_gpu_not_reserved_while_blocked_on_cpu() -> None:
 
 
 @pytest.mark.asyncio
+async def test_fractional_jobs_not_starved_by_multiple_whole_gpu_waiters() -> None:
+    """Multiple queued whole-GPU jobs must not reserve every device and strand fractional jobs."""
+    pool = ResourcePool(num_gpus=2, num_cpus=8)
+
+    # Force each GPU to be partially committed so both whole-GPU waiters hit the reservation path.
+    async with pool.acquire(num_gpus=0.6, job_id="frac-a"), pool.acquire(num_gpus=0.6, job_id="frac-b"):
+        whole_a = asyncio.create_task(_hold(pool, num_gpus=1.0, job_id="whole-a"))
+        whole_b = asyncio.create_task(_hold(pool, num_gpus=1.0, job_id="whole-b"))
+        await asyncio.sleep(0.05)
+
+        # A new fractional job must still fit on a non-reserved GPU rather than block forever.
+        async with pool.acquire(num_gpus=0.1, timeout=0.5, job_id="frac-c") as gpu:
+            assert gpu is not None
+
+        whole_a.cancel()
+        whole_b.cancel()
+        await asyncio.gather(whole_a, whole_b, return_exceptions=True)
+
+
+async def _hold(pool: ResourcePool, **kwargs: object) -> None:
+    async with pool.acquire(**kwargs):  # type: ignore[arg-type]
+        await asyncio.sleep(60)
+
+
+@pytest.mark.asyncio
 async def test_gpu_request_without_gpus_raises() -> None:
     pool = ResourcePool(num_gpus=0, num_cpus=4)
     with pytest.raises(RuntimeError, match="requires"):
