@@ -10,6 +10,7 @@ from pytest_mock import MockerFixture
 from sklearn.exceptions import NotFittedError
 
 from privacypark.generators.preprocessing import (
+    ensure_numpy_dtypes,
     make_preprocessor_from_domain_config,
     transform_data,
 )
@@ -92,6 +93,36 @@ class TestEdgeCases:
 
         with pytest.raises(ValueError, match="Mocked error"):
             transform_data(test_data, config, "OneHotEncoder", "minmax")
+
+    def test_ensure_numpy_dtypes_preserves_string_extension_columns(self) -> None:
+        """Pandas StringDtype has no numpy_dtype; passthrough labels must survive worker normalization."""
+        test_data = pd.DataFrame({"cat": ["alpha", "beta", "alpha"]}).convert_dtypes()
+
+        normalized = ensure_numpy_dtypes(test_data)
+
+        assert normalized["cat"].dtype == object
+        assert normalized["cat"].tolist() == ["alpha", "beta", "alpha"]
+
+    def test_passthrough_string_columns_survive_worker_dtype_normalization(self) -> None:
+        """Passthrough nominal columns become StringDtype after convert_dtypes and must not crash in workers."""
+        test_data = pd.DataFrame({"cat": ["alpha", "beta", "alpha"], "value": [1.0, 2.0, 3.0]})
+        config = DomainConfigFactory.create({"cat": "nominal", "value": "continuous"})
+        transformed, _ = transform_data(test_data, config, "passthrough", "minmax")
+
+        normalized = ensure_numpy_dtypes(transformed)
+
+        assert normalized["passthrough__cat"].dtype == object
+        assert normalized["passthrough__cat"].tolist() == ["alpha", "beta", "alpha"]
+        assert pd.api.types.is_float_dtype(normalized["minmax__value"])
+
+    def test_ensure_numpy_dtypes_encodes_categorical_columns_when_requested(self) -> None:
+        """Numeric-only providers can still request categorical integer codes."""
+        test_data = pd.DataFrame({"cat": ["beta", "alpha", None]}).convert_dtypes()
+
+        normalized = ensure_numpy_dtypes(test_data, encode_categorical=True)
+
+        assert pd.api.types.is_integer_dtype(normalized["cat"])
+        assert set(normalized["cat"].tolist()) == {-1, 0, 1}
 
 
 def create_mock_processor(mocker: Mock, transform_result: pd.DataFrame | None = None) -> Mock:

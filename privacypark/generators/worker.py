@@ -43,7 +43,7 @@ def main() -> None:
     seed_random(args.seed + args.seed_offset)
 
     input_df = pd.read_parquet(args.input)
-    input_df = ensure_numpy_dtypes(input_df)
+    input_df = ensure_numpy_dtypes(input_df, encode_categorical=provider_config.actor_class_name == "TabPFNActor")
     actor = actor_class(
         model_name,
         model_params=_json_arg(args.model_params),
