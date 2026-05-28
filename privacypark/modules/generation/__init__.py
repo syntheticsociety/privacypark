@@ -1,16 +1,12 @@
 import logging
 
 from pathlib import Path
-from typing import TYPE_CHECKING
 
+from privacypark.datatypes import WorkflowConfig
 from privacypark.generators import GeneratorFlow
 from privacypark.modules.base.module import AbstractModule
 from privacypark.utils import load_df
 from privacypark.utils.decorators import checkpoint, deterministic
-
-
-if TYPE_CHECKING:
-    from privacypark.datatypes import WorkflowConfig
 
 
 log = logging.getLogger(__name__)
@@ -44,7 +40,7 @@ class DatasetDomainCountError(ValueError):
 
 
 class GenerationModule(AbstractModule):
-    def __init__(self, cfg: "WorkflowConfig", ui) -> None:
+    def __init__(self, cfg: WorkflowConfig, ui) -> None:
         super().__init__(__name__, cfg, ui)
 
         if cfg.modules.generation is None:

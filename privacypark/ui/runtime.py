@@ -466,7 +466,7 @@ def queue_rows(snapshot: RuntimeSnapshot) -> list[Row]:
     ]
 
 
-def render_log_view(snapshot: RuntimeSnapshot, selection: LogSelection) -> Text:  # noqa: C901, PLR0911
+def render_log_view(snapshot: RuntimeSnapshot, selection: LogSelection) -> Text:  # noqa: PLR0911
     """Render one log selection."""
     selection_type, selection_id = selection
     text = Text()

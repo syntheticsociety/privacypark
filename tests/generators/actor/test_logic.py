@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 from unittest.mock import Mock
 
 import pandas as pd
@@ -23,13 +23,13 @@ ACTOR_CLASSES = [
 
 
 class MockModel(ModelProtocol):
-    def __init__(self, **kwargs: any) -> None:
+    def __init__(self, **kwargs: Any) -> None:
         self.init_kwargs = kwargs
 
-    def fit(self, data: pd.DataFrame, **kwargs: any) -> MockModel:
+    def fit(self, data: pd.DataFrame, **kwargs: Any) -> "MockModel":
         return self
 
-    def sample(self, count: int, **kwargs: any) -> pd.DataFrame:
+    def sample(self, count: int, **kwargs: Any) -> pd.DataFrame:
         return pd.DataFrame({"synth_col": range(count)})
 
 

@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import inspect
 import logging
-import os
 import sys
 import warnings
 
-from functools import cached_property
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, ClassVar, Protocol
 
@@ -24,16 +23,16 @@ from privacypark.utils import deterministic
 class ModelProtocol(Protocol):
     """Protocol for model classes used in the actors."""
 
-    def fit(self, data: pd.DataFrame) -> "ModelProtocol": ...
-    def sample(self, count: int, **kwargs) -> pd.DataFrame: ...
+    def fit(self, data: pd.DataFrame, **kwargs: Any) -> ModelProtocol: ...
+    def sample(self, count: int, **kwargs: Any) -> pd.DataFrame: ...
 
 
 class AbstractActor:
     """Extensible class for generating synthetic data using any model."""
 
-    MODEL_PARAMS: typing.ClassVar = {}
-    FIT_PARAMS: typing.ClassVar = {}
-    GEN_PARAMS: typing.ClassVar = {}
+    MODEL_PARAMS: ClassVar[dict[str, Any]] = {}
+    FIT_PARAMS: ClassVar[dict[str, Any]] = {}
+    GEN_PARAMS: ClassVar[dict[str, Any]] = {}
     MODELS: ClassVar[dict[str, type[ModelProtocol]]] = {}
 
     def __init__(
@@ -53,7 +52,7 @@ class AbstractActor:
         prefix = f"[{self.get_class_name()}]"
         if args:
             message = f"{prefix} {args[0]}"
-            new_args = (message,) + args[1:]
+            new_args = (message, *args[1:])
         else:
             new_args = (prefix,)
         logger.log(level, *new_args, **kwargs)
@@ -68,7 +67,7 @@ class AbstractActor:
         self._log(logging.WARNING, *args, **kwargs)
 
     @classmethod
-    def _load_models(cls) -> dict[str, type[ModelProtocol]]:
+    def _load_models(cls) -> Mapping[str, type[Any]]:
         return cls.MODELS
 
     def get_class_name(self) -> str:
@@ -111,7 +110,7 @@ class BuiltinActor(AbstractActor):
     """A generator actor for built-in baseline models."""
 
     @classmethod
-    def _load_models(cls) -> dict[str, type[ModelProtocol]]:
+    def _load_models(cls) -> Mapping[str, type[Any]]:
         from .builtin.models import HeadModel, IndHistModel, ResampleModel
 
         return {"head": HeadModel, "resample": ResampleModel, "indhist": IndHistModel}
@@ -134,10 +133,10 @@ class SDVActor(AbstractActor):
 
         # Convert bool columns to int
         for col in data.select_dtypes("bool"):
-            data[col] = data[col].astype(int)
+            data[col] = data[col].astype(int)  # type: ignore[assignment]
         # Convert category columns to object
         for col in data.select_dtypes("category"):
-            data[col] = data[col].astype(object)
+            data[col] = data[col].astype(object)  # type: ignore[assignment]
 
         metadata = Metadata.detect_from_dataframe(data)
         metadata._updated = False  # disable warning to save metadata to disk
@@ -175,7 +174,7 @@ class DPartActor(AbstractActor):
     _bounds: dict[str, dict[str, Any]] | None = None
 
     @classmethod
-    def _load_models(cls) -> dict[str, type[ModelProtocol]]:
+    def _load_models(cls) -> Mapping[str, type[Any]]:
         from dpart.engines import DPsynthpop, Independent, PrivBayes
 
         return {"privbayes": PrivBayes, "independent": Independent, "dpsynthpop": DPsynthpop}
@@ -209,7 +208,7 @@ class RAPActor(AbstractActor):
     """A generator actor for RAP models."""
 
     @classmethod
-    def _load_models(cls) -> dict[str, type[ModelProtocol]]:
+    def _load_models(cls) -> Mapping[str, type[Any]]:
         from privacypark.vendors.rap import RAPModel, RAPSoftmaxModel
 
         return {"rap": RAPModel, "rapsoftmax": RAPSoftmaxModel}
@@ -223,7 +222,7 @@ class CTABGANActor(AbstractActor):
     """A generator actor for CTAB-GAN+ DP."""
 
     @classmethod
-    def _load_models(cls) -> dict[str, type[ModelProtocol]]:
+    def _load_models(cls) -> Mapping[str, type[Any]]:
         from privacypark.vendors.ctab_gan_plus_dp import CTABGANSynthesizer
 
         return {"ctabganplusdp": CTABGANSynthesizer}
@@ -256,7 +255,7 @@ class PrivatePGMActor(AbstractActor):
     """A generator actor for PrivatePGM models."""
 
     @classmethod
-    def _load_models(cls) -> dict[str, type[ModelProtocol]]:
+    def _load_models(cls) -> Mapping[str, type[Any]]:
         from privacypark.vendors.privatepgm import AIMModel, MSTModel
 
         return {"aim": AIMModel, "mst": MSTModel}
@@ -269,10 +268,11 @@ class TableDiffusionActor(AbstractActor):
     MODEL_PARAMS: ClassVar[dict[str, Any]] = {"mlflow_logging": False, "epoch_target": 100}
 
     @classmethod
-    def _load_models(cls) -> dict[str, type[ModelProtocol]]:
-        tablediffusion_path = os.path.dirname(__import__("tablediffusion").__file__)
-        if tablediffusion_path not in sys.path:
-            sys.path.insert(0, tablediffusion_path)
+    def _load_models(cls) -> Mapping[str, type[Any]]:
+        tablediffusion_file = __import__("tablediffusion").__file__
+        if tablediffusion_file is None:
+            raise ImportError("tablediffusion package has no __file__ attribute")
+        sys.path.insert(0, str(Path(tablediffusion_file).parent))
 
         import tablediffusion.models
 
@@ -353,7 +353,7 @@ class TableDiffusionActor(AbstractActor):
 
     def generate_data(self, model: ModelProtocol, count: int) -> pd.DataFrame:
         self._log_info("Generating %d samples with TableDiffusion", count)
-        sampled_data = model.sample(n=count)
+        sampled_data = model.sample(n=count)  # pyrefly: ignore[missing-argument]  # TableDiffusion uses `n=`, not `count=`
 
         if isinstance(sampled_data, np.ndarray):
             sampled_data = pd.DataFrame(sampled_data, columns=self._columns)
@@ -368,7 +368,7 @@ class TabPFNActor(AbstractActor):
     """A generator actor for TabPFN and tabpfn-extensions."""
 
     @classmethod
-    def _load_models(cls) -> dict[str, type[ModelProtocol]]:
+    def _load_models(cls) -> Mapping[str, type[Any]]:
         from tabpfn_extensions.unsupervised import TabPFNUnsupervisedModel
 
         return {"tabpfn_unsupervised": TabPFNUnsupervisedModel}
@@ -400,7 +400,7 @@ class TabPFNActor(AbstractActor):
         clf = TabPFNClassifier(device=device, ignore_pretraining_limits=False)
         reg = TabPFNRegressor(device=device, ignore_pretraining_limits=False)
         model_cls = self._get_model_cls(self._model_name)
-        return model_cls(tabpfn_clf=clf, tabpfn_reg=reg, **kwargs)
+        return model_cls(tabpfn_clf=clf, tabpfn_reg=reg, **kwargs)  # type: ignore[call-arg]
 
     def fit_model(self, data: pd.DataFrame) -> ModelProtocol:
         import torch

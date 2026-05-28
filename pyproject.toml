@@ -211,7 +211,7 @@ line-length = 120
 
 [tool.ruff]
 line-length = 120
-target-version = "py314"
+target-version = "py310"
 src = ["privacypark", "tests"]
 exclude = ["privacypark/vendors/"]
 
@@ -232,6 +232,10 @@ ignore = [
     "EM102",
     "T201",
     "TRY003",
+    "ANN",   # type annotations optional
+    "PLC0415",  # lazy imports are intentional
+    "TC001", "TC002", "TC003",
+    "C901", "PLR0912", "PLR0915",  # no complexity checks
 ]
 extend-select = [
     "B",    # flake8-bugbear
@@ -295,9 +299,16 @@ project-excludes = [
     "privacypark/vendors",
 ]
 site-package-path = [
-    ".pixi/envs/env-tests/lib/python3.10/site-packages",
-    ".pixi/envs/env-*/lib/python3.10/site-packages",
-
+    # Primary: 3.14 test env (matches python-interpreter below).
+    ".pixi/envs/env-tests/lib/python3.14/site-packages",
+    # Per-env vendor deps — pyrefly does not expand globs, so list explicitly.
+    ".pixi/envs/env-sdv/lib/python3.14/site-packages",
+    ".pixi/envs/env-ctabgan/lib/python3.10/site-packages",
+    ".pixi/envs/env-synthcity/lib/python3.10/site-packages",
+    ".pixi/envs/env-dpart/lib/python3.10/site-packages",
+    ".pixi/envs/env-tabpfn/lib/python3.10/site-packages",
+    ".pixi/envs/env-privatepgm/lib/python3.10/site-packages",
+    ".pixi/envs/env-tablediffusion/lib/python3.10/site-packages",
 ]
 python-version = "3.14"
 python-interpreter = ".pixi/envs/env-tests/bin/python"

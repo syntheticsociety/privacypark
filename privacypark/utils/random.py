@@ -1,6 +1,6 @@
 """Random utilities for privacypark."""
 
-RANDOM_SEED = 1234  # Global random seed for reproducibility
+RANDOM_SEED: int | None = 1234  # Global random seed for reproducibility
 
 
 def seed_random(seed: int | None) -> None:
