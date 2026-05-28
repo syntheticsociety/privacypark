@@ -343,4 +343,4 @@ class GeneratorFlow(AbstractModule):
         failures = [result for result in results if isinstance(result, Exception)]
         if failures:
             msg = f"{len(failures)}/{len(tasks)} generator(s) failed"
-            raise ExceptionGroup(msg, failures)
+            raise ExceptionGroup(msg, failures)  # noqa: F821  # orchestration only, runs on 3.14

@@ -110,7 +110,7 @@ class ResourcePool:
             return None
         remaining = deadline - loop.time()
         if remaining <= 0:
-            raise TimeoutError("Timed out waiting for resources")  # noqa: TRY003
+            raise TimeoutError("Timed out waiting for resources")
         return remaining
 
     def _find_cpu_slots(self, count: int) -> tuple[int, ...] | None:
@@ -176,7 +176,7 @@ class ResourcePool:
         *,
         num_gpus: float = 0.0,
         num_cpus: float = 1.0,
-        timeout: float | None = None,  # noqa: ASYNC109
+        timeout: float | None = None,
         job_id: str | None = None,
     ) -> AsyncIterator[int | None]:
         """Yield the physical GPU id assigned to the caller, or ``None`` for CPU-only."""
@@ -186,15 +186,15 @@ class ResourcePool:
         owner = job_id or self._next_owner()
 
         if needs_gpu and not self._gpus:
-            raise RuntimeError(  # noqa: TRY003
+            raise RuntimeError(
                 f"Generator requires {num_gpus} GPU(s) but the pool has none. Set 'num_gpus' in workflow settings."
             )
         if needs_gpu and gpu_need > max(gpu.capacity for gpu in self._gpus) + _EPSILON:
-            raise RuntimeError(  # noqa: TRY003
+            raise RuntimeError(
                 f"Generator requires {num_gpus} GPU(s) but no single GPU can satisfy that; requests must fit one device."
             )
         if cpu_slots_needed > self._cpu_capacity:
-            raise RuntimeError(  # noqa: TRY003
+            raise RuntimeError(
                 f"Generator requires {cpu_slots_needed} CPU slot(s) but the pool has only {self._cpu_capacity}."
             )
 

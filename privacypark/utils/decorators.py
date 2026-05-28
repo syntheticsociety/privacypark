@@ -8,7 +8,7 @@ import string
 
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, Concatenate, ParamSpec, TypedDict, TypeVar, overload
+from typing import Any, ParamSpec, TypedDict, TypeVar, overload
 
 import pandas as pd
 
@@ -29,14 +29,14 @@ class DeterministicParams(TypedDict):
 
 
 @overload
-def deterministic(fn: Callable[P, T]) -> Callable[Concatenate[DeterministicParams, P], T]: ...
+def deterministic(fn: Callable[P, T]) -> Callable[..., T]: ...
 
 
 @overload
-def deterministic(fn: Callable[P, Awaitable[T]]) -> Callable[Concatenate[DeterministicParams, P], Awaitable[T]]: ...
+def deterministic(fn: Callable[P, Awaitable[T]]) -> Callable[..., Awaitable[T]]: ...
 
 
-def deterministic(fn: Callable[P, T | Awaitable[T]]) -> Callable[Concatenate[DeterministicParams, P], T | Awaitable[T]]:
+def deterministic(fn: Callable[P, T | Awaitable[T]]) -> Callable[..., T | Awaitable[T]]:
     """Decorator to ensure deterministic behavior by seeding random number generators before function execution."""
 
     def reset_seed(_random_seed: int | None = None, _random_seed_offset: int | None = None):
@@ -59,7 +59,7 @@ def deterministic(fn: Callable[P, T | Awaitable[T]]) -> Callable[Concatenate[Det
         *args: Any, _random_seed: int | None = None, _random_seed_offset: int | None = None, **kwargs: Any
     ):
         reset_seed(_random_seed, _random_seed_offset)
-        return await fn(*args, **kwargs)  # type: ignore
+        return await fn(*args, **kwargs)  # type: ignore[misc]
 
     sig = inspect.signature(fn)
     params = list(sig.parameters.values())
@@ -67,7 +67,7 @@ def deterministic(fn: Callable[P, T | Awaitable[T]]) -> Callable[Concatenate[Det
         params.append(inspect.Parameter("_random_seed", inspect.Parameter.KEYWORD_ONLY, default=None))
     if "_random_seed_offset" not in sig.parameters:
         params.append(inspect.Parameter("_random_seed_offset", inspect.Parameter.KEYWORD_ONLY, default=0))
-    fn.__signature__ = sig.replace(parameters=params)
+    fn.__signature__ = sig.replace(parameters=params)  # type: ignore[attr-defined]
 
     if inspect.iscoroutinefunction(fn):
         return decorated_async
@@ -239,17 +239,16 @@ def checkpoint(
                 return None
             return CheckpointManager.load(checkpoint_path, file_format)
 
-        # Otherwise run the function
-        result = await fn(*args, **kwargs)
+        # Otherwise run the function (guarded by is_coroutine check at return site)
+        result = await fn(*args, **kwargs)  # type: ignore[misc]
 
         # Save checkpoint or result
         checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
         if checkpoint_path.suffix == ".chk":
             checkpoint_path.touch()
             return None
-        else:
-            CheckpointManager.save(result, checkpoint_path, file_format)
-            return None if no_reload else result
+        CheckpointManager.save(result, checkpoint_path, file_format)
+        return None if no_reload else result
 
     def sync_wrapper(*args, **kwargs):
         # Get checkpoint path

@@ -52,7 +52,7 @@ class TestPrivatePGMActor(AbstractActorTest):
         self.assert_structure_preserved(data, generated_data)
 
     @pytest.mark.parametrize("count", [10, 100, 500])
-    def test_custom_count_generation(self, actor, data_two_categorical, count: int) -> None:
+    def test_custom_count_generation(self, actor, data_two_categorical, count: int) -> None:  # pyrefly: ignore[bad-override-param-name]
         """Test generation with custom row counts using categorical data."""
         generated_data = self._get_generated_data(actor, data_two_categorical, count=count)
         self.assert_valid_generation(generated_data, count, data_two_categorical.columns.tolist())

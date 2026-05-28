@@ -6,8 +6,10 @@ import logging
 import re
 import threading
 
+from typing import ClassVar
+
 from textual.app import App
-from textual.binding import Binding
+from textual.binding import Binding, BindingType
 from textual.containers import VerticalScroll
 from textual.events import Print
 from textual.widgets import DataTable, Footer, Header, RichLog, Static, TabbedContent, TabPane, Tree
@@ -37,8 +39,8 @@ log = logging.getLogger(__name__)
 class ModuleProgress(Static):
     """Right panel widget that displays all modules and their progress."""
 
-    STATUS_STYLES = {"inprogress": "bold", "complete": "bold green", "failed": "bold red"}
-    tree: Tree = Tree("Modules")
+    STATUS_STYLES: ClassVar[dict[str, str]] = {"inprogress": "bold", "complete": "bold green", "failed": "bold red"}
+    tree: Tree = Tree("Modules")  # pyrefly: ignore[bad-override]  # shadows Static.tree property by design
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -126,7 +128,7 @@ class TextualUI(App):
     """
 
     TITLE = "🦕 PrivacyPark 🦖"
-    BINDINGS = [
+    BINDINGS: ClassVar[list[BindingType]] = [
         Binding("q", "quit", "Quit"),
         Binding("ctrl+c", "quit", "Quit"),
     ]

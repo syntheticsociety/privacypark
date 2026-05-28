@@ -23,7 +23,7 @@ from privacypark.generators.preprocessing import (
     transform_data,
 )
 
-from .factories import DataFrameFactory, DomainConfigFactory
+from tests.generators.preprocessing.factories import DataFrameFactory, DomainConfigFactory
 
 
 # ---- Helper Functions ----

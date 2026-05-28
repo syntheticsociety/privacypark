@@ -3,7 +3,6 @@
 import asyncio
 import importlib
 import logging
-import typing
 
 from datetime import datetime
 from pathlib import Path
@@ -13,10 +12,7 @@ from rich.logging import RichHandler
 from privacypark import utils
 from privacypark.datatypes import WorkflowConfig
 from privacypark.ui.runtime import RuntimeMonitor
-
-
-if typing.TYPE_CHECKING:
-    from privacypark.ui.textual import TextualUI
+from privacypark.ui.textual import TextualUI
 
 
 # Configure logging

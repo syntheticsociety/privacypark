@@ -31,7 +31,7 @@ def test_model_not_found_error() -> None:
 
 
 @pytest.mark.parametrize(
-    "provider,available,expected",
+    ("provider", "available", "expected"),
     [
         ("test_provider", None, "Provider not found: test_provider"),
         (
@@ -48,7 +48,7 @@ def test_provider_not_found_error(provider: str, available: list[str] | None, ex
 
 
 @pytest.mark.parametrize(
-    "exception_class,message",
+    ("exception_class", "message"),
     [
         (ConfigurationError, "Invalid configuration"),
         (DatasetError, "Dataset error"),

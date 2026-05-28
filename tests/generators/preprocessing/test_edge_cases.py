@@ -14,7 +14,7 @@ from privacypark.generators.preprocessing import (
     transform_data,
 )
 
-from .factories import DataFrameFactory, DomainConfigFactory
+from tests.generators.preprocessing.factories import DataFrameFactory, DomainConfigFactory
 
 
 class TestEdgeCases:
@@ -59,7 +59,7 @@ class TestEdgeCases:
                 }
 
             config = DomainConfigFactory.create(features)
-            transformed_df, processor = transform_data(test_data, config, "OneHotEncoder", "minmax")
+            _, _ = transform_data(test_data, config, "OneHotEncoder", "minmax")
 
     def test_unfitted_processors(self) -> None:
         """Test error handling when using processors before fitting."""
@@ -94,7 +94,7 @@ class TestEdgeCases:
             transform_data(test_data, config, "OneHotEncoder", "minmax")
 
 
-def create_mock_processor(mocker: Mock, transform_result: pd.DataFrame = None) -> Mock:
+def create_mock_processor(mocker: Mock, transform_result: pd.DataFrame | None = None) -> Mock:
     """Create a mock processor for testing purposes."""
     result = transform_result if transform_result is not None else pd.DataFrame({"transformed": [1, 2, 3, 4]})
     mock = Mock()
@@ -115,7 +115,7 @@ class TestIntegrationWithMocks:
         config = DomainConfigFactory.mixed()
         test_data = DataFrameFactory.mixed()
 
-        result_df, processor = transform_data(test_data, config, "OneHotEncoder", "minmax")
+        _, processor = transform_data(test_data, config, "OneHotEncoder", "minmax")
 
         mock_processor.fit_transform.assert_called_once()
         assert processor is mock_processor

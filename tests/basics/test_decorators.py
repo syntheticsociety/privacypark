@@ -4,6 +4,7 @@ import asyncio
 import json
 import pickle
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
@@ -30,7 +31,7 @@ class TestFormatPathWithParams:
     """Test the _format_path_with_params function."""
 
     @pytest.fixture
-    def test_method(self) -> callable:
+    def test_method(self) -> Callable:
         """Create a test method for parameter binding."""
 
         def method(self: Any, arg1: str, arg2: str, kwarg1: str | None = None, kwarg2: str | None = None) -> None:
@@ -38,13 +39,13 @@ class TestFormatPathWithParams:
 
         return method
 
-    def test_positional_args(self, test_method: callable) -> None:
+    def test_positional_args(self, test_method: Callable) -> None:
         """Test formatting with positional arguments."""
         instance = Mock()
         result = _format_path_with_params(test_method, instance, ["value1", "value2"], {}, "{arg1}/{arg2}.txt")
         assert result == "value1/value2.txt"
 
-    def test_kwargs_only(self, test_method: callable) -> None:
+    def test_kwargs_only(self, test_method: Callable) -> None:
         """Test formatting with keyword arguments."""
         instance = Mock()
         result = _format_path_with_params(
@@ -56,7 +57,7 @@ class TestFormatPathWithParams:
         )
         assert result == "key1/key2.txt"
 
-    def test_mixed_args_kwargs(self, test_method: callable) -> None:
+    def test_mixed_args_kwargs(self, test_method: Callable) -> None:
         """Test formatting with mixed positional and keyword arguments."""
         instance = Mock()
         result = _format_path_with_params(
@@ -64,7 +65,7 @@ class TestFormatPathWithParams:
         )
         assert result == "value1/key2.txt"
 
-    def test_missing_parameter_raises_error(self, test_method: callable) -> None:
+    def test_missing_parameter_raises_error(self, test_method: Callable) -> None:
         """Test that missing parameters raise ValueError."""
         instance = Mock()
         with pytest.raises(ValueError, match="Missing parameter in path template"):

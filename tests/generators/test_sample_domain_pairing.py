@@ -2,7 +2,7 @@
 
 import asyncio
 
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
@@ -10,10 +10,6 @@ from privacypark.datatypes.workflow import Dataset, GenerationModule, Generator,
 from privacypark.generators.flow import GeneratorFlow, MissingDomainError
 from privacypark.modules.generation import DatasetDomainCountError
 from privacypark.modules.generation import GenerationModule as GenerationModuleRunner
-
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 def _make_dataset(tmp_path: Path) -> tuple[Dataset, Path]:
@@ -118,7 +114,7 @@ async def test_run_isolates_generator_failures(tmp_path: Path) -> None:
 
     flow.run_each = fake_run_each
 
-    with pytest.raises(ExceptionGroup) as excinfo:
+    with pytest.raises(ExceptionGroup) as excinfo:  # noqa: F821  # tests run on 3.14
         await flow.run()
 
     assert completed == ["ok"]  # sibling ran to completion despite the sibling failure

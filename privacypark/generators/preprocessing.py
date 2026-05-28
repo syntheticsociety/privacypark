@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import logging
+import sys
 
 
-try:
+if sys.version_info >= (3, 11):
     from enum import StrEnum
-except ImportError:  # Python 3.10
+else:  # Python 3.10
     from enum import Enum
 
     class StrEnum(str, Enum):
@@ -48,7 +49,7 @@ def ensure_numpy_dtypes(df: pd.DataFrame) -> pd.DataFrame:
     for col in df.columns:
         if pd.api.types.is_extension_array_dtype(df[col].dtype):
             # Convert pandas extension dtypes (Float64Dtype, Int64Dtype, etc.) to numpy dtypes
-            df[col] = df[col].astype(df[col].dtype.numpy_dtype)
+            df[col] = df[col].astype(df[col].dtype.numpy_dtype)  # type: ignore[union-attr]
         elif df[col].dtype == object:
             # Convert object dtype (strings) to categorical integer codes
             # This is needed for libraries like TabPFN that can't handle string columns
@@ -129,6 +130,9 @@ def make_preprocessor_from_domain_config(
             transformers.append((Prefixes.PASSTHROUGH_EXTRA.value, "passthrough", continuous_cols))
 
     if ordinal_cols:
+        if domain_conf.features_categories is None:
+            msg = "Ordinal features require features_categories to be set in the domain config"
+            raise ValueError(msg)
         ordinal_categories = [domain_conf.features_categories[col] for col in ordinal_cols]
 
         transformers.append(
@@ -327,7 +331,7 @@ def get_bounds_from_preprocessor(
     data: pd.DataFrame, preprocessor: ColumnTransformer
 ) -> dict[str, dict[str, float | list]]:
     """Extract DP bounds for dpart from a fitted ColumnTransformer."""
-    bounds = {}
+    bounds: dict[str, dict[str, float | list]] = {}
     MIN_RANGE = 1e-8
 
     for name, transformer, feature_names in preprocessor.transformers_:
@@ -371,7 +375,8 @@ def get_bounds_from_preprocessor(
             case _:
                 # Unknown transformer - try to infer from output data
                 log.warning("Unknown transformer type %s, inferring bounds from data", type(transformer))
-                output_data = preprocessor.transform(data)[:, slice_obj]
+                transformed = np.asarray(preprocessor.transform(data))
+                output_data = transformed[:, slice_obj]
 
                 for i, col in enumerate(output_cols):
                     col_min, col_max = np.nanmin(output_data[:, i]), np.nanmax(output_data[:, i])
