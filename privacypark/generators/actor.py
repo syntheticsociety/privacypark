@@ -333,7 +333,7 @@ class TableDiffusionActor(AbstractActor):
         if "discrete_columns" in fit_params and not discrete_cols:
             self._log_info("No discrete columns detected. Adding dummy categorical column for TableDiffusion.")
             data = data.copy()
-            data["_tablediffusion_dummy_"] = 0
+            data["_tablediffusion_dummy_"] = "a"
             discrete_cols = ["_tablediffusion_dummy_"]
             self._added_dummy = True
 
