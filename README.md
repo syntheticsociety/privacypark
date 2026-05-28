@@ -240,7 +240,12 @@ PrivacyPark follows a subprocess-based architecture:
       ```
       and follow the instructions. You'll be prompted to copy the access token from HuggingFace.
 
-  4. You should now be able to run TabPFN!
+  4. (Optional) Download the TabPFN models for offline use:
+      ```bash
+      pixi run download-tabpfn-models
+      ```
+
+  5. You should now be able to run TabPFN!
 
 
 ## Contributing
