@@ -5,8 +5,8 @@ from pathlib import Path
 from privacypark.datatypes import WorkflowConfig
 from privacypark.generators import GeneratorFlow
 from privacypark.modules.base.module import AbstractModule
-from privacypark.utils import load_df
-from privacypark.utils.decorators import checkpoint, deterministic
+from privacypark.utils import load_df, make_rng
+from privacypark.utils.decorators import checkpoint
 
 
 log = logging.getLogger(__name__)
@@ -58,10 +58,12 @@ class GenerationModule(AbstractModule):
         self.output_path.mkdir(parents=True, exist_ok=True)
 
     @checkpoint(relative_path="rep={repetition}/.symlinks.chk")
-    @deterministic
     async def create_samples(self, repetition: int) -> None:
         output_dir = self.output_path / f"rep={repetition}"
         output_dir.mkdir(parents=True, exist_ok=True)
+
+        # Local RNG keeps concurrent reps independent of the process-global numpy seed.
+        rng = make_rng(offset=repetition)
 
         # Pair each dataset with its domain and key both files by the dataset stem so the
         # association is carried in the filenames ("foo.sample.csv" <-> "foo.sample.csv.json").
@@ -75,7 +77,7 @@ class GenerationModule(AbstractModule):
                 dataset = load_df(dataset_path)
                 if self.sample_count > len(dataset):
                     raise InsufficientRecordsError(dataset_path, len(dataset), self.sample_count)
-                sample = dataset.sample(n=self.sample_count, replace=False)
+                sample = dataset.sample(n=self.sample_count, replace=False, random_state=rng)
                 sample.to_csv(sample_path, index=False)
             log.info("Created %s", sample_path)
 
@@ -87,7 +89,7 @@ class GenerationModule(AbstractModule):
     async def run(self) -> None:
         # 1. Prepare the samples
         self.logger.info("Creating samples of the input dataset")
-        futures = [self.create_samples(repetition=i, _random_seed_offset=i) for i in range(self.reps)]
+        futures = [self.create_samples(repetition=i) for i in range(self.reps)]
         await self._collect_futures_with_progress(futures, "preparation")
 
         # 2. Generate a synthetic dataset for each repetition, model, etc.

@@ -8,7 +8,7 @@ import string
 
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, ParamSpec, TypedDict, TypeVar, overload
+from typing import Any, ParamSpec, TypedDict, TypeVar
 
 import pandas as pd
 
@@ -28,16 +28,14 @@ class DeterministicParams(TypedDict):
     _random_seed_offset: int | None
 
 
-@overload
-def deterministic(fn: Callable[P, T]) -> Callable[..., T]: ...
-
-
-@overload
-def deterministic(fn: Callable[P, Awaitable[T]]) -> Callable[..., Awaitable[T]]: ...
-
-
-def deterministic(fn: Callable[P, T | Awaitable[T]]) -> Callable[..., T | Awaitable[T]]:
-    """Decorator to ensure deterministic behavior by seeding random number generators before function execution."""
+def deterministic(fn: Callable[P, T]) -> Callable[..., T]:
+    if inspect.iscoroutinefunction(fn):
+        msg = (
+            f"@deterministic cannot wrap async function {fn.__qualname__!r}: process-global "
+            "seeding is unsafe across `await` boundaries. Use privacypark.utils.make_rng "
+            "and pass it explicitly (e.g. pandas `random_state=`, numpy Generator) instead."
+        )
+        raise TypeError(msg)
 
     def reset_seed(_random_seed: int | None = None, _random_seed_offset: int | None = None):
         if _random_seed is None:
@@ -54,13 +52,6 @@ def deterministic(fn: Callable[P, T | Awaitable[T]]) -> Callable[..., T | Awaita
         reset_seed(_random_seed, _random_seed_offset)
         return fn(*args, **kwargs)
 
-    @functools.wraps(fn)
-    async def decorated_async(
-        *args: Any, _random_seed: int | None = None, _random_seed_offset: int | None = None, **kwargs: Any
-    ):
-        reset_seed(_random_seed, _random_seed_offset)
-        return await fn(*args, **kwargs)  # type: ignore[misc]
-
     sig = inspect.signature(fn)
     params = list(sig.parameters.values())
     if "_random_seed" not in sig.parameters:
@@ -69,8 +60,6 @@ def deterministic(fn: Callable[P, T | Awaitable[T]]) -> Callable[..., T | Awaita
         params.append(inspect.Parameter("_random_seed_offset", inspect.Parameter.KEYWORD_ONLY, default=0))
     fn.__signature__ = sig.replace(parameters=params)  # type: ignore[attr-defined]
 
-    if inspect.iscoroutinefunction(fn):
-        return decorated_async
     return decorated
 
 

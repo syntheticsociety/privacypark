@@ -98,8 +98,8 @@ async def test_run_isolates_generator_failures(tmp_path: Path) -> None:
     cfg = WorkflowConfig(
         modules=Modules(generation=GenerationModule(output_path=str(tmp_path / "out"), reps=1)),
         generators={
-            "boom": Generator(model="mod:Cls", name="boom"),
-            "ok": Generator(model="mod:Cls", name="ok"),
+            "boom": Generator(model="builtin:head", name="boom"),
+            "ok": Generator(model="builtin:head", name="ok"),
         },
     )
     flow = GeneratorFlow("module.generation", cfg, ui=None)

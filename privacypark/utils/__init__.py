@@ -5,7 +5,7 @@ from pathlib import Path
 import pandas as pd
 
 from .decorators import CheckpointManager, checkpoint, collect_all, deterministic
-from .random import RANDOM_SEED, seed_random
+from .random import RANDOM_SEED, make_rng, seed_random
 
 
 __all__ = [
@@ -16,6 +16,7 @@ __all__ = [
     "deterministic",
     "load_df",
     "load_int",
+    "make_rng",
     "save_int",
     "seed_random",
 ]
