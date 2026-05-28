@@ -108,6 +108,7 @@ class StreamPipe:
             text = self._decode(bytes(self._buffer), final=True).rstrip()
             if text:
                 self._publish(text)
+                self._pending_cr_line = None
 
     async def stream(self, pipe: asyncio.StreamReader | None) -> list[str]:
         """Stream all output from the pipe.
