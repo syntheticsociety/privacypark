@@ -1,38 +1,36 @@
 """Progress tracking dataclasses for modules."""
 
 from dataclasses import dataclass
+from typing import ClassVar
 
 
 @dataclass
 class TaskProgress:
     """Task progress tracking."""
 
+    _ICONS: ClassVar[tuple[tuple[str, str, str], ...]] = (
+        ("success", "✓", "green"),
+        ("failure", "✗", "red"),
+        ("running", "⋯", "yellow"),
+    )
+
     success: int
     failure: int
     running: int
     total: int
 
-    def format_status(self) -> str:
-        """Format status string with colored icons."""
+    def format_status(self, *, rich: bool = True) -> str:
+        """Format status string with icons; `rich=True` wraps each count in Rich color markup."""
         parts = []
-        if self.success > 0:
-            parts.append(f"[green]✓{self.success}[/green]")
-        if self.failure > 0:
-            parts.append(f"[red]✗{self.failure}[/red]")
-        if self.running > 0:
-            parts.append(f"[yellow]⋯{self.running}[/yellow]")
+        for attr, icon, color in self._ICONS:
+            count = getattr(self, attr)
+            if count > 0:
+                parts.append(f"[{color}]{icon}{count}[/{color}]" if rich else f"{icon}{count}")
         return " ".join(parts)
 
     def format_status_plain(self) -> str:
-        """Format status string with plain text icons (no markup)."""
-        parts = []
-        if self.success > 0:
-            parts.append(f"✓{self.success}")
-        if self.failure > 0:
-            parts.append(f"✗{self.failure}")
-        if self.running > 0:
-            parts.append(f"⋯{self.running}")
-        return " ".join(parts)
+        """Plain-text status. Thin alias kept for callers that don't want to thread a kwarg."""
+        return self.format_status(rich=False)
 
     @property
     def is_complete(self) -> bool:
