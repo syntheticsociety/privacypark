@@ -24,11 +24,6 @@ def sample_random() -> tuple[float, float, float]:
     return random.random(), np.random.random(), torch.rand(1).item()  # noqa: NPY002
 
 
-@deterministic
-async def sample_random_async() -> tuple[float, float, float]:
-    return random.random(), np.random.random(), torch.rand(1).item()  # noqa: NPY002
-
-
 class TestDeterministic:
     def test_sync_deterministic(self) -> None:
         """Test deterministic behavior with sync functions."""
@@ -39,15 +34,12 @@ class TestDeterministic:
         result3 = sample_random(_random_seed=43)
         assert not np.allclose(result1, result3)
 
-    @pytest.mark.asyncio
-    async def test_async_deterministic(self) -> None:
-        """Test deterministic behavior with async functions."""
-        result1 = await sample_random_async(_random_seed=42)
-        result2 = await sample_random_async(_random_seed=42)
-        assert np.allclose(result1, result2)
-
-        result3 = await sample_random_async(_random_seed=43)
-        assert not np.allclose(result1, result3)
+    def test_rejects_async(self) -> None:
+        """`@deterministic` must refuse async functions to avoid races on global RNG state."""
+        with pytest.raises(TypeError, match="async"):
+            @deterministic
+            async def _bad() -> int:
+                return 0
 
     def test_seed_offset(self) -> None:
         """Test offset functionality produces equivalent results."""
