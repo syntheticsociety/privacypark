@@ -92,6 +92,12 @@ class ResourcePool:
         if any(gpu.reserved_by == owner for gpu in self._gpus):
             return
         candidates = [gpu for gpu in self._gpus if gpu.reserved_by is None]
+        # Always keep one device unreserved (when the pool has more than one) so fractional
+        # jobs can pack; otherwise multiple whole-GPU waiters reserve every device and
+        # 0.1-GPU jobs starve even though plenty of capacity remains.
+        max_reservations = max(1, len(self._gpus) - 1)
+        if len(self._gpus) - len(candidates) >= max_reservations:
+            return
         if candidates:
             # Reserve the device closest to empty so it frees up fastest.
             min(candidates, key=lambda gpu: gpu.committed).reserved_by = owner
