@@ -166,8 +166,8 @@ cuda = "12.9"
 [tool.pixi.feature.tabpfn.dependencies]
 pytorch = ">=2.1,<3"
 pytorch-gpu = ">=2.1,<3"
-tabpfn  = ">=7.0,<8"
-tabpfn-extensions = ">=0.4.1,<0.5"
+tabpfn  = ">=6.0,<7"
+tabpfn-extensions = "*"
 fastparquet = "*"  # parquet engine for the shared generator worker
 
 
