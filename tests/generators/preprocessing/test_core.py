@@ -79,7 +79,7 @@ def nominal_encoder(request: Any) -> str:
     return request.param
 
 
-@pytest.fixture(params=["minmax", "kbin"])
+@pytest.fixture(params=["minmax", "kbin", "passthrough"])
 def continuous_encoder(request: Any) -> str:
     """Fixture for continuous encoders."""
     return request.param
