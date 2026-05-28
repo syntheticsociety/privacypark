@@ -119,7 +119,7 @@ class SingleRunGenerator:
             str(self.rep),
         ]
 
-        if self.synth_count:
+        if self.synth_count is not None:
             command.extend(["--count", str(self.synth_count)])
 
         for flag, payload in (
@@ -295,8 +295,8 @@ class GeneratorFlow(AbstractModule):
         self.reps = module.reps
         self.synth_count = module.synth_count
         self.output_path = Path(module.output_path)  # Add after super().__init__
-        num_cpus = cfg.settings.num_cpus or max(1, os.cpu_count() or 1)
-        num_gpus = cfg.settings.num_gpus or 0
+        num_cpus = cfg.settings.num_cpus if cfg.settings.num_cpus is not None else max(1, os.cpu_count() or 1)
+        num_gpus = cfg.settings.num_gpus if cfg.settings.num_gpus is not None else 0
         monitor = ui.monitor if ui is not None else None
         self.resource_pool = ResourcePool(num_gpus=num_gpus, num_cpus=num_cpus, monitor=monitor)
 

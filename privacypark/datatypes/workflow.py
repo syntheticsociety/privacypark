@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from attrs import Factory, define, field
+from attrs.validators import ge, optional
 from cattrs import Converter
 
 
@@ -30,8 +31,8 @@ def _expand_glob(value: str | list[str | Path]) -> list[Path]:
 
 @define
 class Settings:
-    num_cpus: int | None = None
-    num_gpus: int | None = None
+    num_cpus: int | None = field(default=None, validator=optional(ge(0)))
+    num_gpus: int | None = field(default=None, validator=optional(ge(0)))
     seed: int | None = None
     modules: list[str] = Factory(list)
     log_dir: str | None = None
@@ -63,15 +64,15 @@ class Generator:
 class BaseModule:
     output_path: str
     reps: int
-    synth_count: int | None = None
+    synth_count: int | None = field(default=None, validator=optional(ge(0)))
 
 
 @define
 class GenerationModule:
     output_path: str = "./evaluation/"
     reps: int = 1
-    synth_count: int | None = None
-    sample_count: int | None = None
+    synth_count: int | None = field(default=None, validator=optional(ge(0)))
+    sample_count: int | None = field(default=None, validator=optional(ge(0)))
 
 
 @define
