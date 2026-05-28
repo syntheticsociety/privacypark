@@ -20,7 +20,7 @@ if typing.TYPE_CHECKING:
 class AbstractModule(ABC):
     """Base class for all privacypark modules."""
 
-    def __init__(self, name: str, cfg: WorkflowConfig, ui: UIType):
+    def __init__(self, name: str, cfg: WorkflowConfig, ui: "UIType"):
         self.name = name
         self.cfg = cfg
         self.ui = ui
