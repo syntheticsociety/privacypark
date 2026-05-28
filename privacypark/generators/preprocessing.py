@@ -125,6 +125,8 @@ def make_preprocessor_from_domain_config(
                     continuous_cols,
                 )
             )
+        elif continuous_encoder == "passthrough":
+            transformers.append((Prefixes.PASSTHROUGH_EXTRA.value, "passthrough", continuous_cols))
 
     if ordinal_cols:
         ordinal_categories = [domain_conf.features_categories[col] for col in ordinal_cols]

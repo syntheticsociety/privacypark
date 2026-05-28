@@ -4,4 +4,4 @@ from typing import Literal
 
 
 NominalEncoderType = Literal["passthrough", "OneHotEncoder", "OrdinalEncoder"]
-ContinuousEncoderType = Literal["minmax", "kbin"]
+ContinuousEncoderType = Literal["minmax", "kbin", "passthrough"]
