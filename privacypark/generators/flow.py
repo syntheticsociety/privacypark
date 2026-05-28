@@ -22,7 +22,7 @@ from privacypark.generators.preprocessing import get_bounds_from_preprocessor, i
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.modules.base.module import AbstractModule
 from privacypark.utils.decorators import checkpoint
-from privacypark.utils.pixi import pixi_command
+from privacypark.utils.pixi import pixi_command, validate_pixi_envs
 from privacypark.utils.resources import ResourcePool
 from privacypark.utils.stream_pipe import StreamPipe
 
@@ -334,6 +334,7 @@ class GeneratorFlow(AbstractModule):
         await self._collect_futures_with_progress(futures, generator_config.name)
 
     async def run(self) -> None:
+        validate_pixi_envs(GeneratorRegistry.iter_pixi_envs(self.cfg.generators.values()))
         tasks = [
             self.run_each(evolve(generator, name=generator_name))
             for generator_name, generator in self.cfg.generators.items()
