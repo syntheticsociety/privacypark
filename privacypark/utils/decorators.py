@@ -8,7 +8,7 @@ import string
 
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, ParamSpec, TypedDict, TypeVar
+from typing import Any, ClassVar, ParamSpec, TypedDict, TypeVar
 
 import pandas as pd
 
@@ -94,23 +94,21 @@ def _format_path_with_params(func, obj, args, kwargs, path_template):
 class CheckpointManager:
     """Handles checkpoint serialization and deserialization."""
 
+    _EXTENSION_FORMATS: ClassVar[dict[str, str]] = {
+        ".csv": "csv",
+        ".json": "json",
+        ".parquet": "parquet",
+        ".pq": "parquet",
+        ".pkl": "pickle",
+        ".pickle": "pickle",
+    }
+
     @staticmethod
     def detect_format(file_path: Path, file_format: str | None = None) -> str:
-        """Determine the format based on extension or specified format."""
+        """Determine the format based on extension or specified format. Defaults to pickle."""
         if file_format is not None:
             return file_format
-
-        match file_path.suffix.lower():
-            case ".csv":
-                return "csv"
-            case ".json":
-                return "json"
-            case ".parquet" | ".pq":
-                return "parquet"
-            case ".pkl" | ".pickle":
-                return "pickle"
-            case _:
-                return "pickle"  # Default to pickle
+        return CheckpointManager._EXTENSION_FORMATS.get(file_path.suffix.lower(), "pickle")
 
     @staticmethod
     def load(file_path: Path, file_format: str | None = None) -> Any:
