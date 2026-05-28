@@ -26,6 +26,7 @@ platforms = ["linux-64"]
 
 [tool.pixi.tasks]
 privacypark = {cmd = ["python", "-m", "privacypark"]}
+download-models = {depends-on = [{task = "download-tabpfn-models", environment = "env-tabpfn"}]}
 # Run the core test suite on CPU (env-tests-cpu); vendor tests skip without their deps.
 test-cpu = {depends-on = [{task = "pytest", environment = "env-tests-cpu"}]}
 test-vendors = {depends-on = [
@@ -169,6 +170,9 @@ pytorch-gpu = ">=2.1,<3"
 tabpfn  = ">=6.0,<7"
 tabpfn-extensions = "*"
 fastparquet = "*"  # parquet engine for the shared generator worker
+
+[tool.pixi.feature.tabpfn.tasks]
+download-tabpfn-models = "python scripts/download_tabpfn_models.py"
 
 
 # PPGM requirements
