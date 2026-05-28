@@ -38,7 +38,12 @@ async def run_modules(cfg: WorkflowConfig, ui: TextualUI | None = None) -> None:
             await mod.run(cfg, ui)
         except Exception:
             log.exception("Module %s failed", modpath)
+            if ui:
+                await ui.update_status(mod.__name__, "failed")
             raise
+        else:
+            if ui:
+                await ui.update_status(mod.__name__, "complete")
 
         log.info("Finished module %s", modpath)
 
