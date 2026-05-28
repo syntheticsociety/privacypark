@@ -1,14 +1,13 @@
 # PrivacyPark
 
-**PrivacyPark** is a Python framework for evaluating and comparing different privacy-preserving data generation techniques. It provides a flexible environment for running experiments with various synthetic data generators and privacy evaluation metrics.
+**PrivacyPark** is a Python framework for evaluating and comparing privacy-preserving synthetic data generators in isolated environments. It provides a flexible environment for running experiments with synthetic data generators and privacy evaluation metrics.
 
 ## Features
 
-- **Modular Architecture**: Core modules for workflow management, generators, and privacy evaluation
-- **Multiple Generators**: Support for various synthetic data generators in isolated environments
-- **Privacy Attacks**: Built-in membership inference and attribute inference attack modules
-- **Distributed Processing**: Ray-based parallel execution for scalable experiments across multiple CPUs/GPUs
-- **Extensible Framework**: Easy to add new generators, attacks, and evaluation metrics
+- **Workflow-Based Generation**: YAML workflows configure datasets, domains, repetitions, and generators
+- **Multiple Generators**: Support for several synthetic data generator families in isolated environments
+- **Subprocess Isolation**: Generator workers run through pixi-backed subprocesses, each with their own dependencies
+- **Resource Scheduling**: Async CPU/GPU resource scheduling with fractional GPU assignment
 
 ## Prerequisites
 
@@ -28,16 +27,17 @@ cd privacypark
 pixi install --frozen --all
 ```
 
-> [!NOTE]  
+> [!NOTE]
 > Pixi creates separate Python environments for packages with incompatible dependencies:
-> - default: For core packages, as well as for builtin and RAP-based generators
+> - default: For core packages, as well as builtin and RAP-based generators
+> - env-tests: For first-party tests
 > - env-sdv: For SDV-based generators
 > - env-synthcity: For SynthCity-based generators
 > - env-dpart: For DPart-based generators
 > - env-ctabgan: For CTAB-GAN+ with differential privacy
 > - env-privatepgm: For Private-PGM models
 > - env-tablediffusion: For TableDiffusion models
-> - env-tests: For running tests
+> - env-tabpfn: For TabPFN models
 
 ## Usage
 
@@ -60,7 +60,7 @@ example-workflow/
 ### Running a Workflow
 
 ```bash
-pixi run python -m privacypark -c example-workflow/workflow.yaml
+pixi run privacypark -c example-workflow/workflow.yaml
 ```
 
 ## Configuration
@@ -73,27 +73,47 @@ The `workflow.yaml` file is the main configuration file, structured as follows:
 settings:
   seed: 12345678
   modules:
-    - modules.evaluation
-    - modules.membership_inference
+    - modules.generation
 ```
 
 - `seed`: Random seed for reproducibility
-- `modules`: List of modules to run
+- `modules`: List of modules to run. The code currently supports `modules.generation`.
 
 ### Dataset
 
 ```yaml
 dataset:
   filename: ${workdir:}/data/df.csv
-  secret_attr: SECRET-ATTR
-  secret_val: 1
   domain: ${workdir:}/data/df-domain.json
 ```
 
 - `filename`: Path to the input dataset(s) (use wildcard (*) for multiple files)
-- `secret_attr`: Attribute containing sensitive information
-- `secret_val`: Value of the sensitive attribute to protect
-- `domain`: Path to the domain specification file(s) (if multiple input dataset, ensure the domains match the same order)
+- `domain`: Path to the domain specification file(s). For multiple input datasets, ensure the domains match the same order.
+
+### Domain
+
+Domain files describe the columns in each dataset:
+
+```json
+{
+  "features": {
+    "age": "continuous",
+    "education": "ordinal",
+    "occupation": "nominal"
+  },
+  "features_categories": {
+    "education": ["primary", "secondary", "university"]
+  },
+  "preprocessing": {
+    "missing_ordinal_categories": "ignore",
+    "missing_ordinal_categories_in_data": "error",
+    "continuous_binning": 32
+  }
+}
+```
+
+Feature types are `continuous`, `ordinal`, and `nominal`. `features_categories` is required for ordinal features
+when category ordering must be enforced.
 
 ### Generators
 
@@ -115,7 +135,7 @@ generators:
     model_params:
       epsilon: 0.1
 
-  # Differentially-private histograms with RAP
+  # Differentially-private RAP model
   rap-dp:
     model: rap:rapsoftmax
     fit_params:
@@ -143,8 +163,8 @@ generators:
 | synthcity | RTVAE | synthcity:rtvae | - |
 | synthcity | GReaT | synthcity:great | - |
 | synthcity | (any other model) | synthcity:<model> | - |
-| PrivatePGM | AIM | ppgm:aim | epsilon, delta (model_params) |
-| PrivatePGM | MST | ppgm:mst | epsilon, delta (model_params) |
+| PrivatePGM | AIM | privatepgm:aim | epsilon, delta (model_params) |
+| PrivatePGM | MST | privatepgm:mst | epsilon, delta (model_params) |
 | dpart | Independent | dpart:independent | - |
 | dpart | PrivBayes | dpart:privbayes | epsilon (model_params) |
 | dpart | DPSynthpop | dpart:dpsynthpop | epsilon (model_params) |
@@ -156,52 +176,64 @@ generators:
 
 ```yaml
 modules:
-  evaluation:
-    reps: 1  # number of repetitions
-    symlink_orig: false  # symlink vs. copy original data
-    orig_count: 1000  # samples from original dataset (null for all)
-    synth_count: 1000  # samples to generate
-    output_path: ${workdir:}/evaluation/
-  
-  membership_inference:
-    reps: 3  # number of attack repetitions 
-    target_size: 200  # size of the target dataset
-    synth_count: 1000  # samples to generate for the attack
-    output_path: ${workdir:}/mia/
-    classifier:
-      name: sklearn.ensemble.RandomForestClassifier
-      params:
-        n_estimators: 100
+  generation:
+    reps: 3  # number of independent repetitions
+    sample_count: null  # rows sampled from each input dataset; null means all rows
+    synth_count: 1000  # synthetic rows to generate per sample and generator
+    output_path: ${workdir:}/generation/
 ```
+
+### Output Layout
+
+For each repetition, `modules.generation` creates:
+
+```text
+generation/
+  rep=0/
+    df.sample.csv
+    df.sample.csv.json
+    model=<generator-name>/
+      df.sample.encoded.parquet
+      df.sample.synthetic.csv
+```
+
+Sample files are symlinked to the source dataset when `sample_count` is `null`; otherwise a CSV sample is written.
 
 ## Architecture
 
-PrivacyPark follows a modular architecture:
+PrivacyPark follows a subprocess-based architecture:
 
 - **Core**: Central framework for registry, workflow execution, and configuration
-- **Generators**: Synthetic data generators with standardized interfaces
-- **Modules**: Privacy attacks and evaluation metrics
+- **Generators**: Provider registry, preprocessing, worker command construction, and actor adapters
+- **Modules**: First-party workflow modules; currently `modules.generation`
 - **Datatypes**: Configuration and domain specifications
-- **Utils**: Common utilities for logging, randomization, etc.
+- **Utils**: Checkpointing, seeding, pixi command helpers, stream parsing, and resource scheduling
+- **UI**: Textual progress and runtime monitor
 
 ## Troubleshooting
 
-- **Supported OS and libraries:** PrivacyPark has been tested on macOS and GNU/Linux, with GPU support on GNU/Linux with CUDA. Some generators may not work on macOS.
-- **Environment compatibility:** All environments use Python 3.10 and Ray 2.41.0 for compatibility.
-- **CUDA Issues:** If you encounter CUDA errors, check the compatibility of PyTorch/TensorFlow with your CUDA version and test that the CUDA version is correctly installed. You can test CUDA with the following command:
+- **Supported OS and libraries:** PrivacyPark has been tested on macOS and GNU/Linux, with GPU support on GNU/Linux
+  with CUDA. Some generators may not work on macOS.
+- **Environment compatibility:** Core/default/test environments use Python 3.14. Most provider environments use
+  Python 3.10 because their dependencies are incompatible with each other.
+- **CUDA Issues:** If you encounter CUDA errors, check the compatibility of PyTorch/TensorFlow with your CUDA version
+  and test that the CUDA version is correctly installed. You can test CUDA with the following command:
   ```bash
   pixi run -e [ENVIRONMENT NAME] python -c "import torch; print(torch.cuda.is_available())"
   ```
-- **PyKeOps:** If you encounter compilation issues with PyKeOps using synthcity (including in the logs), ensure you have `nvidia-cuda-toolkit` installed and try running the following commands to compile PyKeOps kernels for all your CUDA devices:
+- **PyKeOps:** If you encounter compilation issues with PyKeOps using synthcity, ensure you have
+  `nvidia-cuda-toolkit` installed and try running the following commands to compile PyKeOps kernels for all your CUDA
+  devices:
   ```bash
   pixi synthcity-compile-pykeops
   pixi synthcity-test-pykeops
   ```
 
-- **TabPFN:** To run TabPFN, you first need to get access to the model through HuggingFace, as per original developers [instructions][https://github.com/PriorLabs/tabpfn]. You'll need a HuggingFace account. 
-  1. Accept the model's [license terms][https://huggingface.co/Prior-Labs/tabpfn_2_5].
-  2. Create an access token in your HuggingFace account, in read mode. 
-  3. In terminal, run 
+- **TabPFN:** To run TabPFN, you first need to get access to the model through HuggingFace, as per the original
+  developers' [instructions](https://github.com/PriorLabs/tabpfn). You'll need a HuggingFace account.
+  1. Accept the model's [license terms](https://huggingface.co/Prior-Labs/tabpfn_2_5).
+  2. Create an access token in your HuggingFace account, in read mode.
+  3. In terminal, run
       ```bash
       pixi global install huggingface_hub
       hf auth login
@@ -223,7 +255,8 @@ We welcome contributions to PrivacyPark! Please follow these steps:
 Before submitting, please ensure that tests are running, and add new tests to capture your changes.
 
 ```bash
-pixi run pytest
+pixi run test-cpu
+pixi run test-vendors
 ```
 
 ## License
@@ -232,5 +265,6 @@ PrivacyPark is released under GNU General Public License v3.0. See LICENSE for t
 
 ## Support
 
-- Check the [GitHub Issues](https://github.com/synthetic-society/privacypark/issues) for existing problems or report a new one
+- Check the [GitHub Issues](https://github.com/synthetic-society/privacypark/issues) for existing problems or report a
+  new one
 - Contact luc.rocher@oii.ox.ac.uk for assistance
