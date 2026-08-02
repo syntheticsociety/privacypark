@@ -19,6 +19,13 @@ from privacypark.ui.textual import TextualUI
 log = logging.getLogger(__name__)
 
 
+async def _update_status(ui: TextualUI, module: str, status: str) -> None:
+    if ui.running_loop is None:
+        raise RuntimeError("UI event loop is not running")
+    update = asyncio.run_coroutine_threadsafe(ui.update_status(module, status), ui.running_loop)
+    await asyncio.wrap_future(update)
+
+
 async def run_modules(cfg: WorkflowConfig, ui: TextualUI | None = None) -> None:
     """Run workflow modules."""
     seed = cfg.settings.seed
@@ -32,18 +39,21 @@ async def run_modules(cfg: WorkflowConfig, ui: TextualUI | None = None) -> None:
 
         mod = importlib.import_module(f".{modpath}", package="privacypark")
         if ui:
-            await ui.update_status(mod.__name__, "inprogress")
+            await _update_status(ui, mod.__name__, "inprogress")
 
         try:
             await mod.run(cfg, ui)
         except Exception:
             log.exception("Module %s failed", modpath)
             if ui:
-                await ui.update_status(mod.__name__, "failed")
+                try:
+                    await _update_status(ui, mod.__name__, "failed")
+                except RuntimeError:
+                    log.warning("Could not report failed status for %s to the UI", mod.__name__)
             raise
         else:
             if ui:
-                await ui.update_status(mod.__name__, "complete")
+                await _update_status(ui, mod.__name__, "complete")
 
         log.info("Finished module %s", modpath)
 
@@ -125,7 +135,10 @@ async def run_workflow(
 
     ui = TextualUI(callback, monitor=runtime_monitor)
     setup_logging(log_dir, textual=True, textual_verbose=verbose)
-    await ui.run_async()
+    try:
+        await ui.run_async()
+    finally:
+        await ui.wait_for_callback()
 
     # Surface a worker-thread failure so the process exits non-zero (already logged in the callback).
     if ui.callback_error is not None:

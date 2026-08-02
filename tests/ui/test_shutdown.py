@@ -36,8 +36,9 @@ async def test_terminate_process_is_noop_for_finished_child() -> None:
     assert process.returncode == returncode
 
 
-def test_shutdown_cancels_worker_thread() -> None:
-    """Shutdown cancels the worker-loop task and joins the daemon thread that hosts the modules."""
+@pytest.mark.asyncio
+async def test_shutdown_cancels_worker_thread() -> None:
+    """Shutdown cancels the callback and waits for its worker thread."""
     started = threading.Event()
     cancelled = threading.Event()
 
@@ -53,8 +54,27 @@ def test_shutdown_cancels_worker_thread() -> None:
     ui.call_callback_once()
     assert started.wait(timeout=5)
 
-    ui._shutdown_callback_thread(timeout=5)
+    await ui.wait_for_callback()
 
     assert ui.callback_thread is not None
     assert not ui.callback_thread.is_alive()
     assert cancelled.is_set()
+
+
+@pytest.mark.asyncio
+async def test_callback_state_is_set_before_thread_starts(mocker) -> None:
+    async def callback() -> None:
+        pass
+
+    ui = TextualUI(callback)
+    start = threading.Thread.start
+
+    def checked_start(thread) -> None:
+        assert ui.callback_loop is not None
+        assert ui.callback_task is not None
+        start(thread)
+
+    patched_start = mocker.patch.object(threading.Thread, "start", checked_start)
+    ui.call_callback_once()
+    mocker.stop(patched_start)
+    await ui.wait_for_callback()

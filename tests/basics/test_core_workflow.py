@@ -1,6 +1,8 @@
 """Tests for the core workflow module."""
 
-from unittest.mock import MagicMock
+import asyncio
+
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -16,31 +18,39 @@ from tests.mocks import MockUI, mock_run_failure, mock_run_success, mock_ui  # n
 @pytest.mark.asyncio
 async def test_run_modules_success(mocker: MockerFixture, workflow_config: WorkflowConfig, mock_ui: MockUI) -> None:
     """Test successful module execution."""
+    mock_ui.running_loop = asyncio.get_running_loop()
     mock_module = MagicMock()
     mock_module.__name__ = "privacypark.test.module"
     mock_module.run = mock_run_success
     mock_import = mocker.patch("importlib.import_module", return_value=mock_module)
+    thread_updates = mocker.spy(asyncio, "run_coroutine_threadsafe")
 
     await run_modules(workflow_config, mock_ui)
 
     mock_import.assert_called_once_with(".test.module", package="privacypark")
     assert len(mock_ui.status_updates) >= 1
     assert any(status == "inprogress" for _, status in mock_ui.status_updates)
+    assert any(status == "complete" for _, status in mock_ui.status_updates)
+    assert thread_updates.call_count >= 3
 
 
 @pytest.mark.asyncio
 async def test_run_modules_failure(mocker: MockerFixture, workflow_config: WorkflowConfig, mock_ui: MockUI) -> None:
     """A failing module re-raises so callers can detect the failure (non-zero exit)."""
+    mock_ui.running_loop = asyncio.get_running_loop()
     mock_module = MagicMock()
     mock_module.__name__ = "privacypark.test.module"
     mock_module.run = mock_run_failure
     mock_import = mocker.patch("importlib.import_module", return_value=mock_module)
+    thread_updates = mocker.spy(asyncio, "run_coroutine_threadsafe")
 
     with pytest.raises(ValueError, match="Mock failure"):
         await run_modules(workflow_config, mock_ui)
 
     mock_import.assert_called_once_with(".test.module", package="privacypark")
     assert any(status == "inprogress" for _, status in mock_ui.status_updates)
+    assert any(status == "failed" for _, status in mock_ui.status_updates)
+    assert thread_updates.call_count >= 3
 
 
 @pytest.mark.asyncio
@@ -57,12 +67,15 @@ async def test_run_workflow_no_ui(mocker: MockerFixture, workflow_config: Workfl
 @pytest.mark.asyncio
 async def test_run_workflow_with_ui(mocker: MockerFixture, workflow_config: WorkflowConfig, tmp_path) -> None:
     """Test workflow execution with UI."""
-    mock_ui_class = mocker.patch("privacypark.ui.textual.TextualUI", return_value=MockUI())
+    ui = MockUI()
+    ui.wait_for_callback = AsyncMock()
+    mock_ui_class = mocker.patch("privacypark.ui.textual.TextualUI", return_value=ui)
     config_path = tmp_path / "workflow.yaml"
 
     await run_workflow(workflow_config, config_path=config_path, no_rich_ui=False)
 
     mock_ui_class.assert_called_once()
+    ui.wait_for_callback.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -72,8 +85,11 @@ async def test_run_workflow_with_ui_surfaces_failure(
     """A failure recorded by the UI worker thread is re-raised so the process exits non-zero."""
     failing_ui = MockUI()
     failing_ui.callback_error = ValueError("boom")
+    failing_ui.wait_for_callback = AsyncMock()
     mocker.patch("privacypark.ui.textual.TextualUI", return_value=failing_ui)
     config_path = tmp_path / "workflow.yaml"
 
     with pytest.raises(ValueError, match="boom"):
         await run_workflow(workflow_config, config_path=config_path, no_rich_ui=False)
+
+    failing_ui.wait_for_callback.assert_awaited_once()

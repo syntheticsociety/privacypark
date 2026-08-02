@@ -175,7 +175,7 @@ class SingleRunGenerator:
         with TemporaryDirectory(prefix="privacypark-generator-") as temp_dir:
             input_path = Path(temp_dir) / "input.parquet"
             output_path = Path(temp_dir) / "output.parquet"
-            data.to_parquet(input_path, index=False)
+            await asyncio.to_thread(data.to_parquet, input_path, index=False)
 
             command = self._build_worker_command(input_path=input_path, output_path=output_path, bounds=bounds)
             env = os.environ.copy()
@@ -307,10 +307,15 @@ class SingleRunGenerator:
     async def run(self) -> pd.DataFrame:
         """Run the complete synthetic data generation pipeline."""
         domain = DomainConfig.from_json_string(self.domain_path.read_text())
-        sample_df = pd.read_csv(self.sample_df_path)
+        # Off-thread so many queued runs don't block the event loop (and cancellation) at startup
+        sample_df = await asyncio.to_thread(pd.read_csv, self.sample_df_path)
 
-        data, preprocessor = transform_data(
-            sample_df, domain, self.provider_config.nominal_encoder, self.provider_config.continuous_encoder
+        data, preprocessor = await asyncio.to_thread(
+            transform_data,
+            sample_df,
+            domain,
+            self.provider_config.nominal_encoder,
+            self.provider_config.continuous_encoder,
         )
         encoded_data = await self.generate_encoded_data(data, preprocessor)
         result, failed_columns = _restore_source_dtypes(
