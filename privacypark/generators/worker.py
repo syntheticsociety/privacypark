@@ -24,8 +24,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--input", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--count", type=int, default=None)
-    parser.add_argument("--seed", required=True, type=int)
-    parser.add_argument("--seed-offset", type=int, default=0)
+    parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--strict", action="store_true", help="Enable deterministic torch/cuDNN kernels")
     parser.add_argument("--model-params")
     parser.add_argument("--fit-params")
     parser.add_argument("--gen-params")
@@ -40,7 +40,8 @@ def main() -> None:
     actor_class = getattr(actor_module, provider_config.actor_class_name)
 
     utils.random.RANDOM_SEED = args.seed
-    seed_random(args.seed + args.seed_offset)
+    utils.random.STRICT_DETERMINISM = args.strict
+    seed_random(args.seed, strict=args.strict)
 
     input_df = pd.read_parquet(args.input)
     input_df = ensure_numpy_dtypes(input_df, encode_categorical=provider_config.actor_class_name == "TabPFNActor")
@@ -61,7 +62,6 @@ def main() -> None:
         input_df,
         count=args.count,
         _random_seed=args.seed,
-        _random_seed_offset=args.seed_offset,
     )
     synth_df.to_parquet(args.output, index=False)
 

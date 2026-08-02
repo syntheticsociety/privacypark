@@ -238,6 +238,15 @@ class RAPActor(AbstractActor):
 
         return {"rap": RAPModel, "rapsoftmax": RAPSoftmaxModel}
 
+    def get_model_instance(self, **kwargs: dict) -> ModelProtocol:
+        from privacypark import utils
+
+        model = super().get_model_instance(**kwargs)
+        # RAPBase hardcodes 0 as seed, which makes every repetition identical regardless of the workflow seed
+        if utils.random.RANDOM_SEED is not None:
+            model.seed = utils.random.RANDOM_SEED  # type: ignore[attr-defined]
+        return model
+
     def generate_data(self, model: ModelProtocol, count: int) -> pd.DataFrame:
         self._log_debug("Generating %d samples with parameters %s", count, self._gen_params)
         return model.generate(count, **self._gen_params)
@@ -470,7 +479,8 @@ class TabPFNActor(AbstractActor):
             len(remain_cols),
         )
 
-        model.set_categorical_features(cat_cols)
+        # tabpfn_extensions expects a list of positional column indices. We sort them for reproducibility:
+        model.set_categorical_features(sorted(data.columns.get_loc(col) for col in cat_cols))
         model.fit(torch.tensor(data.to_numpy(), dtype=torch.float32))
         self._columns = data.columns
         return model
