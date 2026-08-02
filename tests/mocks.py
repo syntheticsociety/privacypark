@@ -30,6 +30,9 @@ class MockUI:
     async def run_async(self) -> None:
         pass
 
+    async def wait_for_callback(self) -> None:
+        pass
+
 
 class MockModuleSimple(AbstractModule):
     """Simple mock implementation of AbstractModule for basic testing."""

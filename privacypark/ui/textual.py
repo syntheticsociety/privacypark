@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import logging
+import os
 import re
 import threading
 
@@ -128,6 +129,8 @@ class TextualUI(App):
     """
 
     TITLE = "🦕 PrivacyPark 🦖"
+    JOIN_TIMEOUT = 15.0
+    JOIN_GRACE = 15.0
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("q", "quit", "Quit"),
         Binding("ctrl+c", "quit", "Quit"),
@@ -145,7 +148,6 @@ class TextualUI(App):
         self.monitor = monitor
         self.callback_error: BaseException | None = None
         self._monitor_log_handler = None
-        self._task_update_lock = threading.Lock()
 
     def _cleanup_event_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         """Clean up and close an event loop properly."""
@@ -163,13 +165,13 @@ class TextualUI(App):
         if self.callback_called:
             return
         self.callback_called = True
+        loop = asyncio.new_event_loop()
+        task = loop.create_task(self.callback())
+        self.callback_loop = loop
+        self.callback_task = task
 
         def run_callback() -> None:
-            loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
-            self.callback_loop = loop
-            task = loop.create_task(self.callback())
-            self.callback_task = task
             try:
                 loop.run_until_complete(task)
             except asyncio.CancelledError:
@@ -178,24 +180,32 @@ class TextualUI(App):
                 log.exception("Error in callback")
                 self.callback_error = exc
             finally:
-                self.callback_loop = None
-                self.callback_task = None
                 self._cleanup_event_loop(loop)
 
-        self.callback_thread = threading.Thread(target=run_callback, daemon=True)
+        self.callback_thread = threading.Thread(target=run_callback)
         self.callback_thread.start()
 
-    def _shutdown_callback_thread(self, timeout: float = 10.0) -> None:
-        """Cancel the worker-loop task and wait for the daemon thread to unwind."""
+    def _cancel_callback(self) -> None:
         loop = self.callback_loop
         task = self.callback_task
         if loop is not None and task is not None and not loop.is_closed():
             loop.call_soon_threadsafe(task.cancel)
+
+    async def wait_for_callback(self) -> None:
+        """Cancel the callback and wait for its thread to finish."""
+        self._cancel_callback()
         thread = self.callback_thread
         if thread is not None and thread.is_alive():
-            thread.join(timeout=timeout)
+            await asyncio.to_thread(thread.join, self.JOIN_TIMEOUT)
             if thread.is_alive():
-                log.warning("Worker thread still alive after %.0fs; subprocesses may not be fully terminated", timeout)
+                log.warning("Still terminating workers... (forcing exit in %.0f s)", self.JOIN_GRACE)
+                await asyncio.to_thread(thread.join, self.JOIN_GRACE)
+                if thread.is_alive():
+                    log.error("Workers did not terminate; forcing process exit")
+                    logging.shutdown()
+                    os._exit(1)
+        self.callback_loop = None
+        self.callback_task = None
 
     def compose(self):
         """Define the widget composition."""
@@ -283,16 +293,8 @@ class TextualUI(App):
             logging.getLogger("privacypark").removeHandler(self._monitor_log_handler)
             self._monitor_log_handler = None
 
-        # Cooperatively stop the worker loop so in-flight generator subprocesses are terminated
-        # rather than orphaned when the daemon thread is killed at process exit.
-        self._shutdown_callback_thread()
-
-        # Cancel any pending tasks in the main event loop
-        if self.running_loop and not self.running_loop.is_closed():
-            pending_tasks = asyncio.all_tasks(self.running_loop)
-            for task in pending_tasks:
-                if not task.done() and task != asyncio.current_task():
-                    task.cancel()
+        self.running_loop = None
+        self._cancel_callback()
 
     async def update_status(self, module: str, status: str) -> None:
         await self.module_progress.update_status(module, status)
