@@ -87,7 +87,7 @@ class GeneratorRegistry:
         "tabpfn": ProviderConfig(
             actor_class_name="TabPFNActor",
             pixi_env="env-tabpfn",
-            nominal_encoder="passthrough",
+            nominal_encoder="OrdinalEncoder",
             continuous_encoder="minmax",
             num_gpus=0.5,
         ),
