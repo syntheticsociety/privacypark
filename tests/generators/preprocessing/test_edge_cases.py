@@ -104,8 +104,8 @@ class TestEdgeCases:
         assert normalized["cat"].tolist() == ["alpha", "beta", "alpha"]
 
     def test_passthrough_string_columns_survive_worker_dtype_normalization(self) -> None:
-        """Passthrough nominal columns become StringDtype after convert_dtypes and must not crash in workers."""
-        test_data = pd.DataFrame({"cat": ["alpha", "beta", "alpha"], "value": [1.0, 2.0, 3.0]})
+        """String labels remain unchanged when preparing worker input."""
+        test_data = pd.DataFrame({"cat": ["alpha", "beta", "alpha"], "value": [0.0, 1.0, np.nan]})
         config = DomainConfigFactory.create({"cat": "nominal", "value": "continuous"})
         transformed, _ = transform_data(test_data, config, "passthrough", "minmax")
 
@@ -113,7 +113,9 @@ class TestEdgeCases:
 
         assert normalized["passthrough__cat"].dtype == object
         assert normalized["passthrough__cat"].tolist() == ["alpha", "beta", "alpha"]
+        assert transformed["minmax__value"].dtype == np.dtype("float64")
         assert pd.api.types.is_float_dtype(normalized["minmax__value"])
+        assert normalized["minmax__value"].isna().sum() == 1
 
     def test_ensure_numpy_dtypes_encodes_categorical_columns_when_requested(self) -> None:
         """Numeric-only providers can still request categorical integer codes."""

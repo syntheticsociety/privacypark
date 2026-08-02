@@ -1,4 +1,12 @@
+from types import SimpleNamespace
+
+import numpy as np
+import pandas as pd
 import pytest
+
+from sklearn.preprocessing import KBinsDiscretizer
+
+from privacypark.generators.preprocessing import get_bounds_from_preprocessor
 
 from .abstract import AbstractActorTest
 
@@ -37,3 +45,24 @@ class TestDPartActor(AbstractActorTest):
 
         assert model.dep_manager.epsilon == dependency_epsilon
         assert {method.epsilon for method in model.methods.values()} == {column_epsilon}
+
+    def test_dpart_receives_each_columns_actual_bin_bounds(self):
+        data = pd.DataFrame({"varied": [0.0, 1.0, 2.0, 3.0], "binary": [0.0, 1.0, 0.0, 1.0]})
+        transformer = KBinsDiscretizer(n_bins=[4, 2], encode="ordinal", strategy="uniform").fit(data)
+        columns = np.array(["kbin__varied", "kbin__binary"])
+        processor = SimpleNamespace(
+            transformers_=[("kbin", transformer, list(data.columns))],
+            output_indices_={"kbin": slice(0, 2)},
+            get_feature_names_out=lambda: columns,
+        )
+        bounds = get_bounds_from_preprocessor(data, processor)
+        encoded = pd.DataFrame(transformer.transform(data), columns=columns)
+        actor = self.create_actor("independent", fit_params={"epsilon": 1.0})
+
+        actor.set_bounds(bounds)
+        model = actor.fit_model(encoded)
+
+        assert model.bounds == {
+            "kbin__varied": {"min": 0.0, "max": 3.0},
+            "kbin__binary": {"min": 0.0, "max": 1.0},
+        }
