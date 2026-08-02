@@ -113,6 +113,22 @@ def make_preprocessor_from_domain_config(
     """
     transformers = []
 
+    def add_ordinal_transformers(name: str, columns: list[str], categories: dict[str, list[str]] | None = None) -> None:
+        categories = categories or {}
+        manual = [col for col in columns if categories.get(col)]
+        for suffix, cols, values in (
+            ("manual", manual, [categories[col] for col in manual]),
+            ("auto", [col for col in columns if col not in manual], "auto"),
+        ):
+            if cols:
+                # We encode unknown categories to -1 and missing values to -2. Both decode
+                # back to NaN in inverse_transform_columns
+                encoder = OrdinalEncoder(
+                    categories=values, dtype=int, handle_unknown="use_encoded_value", unknown_value=-1,
+                    encoded_missing_value=-2
+                )
+                transformers.append((f"{name}_{suffix}", encoder, cols))
+
     continuous_cols, ordinal_cols, nominal_cols = [], [], []
     for col, feat in domain_conf.features.items():
         if feat == FeatureType.continuous:
@@ -138,22 +154,7 @@ def make_preprocessor_from_domain_config(
         elif continuous_encoder == "passthrough":
             transformers.append((Prefixes.PASSTHROUGH_EXTRA.value, "passthrough", continuous_cols))
 
-    if ordinal_cols:
-        if domain_conf.features_categories is None:
-            msg = "Ordinal features require features_categories to be set in the domain config"
-            raise ValueError(msg)
-        ordinal_categories = [domain_conf.features_categories[col] for col in ordinal_cols]
-
-        transformers.append(
-            (
-                Prefixes.ORDINAL.value,
-                OrdinalEncoder(
-                    categories=ordinal_categories,
-                    dtype=int,
-                ),
-                ordinal_cols,
-            )
-        )
+    add_ordinal_transformers(Prefixes.ORDINAL.value, ordinal_cols, domain_conf.features_categories)
 
     if nominal_cols:
         if nominal_encoder == "OneHotEncoder":
@@ -165,13 +166,7 @@ def make_preprocessor_from_domain_config(
                 )
             )
         elif nominal_encoder == "OrdinalEncoder":
-            transformers.append(
-                (
-                    Prefixes.NOMINAL_AS_ORDINAL.value,
-                    OrdinalEncoder(categories="auto", dtype=int),
-                    nominal_cols,
-                )
-            )
+            add_ordinal_transformers(Prefixes.NOMINAL_AS_ORDINAL.value, nominal_cols)
         elif nominal_encoder == "passthrough":
             transformers.append((Prefixes.PASSTHROUGH.value, "passthrough", nominal_cols))
 
@@ -205,8 +200,6 @@ def transform_data(
                 break
 
     preprocessed_df: pd.DataFrame = processor.fit_transform(df)  # type: ignore[assignment]
-    preprocessed_df = preprocessed_df.convert_dtypes()
-
     return preprocessed_df, processor
 
 
@@ -264,22 +257,46 @@ def inverse_transform_columns(
     if t == "passthrough":
         inv_cols = pd.DataFrame(data.iloc[:, t_indices].values, columns=t_cols, index=data.index)
     elif isinstance(t, KBinsDiscretizer):
-        # For KBinsDiscretizer (used in "kbin" mode), we round the bin values and then invert.
-        slice_data = np.round(slice_data).astype(int)
+        slice_data = np.clip(np.round(slice_data), 0, t.n_bins_ - 1).astype(int)
         inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
     elif isinstance(t, MinMaxScaler):
         slice_data = np.clip(slice_data, *t.feature_range)
         inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
-    elif isinstance(t, (OrdinalEncoder, OneHotEncoder)):
-        # Clip the data to the number of categories if OrdinalEncoder or OneHotEncoder was used
+    elif isinstance(t, OrdinalEncoder):
+        slice_data = np.round(slice_data).astype(int)
+        # Negative codes act as sentinels (unknown -> -1, missing -> -2). An unknown value decodes
+        # to NaN, and a missing value only does so for columns that contained NaN during fit
+        sentinels = slice_data < 0
         for j, cats in enumerate(t.categories_):
             slice_data[:, j] = np.clip(slice_data[:, j], 0, len(cats) - 1)
-            # And round to the nearest integer
-        slice_data = np.round(slice_data).astype(int)
+        slice_data[sentinels] = t.unknown_value if t.handle_unknown == "use_encoded_value" else t.encoded_missing_value
         inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
 
         for i, col in enumerate(t_cols):
-            inv_cols[col] = inv_cols[col].astype(t.categories_[i].dtype)
+            dtype = t.categories_[i].dtype
+            if dtype.kind in "iub" and inv_cols[col].isna().any():
+                continue  # integer/bool category dtypes cannot represent NaN
+            inv_cols[col] = inv_cols[col].astype(dtype)
+    elif isinstance(t, OneHotEncoder):
+        slice_data = np.clip(slice_data, 0, 1)
+        start = 0
+        for i, cats in enumerate(t.categories_):
+            dropped = t.drop_idx_ is not None and t.drop_idx_[i] is not None
+            stop = start + len(cats) - dropped
+            block = slice_data[:, start:stop]
+            if block.shape[1]:
+                strongest = np.argmax(block, axis=1)
+                select = np.ones(len(block), dtype=bool) if not dropped else block.max(axis=1) > 0
+                block[:] = 0
+                block[np.arange(len(block))[select], strongest[select]] = 1
+            start = stop
+        inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
+
+        for i, col in enumerate(t_cols):
+            dtype = t.categories_[i].dtype
+            if dtype.kind in "iub" and inv_cols[col].isna().any():
+                continue  # integer/bool category dtypes cannot represent NaN
+            inv_cols[col] = inv_cols[col].astype(dtype)
     elif isinstance(t, FunctionTransformer):
         inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
     else:
@@ -367,8 +384,7 @@ def get_bounds_from_preprocessor(
                     bounds[col] = {"min": 0.0, "max": 1.0}
 
             case KBinsDiscretizer():  # Discretized columns are ordinal integers [0, n_bins-1]
-                n_bins = transformer.n_bins_[0] if hasattr(transformer, "n_bins_") else transformer.n_bins
-                for col in output_cols:
+                for col, n_bins in zip(output_cols, transformer.n_bins_, strict=True):
                     bounds[col] = {"min": 0.0, "max": float(n_bins - 1)}
 
             case OneHotEncoder():
@@ -377,7 +393,18 @@ def get_bounds_from_preprocessor(
                     bounds[col] = {"min": 0.0, "max": 1.0}
 
             case OrdinalEncoder():
-                # Ordinal encoded columns are integers [0, n_categories-1]
+                # Ordinal encoded columns are integers [0, n_categories-1]. Missing and unknown
+                # values encode to negative sentinels outside these bounds, so they must be
+                # imputed or dropped before fitting.
+                encoded = np.asarray(transformer.transform(data[list(feature_names)]))
+                if (encoded < 0).any():
+                    offending = [col for i, col in enumerate(feature_names) if (encoded[:, i] < 0).any()]
+                    msg = (
+                        f"Ordinal columns {offending} contain missing or unknown values that encode to "
+                        "negative sentinels; impute or drop them before fitting so the encoded data "
+                        "stays within the [0, n_categories - 1] bounds reported to dpart."
+                    )
+                    raise ValueError(msg)
                 for i, col in enumerate(output_cols):
                     bounds[col] = {"min": 0.0, "max": float(len(transformer.categories_[i]) - 1)}
 

@@ -1,4 +1,5 @@
 import json
+import logging
 
 from typing import Any
 
@@ -10,13 +11,15 @@ import pytest
 from hypothesis import assume, given
 from hypothesis import strategies as st
 from hypothesis.extra.pandas import column, data_frames, range_indexes
-from sklearn.preprocessing import MinMaxScaler, OneHotEncoder, OrdinalEncoder
+from sklearn.compose import ColumnTransformer
+from sklearn.preprocessing import KBinsDiscretizer, MinMaxScaler, OneHotEncoder, OrdinalEncoder
 
 from privacypark.datatypes import DomainConfig, NominalEncoderType
 from privacypark.datatypes.encoders import ContinuousEncoderType
 from privacypark.generators.preprocessing import (
     CATEGORICAL_PREFIXES,
     CONTINUOUS_PREFIXES,
+    get_bounds_from_preprocessor,
     identify_column_types,
     inverse_transform_data,
     make_preprocessor_from_domain_config,
@@ -37,13 +40,9 @@ def assert_transformation_properties(
     assert len(transformed_df) == len(original_df)
     assert not transformed_df.empty
 
-    # Test round-trip consistency if possible
-    try:
-        recovered_df = inverse_transform_data(transformed_df, processor)
-        assert isinstance(recovered_df, pd.DataFrame)
-        assert len(recovered_df) == len(original_df)
-    except Exception:
-        pass  # Some transformations may not be invertible
+    recovered_df = inverse_transform_data(transformed_df, processor)
+    assert isinstance(recovered_df, pd.DataFrame)
+    assert len(recovered_df) == len(original_df)
 
 
 def assert_encoder_type(preprocessor: Any, expected_type: type) -> None:
@@ -189,6 +188,57 @@ class TestDataTransformation:
 
         assert_transformation_properties(test_data, transformed_df, processor, config)
 
+    def test_ordinal_defaults_and_unknown_values(self) -> None:
+        data = pd.DataFrame({"manual": ["low", "other"], "automatic": ["a", "b"]})
+        config = DomainConfig.from_dict(
+            {
+                "features": {"manual": "ordinal", "automatic": "ordinal"},
+                "features_categories": {"manual": ["low", "high"]},
+                "preprocessing": {"missing_ordinal_categories_in_data": "ignore"},
+            }
+        )
+
+        transformed, _ = transform_data(data, config, "OrdinalEncoder", "minmax")
+
+        assert transformed.shape == data.shape
+        assert -1 in transformed.to_numpy()
+
+    def test_nominal_nan_round_trips_through_ordinal_encoding(self) -> None:
+        """Missing nominal values encode to -2 and decode back to NaN, not a category."""
+        data = pd.DataFrame({"cat": ["a", np.nan, "b", "a"]})
+        config = DomainConfigFactory.create({"cat": "nominal"})
+
+        transformed, processor = transform_data(data, config, "OrdinalEncoder", "minmax")
+        codes = transformed.iloc[:, 0].tolist()
+        assert codes[1] == -2
+        assert all(code >= 0 for i, code in enumerate(codes) if i != 1)
+
+        recovered = inverse_transform_data(transformed, processor)
+        assert recovered["cat"].isna().tolist() == [False, True, False, False]
+        assert recovered["cat"][[0, 2, 3]].tolist() == ["a", "b", "a"]
+
+    def test_unknown_ordinal_category_warns_and_decodes_to_nan(self, caplog: pytest.LogCaptureFixture) -> None:
+        """With missing_ordinal_categories_in_data=warn, an unknown category warns on
+        transform, encodes to -1, and decodes to NaN rather than the first category."""
+        config = DomainConfig.from_dict(
+            {
+                "features": {"size": "ordinal"},
+                "features_categories": {"size": ["small", "medium", "large"]},
+                "preprocessing": {"missing_ordinal_categories_in_data": "warn"},
+            }
+        )
+        data = pd.DataFrame({"size": ["small", "huge", "large"]})
+
+        with caplog.at_level(logging.WARNING, logger="privacypark.datatypes.domain"):
+            transformed, processor = transform_data(data, config, "OrdinalEncoder", "minmax")
+        assert any("do not match the unique values" in record.message for record in caplog.records)
+        assert transformed.iloc[:, 0].tolist() == [0, -1, 2]
+
+        recovered = inverse_transform_data(transformed, processor)
+        assert recovered["size"].tolist()[0] == "small"
+        assert pd.isna(recovered["size"].iloc[1])
+        assert recovered["size"].iloc[2] == "large"
+
     def test_manual_categories_not_in_data(self) -> None:
         """Test when config specifies categories not present in training data."""
         # Config specifies categories that aren't in the training data
@@ -277,6 +327,63 @@ class TestDataTransformation:
         reordered = transformed_df[transformed_df.columns[::-1]]
         with pytest.raises(ValueError, match="do not match the fitted encoder output"):
             inverse_transform_data(reordered, processor)
+
+    def test_kbin_bounds_and_inverse_use_each_columns_bin_count(self) -> None:
+        data = pd.DataFrame({"varied": [0.0, 1.0, 2.0, 3.0], "binary": [0.0, 1.0, 0.0, 1.0]})
+        processor = ColumnTransformer(
+            [("kbin", KBinsDiscretizer(n_bins=[4, 2], encode="ordinal", strategy="uniform"), list(data.columns))]
+        ).set_output(transform="pandas")
+        transformed = processor.fit_transform(data)
+
+        bounds = get_bounds_from_preprocessor(data, processor)
+        assert bounds["kbin__varied"]["max"] == 3.0
+        assert bounds["kbin__binary"]["max"] == 1.0
+
+        generated = transformed.copy()
+        generated.iloc[0] = [99, 99]
+        generated.iloc[1] = [-99, -99]
+        recovered = inverse_transform_data(generated, processor)
+        transformer = processor.named_transformers_["kbin"]
+        expected = transformer.inverse_transform([[3, 1], [0, 0]])
+        assert recovered.iloc[:2].to_numpy().tolist() == expected.tolist()
+
+    def test_ordinal_bounds_span_category_codes(self) -> None:
+        data = pd.DataFrame({"cat": ["a", "b", "c"]})
+        config = DomainConfigFactory.create({"cat": "nominal"})
+        _, processor = transform_data(data, config, "OrdinalEncoder", "minmax")
+
+        bounds = get_bounds_from_preprocessor(data, processor)
+
+        assert list(bounds.values()) == [{"min": 0.0, "max": 2.0}]
+
+    def test_ordinal_bounds_reject_sentinel_codes(self) -> None:
+        """Missing values encode to negative sentinels outside [0, n-1], which dpart
+        bounds cannot cover; the bounds function must refuse rather than under-report."""
+        data = pd.DataFrame({"cat": ["a", np.nan, "b"]})
+        config = DomainConfigFactory.create({"cat": "nominal"})
+        _, processor = transform_data(data, config, "OrdinalEncoder", "minmax")
+
+        with pytest.raises(ValueError, match="impute or drop"):
+            get_bounds_from_preprocessor(data, processor)
+
+    def test_one_hot_inverse_selects_one_category_per_feature(self) -> None:
+        data = pd.DataFrame({"letter": ["a", "b", "c"], "size": ["x", "y", "x"]})
+        config = DomainConfigFactory.create({"letter": "nominal", "size": "nominal"})
+        transformed, processor = transform_data(data, config, "OneHotEncoder", "minmax")
+
+        generated = pd.DataFrame([[0.8, 0.9, 2.0]], columns=transformed.columns)
+        recovered = inverse_transform_data(generated, processor)
+
+        assert recovered.iloc[0].tolist() == ["c", "y"]
+
+    def test_one_hot_inverse_preserves_a_single_category(self) -> None:
+        data = pd.DataFrame({"only": ["same"] * 3})
+        config = DomainConfigFactory.create({"only": "nominal"})
+        transformed, processor = transform_data(data, config, "OneHotEncoder", "minmax")
+
+        recovered = inverse_transform_data(transformed, processor)
+
+        assert recovered["only"].tolist() == data["only"].tolist()
 
     @pytest.mark.parametrize("n_columns", [50, 100])
     def test_very_wide_datasets(self, n_columns: int) -> None:
