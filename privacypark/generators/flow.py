@@ -7,6 +7,7 @@ import contextlib
 import json
 import logging
 import os
+import signal
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -50,17 +51,23 @@ class MissingDomainError(FileNotFoundError):
         super().__init__(msg)
 
 
+def _signal_process_group(process: asyncio.subprocess.Process, sig: signal.Signals) -> None:
+    try:
+        os.killpg(process.pid, sig)
+    except ProcessLookupError:
+        with contextlib.suppress(ProcessLookupError):
+            process.send_signal(sig)
+
+
 async def terminate_process(process: asyncio.subprocess.Process, *, grace: float = 5.0) -> None:
-    """Terminate a still-running child, escalating to SIGKILL, so shutdown doesn't orphan it."""
+    """Terminate a still-running process, escalating to SIGKILL, so shutdown doesn't orphan it."""
     if process.returncode is not None:
         return
-    with contextlib.suppress(ProcessLookupError):
-        process.terminate()
+    _signal_process_group(process, signal.SIGTERM)
     try:
         await asyncio.wait_for(process.wait(), timeout=grace)
     except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            process.kill()
+        _signal_process_group(process, signal.SIGKILL)
         with contextlib.suppress(ProcessLookupError):
             await process.wait()
 
@@ -190,6 +197,8 @@ class SingleRunGenerator:
                             env=env,
                             stdout=asyncio.subprocess.PIPE,
                             stderr=asyncio.subprocess.PIPE,
+                            # Own session/process group so terminate_process can kill the whole `pixi run` process tree
+                            start_new_session=True,
                         )
                     except Exception as exc:
                         if self.resource_pool.monitor is not None:
