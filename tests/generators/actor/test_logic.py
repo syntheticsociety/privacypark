@@ -1,3 +1,5 @@
+import sys
+
 from pathlib import Path
 from typing import Any, ClassVar
 from unittest.mock import Mock
@@ -91,6 +93,36 @@ def test_abstract_actor_fit_model(sample_dataframe: pd.DataFrame, mocker: Mock) 
 
     mock_model.fit.assert_called_once_with(sample_dataframe, fit_base="default", extra_fit="val")
     assert result is mock_model
+
+
+def test_sdv_actor_sets_column_types_without_guessing(mocker: Mock) -> None:
+    metadata = Mock()
+    metadata_class = Mock()
+    metadata_class.load_from_dict.return_value = metadata
+    mocker.patch.dict(sys.modules, {"sdv.metadata": Mock(Metadata=metadata_class)})
+    model = Mock(spec=MockModel)
+    actor = actor_module.SDVActor("mock_model")
+    mocker.patch.object(actor, "get_model_instance", return_value=model)
+    data = pd.DataFrame(
+        {
+            "customer_id": ["A-1", "B-2", "C-3"],
+            "event_date": ["2025-01-01", "2025-01-02", "2025-01-03"],
+            "value": [1.0, 2.0, 3.0],
+        }
+    )
+
+    actor.fit_model(data)
+
+    metadata_class.load_from_dict.assert_called_once_with(
+        {
+            "columns": {
+                "customer_id": {"sdtype": "categorical"},
+                "event_date": {"sdtype": "categorical"},
+                "value": {"sdtype": "numerical"},
+            }
+        }
+    )
+    metadata_class.detect_from_dataframe.assert_not_called()
 
 
 def test_abstract_actor_generate_data(mocker: Mock) -> None:

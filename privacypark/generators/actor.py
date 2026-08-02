@@ -126,9 +126,27 @@ class SDVActor(AbstractActor):
 
         return getattr(sdv.single_table, model_name)
 
-    def fit_model(self, data: pd.DataFrame) -> ModelProtocol:
+    def generate_metadata(self, data: pd.DataFrame) -> Any:
         from sdv.metadata import Metadata
 
+        columns = {}
+        for name, column in data.items():
+            if (
+                isinstance(column.dtype, pd.CategoricalDtype)
+                or pd.api.types.is_object_dtype(column)
+                or pd.api.types.is_string_dtype(column)
+            ):
+                sdtype = "categorical"
+            elif pd.api.types.is_bool_dtype(column):
+                sdtype = "boolean"
+            elif pd.api.types.is_numeric_dtype(column):
+                sdtype = "numerical"
+            else:
+                raise TypeError(f"Unsupported column type: {column.dtype} for column {name}")
+            columns[name] = {"sdtype": sdtype}
+        return Metadata.load_from_dict({"columns": columns})
+
+    def fit_model(self, data: pd.DataFrame) -> ModelProtocol:
         data = data.infer_objects()  # Convert all columns to their best possible dtypes
 
         # Convert bool columns to int
@@ -138,7 +156,7 @@ class SDVActor(AbstractActor):
         for col in data.select_dtypes("category"):
             data[col] = data[col].astype(object)  # type: ignore[assignment]
 
-        metadata = Metadata.detect_from_dataframe(data)
+        metadata = self.generate_metadata(data)
         metadata._updated = False  # disable warning to save metadata to disk
         self._model_params["metadata"] = metadata
         self._log_debug("Setting metadata for SDV model: %s", metadata)
