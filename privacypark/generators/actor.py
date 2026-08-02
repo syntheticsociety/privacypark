@@ -33,7 +33,6 @@ class AbstractActor:
     MODEL_PARAMS: ClassVar[dict[str, Any]] = {}
     FIT_PARAMS: ClassVar[dict[str, Any]] = {}
     GEN_PARAMS: ClassVar[dict[str, Any]] = {}
-    MODELS: ClassVar[dict[str, type[ModelProtocol]]] = {}
 
     def __init__(
         self,
@@ -66,9 +65,9 @@ class AbstractActor:
     def _log_warning(self, *args, **kwargs) -> None:
         self._log(logging.WARNING, *args, **kwargs)
 
-    @classmethod
-    def _load_models(cls) -> Mapping[str, type[Any]]:
-        return cls.MODELS
+    @staticmethod
+    def _load_models() -> Mapping[str, type[Any]]:
+        return {}
 
     def get_class_name(self) -> str:
         return self.__class__.__name__

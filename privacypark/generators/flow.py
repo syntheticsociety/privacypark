@@ -33,7 +33,6 @@ if TYPE_CHECKING:
 
 
 log = logging.getLogger(__name__)
-process_log = logging.getLogger("privacypark.process")
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -252,7 +251,6 @@ class SingleRunGenerator:
                     stderr_task = asyncio.create_task(
                         StreamPipe(run_id, "stderr", self.resource_pool).stream(process.stderr)
                     )
-                    completed_returncode: int | None = None
                     try:
                         completed_returncode = await process.wait()
                         stdout_lines, stderr_lines = await asyncio.gather(stdout_task, stderr_task)
@@ -266,9 +264,6 @@ class SingleRunGenerator:
                             if self.resource_pool.monitor is not None:
                                 self.resource_pool.monitor.mark_process_failed(run_id=run_id, error="cancelled")
                                 failure_marked = True
-                    completed_returncode = (
-                        process.returncode if process.returncode is not None else completed_returncode
-                    )
                     if completed_returncode != 0:
                         error_output = "\n".join(line for line in (*stderr_lines, *stdout_lines) if line).strip()
                         if not error_output:
