@@ -29,10 +29,11 @@ async def _update_status(ui: TextualUI, module: str, status: str) -> None:
 async def run_modules(cfg: WorkflowConfig, ui: TextualUI | None = None) -> None:
     """Run workflow modules."""
     seed = cfg.settings.seed
+    utils.random.STRICT_DETERMINISM = cfg.settings.deterministic
     if seed is not None:
-        log.info("Using random seed: %s", seed)
+        log.info("Using random seed: %s (strict determinism: %s)", seed, cfg.settings.deterministic)
         utils.random.RANDOM_SEED = seed
-        utils.seed_random(seed)
+        utils.seed_random(seed, strict=cfg.settings.deterministic)
 
     for modpath in cfg.settings.modules:
         log.info("Starting module %s", modpath)

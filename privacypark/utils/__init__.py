@@ -5,7 +5,7 @@ from pathlib import Path
 import pandas as pd
 
 from .decorators import CheckpointManager, checkpoint, collect_all, deterministic
-from .random import RANDOM_SEED, make_rng, seed_random
+from .random import RANDOM_SEED, derive_seed, make_rng, seed_random
 
 
 __all__ = [
@@ -13,6 +13,7 @@ __all__ = [
     "CheckpointManager",
     "checkpoint",
     "collect_all",
+    "derive_seed",
     "deterministic",
     "load_df",
     "load_int",

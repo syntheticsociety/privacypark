@@ -5,7 +5,7 @@ from pathlib import Path
 from privacypark.datatypes import WorkflowConfig
 from privacypark.generators import GeneratorFlow
 from privacypark.modules.base.module import AbstractModule
-from privacypark.utils import load_df, make_rng
+from privacypark.utils import derive_seed, load_df, make_rng
 from privacypark.utils.decorators import checkpoint
 
 
@@ -62,9 +62,6 @@ class GenerationModule(AbstractModule):
         output_dir = self.output_path / f"rep={repetition}"
         output_dir.mkdir(parents=True, exist_ok=True)
 
-        # Local RNG keeps concurrent reps independent of the process-global numpy seed.
-        rng = make_rng(offset=repetition)
-
         # Pair each dataset with its domain and key both files by the dataset stem so the
         # association is carried in the filenames ("foo.sample.csv" <-> "foo.sample.csv.json").
         # unlink(missing_ok=True) keeps the step idempotent if a previous run failed partway.
@@ -77,6 +74,7 @@ class GenerationModule(AbstractModule):
                 dataset = load_df(dataset_path)
                 if self.sample_count > len(dataset):
                     raise InsufficientRecordsError(dataset_path, len(dataset), self.sample_count)
+                rng = make_rng(derive_seed(repetition, dataset_path.stem))  # Local per-dataset RNG
                 sample = dataset.sample(n=self.sample_count, replace=False, random_state=rng)
                 sample.to_csv(sample_path, index=False)
             log.info("Created %s", sample_path)

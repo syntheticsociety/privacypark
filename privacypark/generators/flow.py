@@ -125,11 +125,17 @@ class SingleRunGenerator:
         sample_key = self.sample_df_path.stem
         return f"{self.module_name}:{self.generator_config.name}:rep={self.rep}:{sample_key}"
 
+    @property
+    def effective_seed(self) -> int | None:
+        """Return a seed derived from the workflow seed, repetition, generator, and sample."""
+        return utils.derive_seed(self.rep, self.generator_config.name, self.sample_df_path.stem)
+
     def _build_worker_command(
         self,
         *,
         input_path: Path,
         output_path: Path,
+        seed: int | None,
         bounds: dict[str, dict[str, object]] | None = None,
     ) -> list[str]:
         command = [
@@ -142,11 +148,13 @@ class SingleRunGenerator:
             str(input_path),
             "--output",
             str(output_path),
-            "--seed",
-            str(utils.random.RANDOM_SEED or 0),
-            "--seed-offset",
-            str(self.rep),
         ]
+
+        if seed is not None:
+            command.extend(["--seed", str(seed)])
+
+        if utils.random.STRICT_DETERMINISM:
+            command.append("--strict")
 
         if self.synth_count is not None:
             command.extend(["--count", str(self.synth_count)])
@@ -176,9 +184,16 @@ class SingleRunGenerator:
             output_path = Path(temp_dir) / "output.parquet"
             await asyncio.to_thread(data.to_parquet, input_path, index=False)
 
-            command = self._build_worker_command(input_path=input_path, output_path=output_path, bounds=bounds)
+            seed = self.effective_seed
+            log.info("[%s] Effective seed: %s", self.run_id, seed)
+            command = self._build_worker_command(
+                input_path=input_path, output_path=output_path, seed=seed, bounds=bounds
+            )
             env = os.environ.copy()
             env.update(self.provider_config.env_vars)
+            if seed is not None:
+                env.setdefault("PYTHONHASHSEED", str(seed))
+                env.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 
             name = self.generator_config.name
             run_id = self.run_id

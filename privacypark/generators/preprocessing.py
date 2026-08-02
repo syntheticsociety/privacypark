@@ -146,7 +146,12 @@ def make_preprocessor_from_domain_config(
                 (
                     Prefixes.KBIN.value,
                     KBinsDiscretizer(
-                        n_bins=domain_conf.preprocessing.continuous_binning, encode="ordinal", strategy="uniform"
+                        n_bins=domain_conf.preprocessing.continuous_binning,
+                        encode="ordinal",
+                        strategy="uniform",
+                        # No subsampling: sklearn defaults to drawing 200k rows from the *global*
+                        # numpy RNG, making bin edges nondeterministic on large datasets
+                        subsample=None,
                     ),
                     continuous_cols,
                 )

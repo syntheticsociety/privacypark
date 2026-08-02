@@ -1,13 +1,24 @@
 """Random utilities for privacypark."""
 
+import zlib
+
 import numpy as np
 
 
 RANDOM_SEED: int | None = 1234  # Global random seed for reproducibility
 
 
-def seed_random(seed: int | None) -> None:
-    """Seed all random number generators."""
+STRICT_DETERMINISM: bool = False  # When True, seed_random also enables deterministic torch/cuDNN kernels
+
+
+def seed_random(seed: int | None, *, strict: bool = False) -> None:
+    """Seed all random number generators.
+
+    With ``strict=True``, additionally configure torch for deterministic GPU execution (deterministic cuDNN kernels,
+    no benchmark autotuning, and ``torch.use_deterministic_algorithms``). This trades speed for reproducibility and
+    requires ``CUBLAS_WORKSPACE_CONFIG`` to be set before CUDA initialises (see flow.py). Some nondeterminism remains
+    possible, e.g. from code without deterministic kernels.
+    """
     if seed is None:
         return
 
@@ -23,8 +34,28 @@ def seed_random(seed: int | None) -> None:
     try:
         import torch
         torch.manual_seed(seed)
+        if strict:
+            torch.backends.cudnn.deterministic = True
+            torch.backends.cudnn.benchmark = False
+            torch.use_deterministic_algorithms(True, warn_only=True)
     except ImportError:
         pass
+
+
+def derive_seed(*parts: object, base: int | None = None) -> int | None:
+    """Derive a collision-free per-run seed from ``base`` and stable key parts.
+
+    Each part is hashed with CRC32 (stable across processes, unlike ``hash()``)
+    and fed to `numpy.random.SeedSequence` as spawn key, so runs that differ
+    in any part get statistically independent seeds. Returns None when ``base``
+    (defaulting to ``RANDOM_SEED``) is None, i.e. "do not seed".
+    """
+    if base is None:
+        base = RANDOM_SEED
+    if base is None:
+        return None
+    key = tuple(zlib.crc32(str(part).encode()) for part in parts)
+    return int(np.random.SeedSequence(entropy=base, spawn_key=key).generate_state(1)[0])
 
 
 def make_rng(seed: int | None = None, offset: int = 0) -> np.random.Generator:

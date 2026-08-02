@@ -35,6 +35,8 @@ class Settings:
     # None auto-detects CUDA devices; use 0 to explicitly disable GPU scheduling
     num_gpus: int | None = field(default=None, validator=optional(ge(0)))
     seed: int | None = None
+    # Opt-in strict GPU determinism: deterministic torch/cuDNN kernels in the workers (slower)
+    deterministic: bool = False
     modules: list[str] = Factory(list)
     log_dir: str | None = None
 
