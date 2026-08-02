@@ -45,8 +45,6 @@ class Settings:
 class Dataset:
     filename: list[Path] = field(factory=list, converter=_expand_glob)
     domain: list[Path] = field(factory=list, converter=_expand_glob)
-    secret_attr: str | None = None
-    secret_val: Any | None = None
 
 
 def _validate_model_format(_instance, _attribute, value: str) -> None:
@@ -64,13 +62,6 @@ class Generator:
 
 
 @define
-class BaseModule:
-    output_path: str
-    reps: int
-    synth_count: int | None = field(default=None, validator=optional(ge(0)))
-
-
-@define
 class GenerationModule:
     output_path: str = "./evaluation/"
     reps: int = 1
@@ -79,42 +70,7 @@ class GenerationModule:
 
 
 @define
-class EvaluationModule:
-    reps: int = 1
-    orig_count: int | None = None
-    output_path: str = "./evaluation/"
-
-
-@define
-class MembershipInferenceModule:
-    reps: int = 1
-    orig_count: int = 1000
-    ref_count: int = 1000
-    synth_count: int = 500
-    output_path: str = "./membership_inference/"
-    classifier: dict[str, Any] = Factory(dict)
-    target_size: int = 1000
-
-
-@define
-class QueryConfig:
-    k: int = 3
-    count: int = 1000
-
-
-@define
-class AttributeInferenceModule:
-    orig_count: int = 1000
-    reps: int = 1
-    output_path: str = "./attribute_inference/"
-    queries: QueryConfig = Factory(QueryConfig)
-
-
-@define
 class Modules:
-    evaluation: EvaluationModule | None = None
-    membership_inference: MembershipInferenceModule | None = None
-    attribute_inference: AttributeInferenceModule | None = None
     generation: GenerationModule | None = None
 
 
@@ -124,4 +80,3 @@ class WorkflowConfig:
     dataset: Dataset = Factory(Dataset)
     generators: dict[str, Generator] = Factory(dict)
     modules: Modules = Factory(Modules)
-

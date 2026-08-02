@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from hypothesis import assume, given
+from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 from hypothesis.extra.pandas import column, data_frames, range_indexes
 from sklearn.compose import ColumnTransformer
@@ -19,6 +19,8 @@ from privacypark.datatypes.encoders import ContinuousEncoderType
 from privacypark.generators.preprocessing import (
     CATEGORICAL_PREFIXES,
     CONTINUOUS_PREFIXES,
+    PREFIX_KINDS,
+    Prefixes,
     get_bounds_from_preprocessor,
     identify_column_types,
     inverse_transform_data,
@@ -347,6 +349,16 @@ class TestDataTransformation:
         expected = transformer.inverse_transform([[3, 1], [0, 0]])
         assert recovered.iloc[:2].to_numpy().tolist() == expected.tolist()
 
+    def test_kbin_constant_column_round_trips(self) -> None:
+        data = pd.DataFrame({"constant": [2.0, 2.0, 2.0]})
+        config = DomainConfigFactory.create({"constant": "continuous"})
+
+        with pytest.warns(UserWarning, match="constant"):
+            transformed, processor = transform_data(data, config, "passthrough", "kbin")
+
+        recovered = inverse_transform_data(transformed, processor)
+        pd.testing.assert_frame_equal(recovered, data)
+
     def test_ordinal_bounds_span_category_codes(self) -> None:
         data = pd.DataFrame({"cat": ["a", "b", "c"]})
         config = DomainConfigFactory.create({"cat": "nominal"})
@@ -408,6 +420,9 @@ class TestDataTransformation:
 
 
 class TestColumnIdentification:
+    def test_every_prefix_has_one_kind(self) -> None:
+        assert set(PREFIX_KINDS) == set(Prefixes)
+
     def test_prefix_based_identification(self) -> None:
         """Test column identification by prefixes."""
         test_df = DataFrameFactory.with_prefixes()
@@ -533,6 +548,33 @@ class TestPropertyBased:
 
         transformed_df, processor = transform_data(test_data, config, "OneHotEncoder", "minmax")
         assert_transformation_properties(test_data, transformed_df, processor, config)
+
+    @pytest.mark.parametrize("nominal_encoder", ["OneHotEncoder", "OrdinalEncoder", "passthrough"])
+    @pytest.mark.parametrize("continuous_encoder", ["minmax", "kbin", "passthrough"])
+    @settings(max_examples=20, deadline=None)
+    @given(test_data=dataframe_strategy(min_rows=2, max_rows=20, feature_types=["continuous", "nominal"]))
+    def test_encoder_pairs_round_trip(
+        self,
+        test_data: pd.DataFrame,
+        nominal_encoder: NominalEncoderType,
+        continuous_encoder: ContinuousEncoderType,
+    ) -> None:
+        feature_types = {
+            column: "continuous" if pd.api.types.is_float_dtype(test_data[column]) else "nominal"
+            for column in test_data
+        }
+        config = DomainConfigFactory.create(feature_types)
+
+        transformed, processor = transform_data(test_data, config, nominal_encoder, continuous_encoder)
+        recovered = inverse_transform_data(transformed, processor)
+        reencoded = processor.transform(recovered)
+
+        pd.testing.assert_frame_equal(reencoded, transformed, check_dtype=False)
+        for feature_column, feature_type in feature_types.items():
+            if feature_type == "nominal":
+                assert recovered[feature_column].tolist() == test_data[feature_column].tolist()
+            elif continuous_encoder != "kbin":
+                np.testing.assert_allclose(recovered[feature_column], test_data[feature_column], rtol=1e-12, atol=1e-12)
 
     @given(
         nominal_encoder=st.sampled_from(["OneHotEncoder", "OrdinalEncoder"]),

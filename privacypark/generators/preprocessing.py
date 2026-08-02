@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 import sys
 
+from typing import Literal
+
 
 if sys.version_info >= (3, 11):
     from enum import StrEnum
@@ -27,6 +29,25 @@ from privacypark.datatypes import ContinuousEncoderType, DomainConfig, FeatureTy
 
 
 log = logging.getLogger(__name__)
+
+
+class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
+    """Preserve constant source values that scikit-learn otherwise decodes as NaN."""
+
+    def fit(self, X, y=None, **fit_params):
+        values = np.asarray(X)
+        fitted = super().fit(X, y, **fit_params)
+        self.constant_values_ = {
+            index: values[0, index] for index, bin_count in enumerate(self.n_bins_) if bin_count == 1
+        }
+        return fitted
+
+    def inverse_transform(self, Xt):
+        with np.errstate(invalid="ignore"):
+            values = super().inverse_transform(Xt)
+        for index, constant in self.constant_values_.items():
+            values[:, index] = constant
+        return values
 
 
 def ensure_numpy_dtypes(df: pd.DataFrame, *, encode_categorical: bool = False) -> pd.DataFrame:
@@ -61,8 +82,6 @@ def ensure_numpy_dtypes(df: pd.DataFrame, *, encode_categorical: bool = False) -
         elif pd.api.types.is_extension_array_dtype(dtype):
             # Convert pandas extension dtypes (Float64Dtype, Int64Dtype, etc.) to numpy dtypes
             df[col] = series.astype(dtype.numpy_dtype)
-        elif encode_categorical and pd.api.types.is_object_dtype(dtype):
-            df[col] = pd.Categorical(series).codes
     return df
 
 
@@ -76,21 +95,21 @@ class Prefixes(StrEnum):
     PASSTHROUGH_EXTRA = "passthrough_extra"
 
 
-CONTINUOUS_PREFIXES: tuple[str, ...] = (
-    Prefixes.MINMAX.value,
-    Prefixes.KBIN.value,
-)
+ColumnKind = Literal["continuous", "categorical", "passthrough"]
 
-CATEGORICAL_PREFIXES: tuple[str, ...] = (
-    Prefixes.ONEHOT.value,
-    Prefixes.ORDINAL.value,
-    Prefixes.NOMINAL_AS_ORDINAL.value,
-)
+PREFIX_KINDS: dict[Prefixes, ColumnKind] = {
+    Prefixes.MINMAX: "continuous",
+    Prefixes.KBIN: "continuous",
+    Prefixes.ONEHOT: "categorical",
+    Prefixes.ORDINAL: "categorical",
+    Prefixes.NOMINAL_AS_ORDINAL: "categorical",
+    Prefixes.PASSTHROUGH: "passthrough",
+    Prefixes.PASSTHROUGH_EXTRA: "passthrough",
+}
 
-PASSTHROUGH_PREFIXES: tuple[str, ...] = (
-    Prefixes.PASSTHROUGH.value,
-    Prefixes.PASSTHROUGH_EXTRA.value,
-)
+CONTINUOUS_PREFIXES = tuple(prefix.value for prefix, kind in PREFIX_KINDS.items() if kind == "continuous")
+CATEGORICAL_PREFIXES = tuple(prefix.value for prefix, kind in PREFIX_KINDS.items() if kind == "categorical")
+PASSTHROUGH_PREFIXES = tuple(prefix.value for prefix, kind in PREFIX_KINDS.items() if kind == "passthrough")
 
 
 def make_preprocessor_from_domain_config(
@@ -124,8 +143,11 @@ def make_preprocessor_from_domain_config(
                 # We encode unknown categories to -1 and missing values to -2. Both decode
                 # back to NaN in inverse_transform_columns
                 encoder = OrdinalEncoder(
-                    categories=values, dtype=int, handle_unknown="use_encoded_value", unknown_value=-1,
-                    encoded_missing_value=-2
+                    categories=values,
+                    dtype=int,
+                    handle_unknown="use_encoded_value",
+                    unknown_value=-1,
+                    encoded_missing_value=-2,
                 )
                 transformers.append((f"{name}_{suffix}", encoder, cols))
 
@@ -145,7 +167,7 @@ def make_preprocessor_from_domain_config(
             transformers.append(
                 (
                     Prefixes.KBIN.value,
-                    KBinsDiscretizer(
+                    _ReversibleKBinsDiscretizer(
                         n_bins=domain_conf.preprocessing.continuous_binning,
                         encode="ordinal",
                         strategy="uniform",
@@ -323,15 +345,15 @@ def identify_column_types(df: pd.DataFrame) -> tuple[list[str], list[str]]:
     categorical_cols = []
 
     for col in df.columns:
-        # Check by prefix
-        if col.startswith(CONTINUOUS_PREFIXES):
+        kind = next((kind for prefix, kind in PREFIX_KINDS.items() if col.startswith(prefix.value)), None)
+        if kind == "continuous":
             continuous_cols.append(col)
             continue
-        if col.startswith(CATEGORICAL_PREFIXES):
+        if kind == "categorical":
             categorical_cols.append(col)
             continue
 
-        if not col.startswith(PASSTHROUGH_PREFIXES):
+        if kind is None:
             log.warning("Column %s does not start with any known prefix. It may not be processed correctly.", col)
 
         # Use dtype as fallback

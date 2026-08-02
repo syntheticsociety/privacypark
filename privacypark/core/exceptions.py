@@ -5,14 +5,6 @@ class PrivacyParkError(Exception):
     """Base class for all privacypark exceptions."""
 
 
-class ConfigurationError(PrivacyParkError):
-    """Error in the workflow configuration."""
-
-
-class RegistryError(PrivacyParkError):
-    """Error in the registry."""
-
-
 class ModelClassFormatError(PrivacyParkError):
     """Error when a model class is not formatted correctly."""
 
@@ -35,19 +27,3 @@ class ProviderNotFoundError(PrivacyParkError):
         if available_providers:
             message += f". Available providers: {', '.join(available_providers)}"
         super().__init__(message)
-
-
-class DatasetError(PrivacyParkError):
-    """Error related to dataset processing."""
-
-
-class PreprocessingError(PrivacyParkError):
-    """Error during data preprocessing."""
-
-
-class GenerationError(PrivacyParkError):
-    """Error during synthetic data generation."""
-
-
-class ModuleError(PrivacyParkError):
-    """Error in a module execution."""

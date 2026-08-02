@@ -54,9 +54,6 @@ class GenerationModule(AbstractModule):
         self.sample_count = cfg.modules.generation.sample_count
         self.reps = cfg.modules.generation.reps
 
-    def _create_directories(self) -> None:
-        self.output_path.mkdir(parents=True, exist_ok=True)
-
     @checkpoint(relative_path="rep={repetition}/.symlinks.chk")
     async def create_samples(self, repetition: int) -> None:
         output_dir = self.output_path / f"rep={repetition}"

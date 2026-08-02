@@ -3,12 +3,8 @@
 import pytest
 
 from privacypark.core.exceptions import (
-    ConfigurationError,
-    DatasetError,
-    GenerationError,
+    ModelClassFormatError,
     ModelNotFoundError,
-    ModuleError,
-    PreprocessingError,
     PrivacyParkError,
     ProviderNotFoundError,
 )
@@ -30,6 +26,11 @@ def test_model_not_found_error() -> None:
         raise ModelNotFoundError("test_model")
 
 
+def test_model_class_format_error() -> None:
+    with pytest.raises(ModelClassFormatError, match=r"provider:model.*bad-model"):
+        raise ModelClassFormatError("bad-model")
+
+
 @pytest.mark.parametrize(
     ("provider", "available", "expected"),
     [
@@ -48,31 +49,11 @@ def test_provider_not_found_error(provider: str, available: list[str] | None, ex
 
 
 @pytest.mark.parametrize(
-    ("exception_class", "message"),
-    [
-        (ConfigurationError, "Invalid configuration"),
-        (DatasetError, "Dataset error"),
-        (PreprocessingError, "Preprocessing error"),
-        (GenerationError, "Generation error"),
-        (ModuleError, "Module error"),
-    ],
-)
-def test_specific_exceptions(exception_class: type[PrivacyParkError], message: str) -> None:
-    """Test specific exception types."""
-    with pytest.raises(exception_class, match=message):
-        raise exception_class(message)
-
-
-@pytest.mark.parametrize(
     "exception_class",
     [
+        ModelClassFormatError,
         ModelNotFoundError,
         ProviderNotFoundError,
-        ConfigurationError,
-        DatasetError,
-        PreprocessingError,
-        GenerationError,
-        ModuleError,
     ],
 )
 def test_exception_hierarchy(exception_class: type[PrivacyParkError]) -> None:
