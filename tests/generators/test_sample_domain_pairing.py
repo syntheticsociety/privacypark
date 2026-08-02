@@ -11,7 +11,13 @@ import pytest
 
 from privacypark.datatypes.domain import DomainConfig
 from privacypark.datatypes.workflow import Dataset, GenerationModule, Generator, Modules, WorkflowConfig
-from privacypark.generators.flow import GeneratorFlow, MissingDomainError, SingleRunGenerator, _restore_source_dtypes
+from privacypark.generators.flow import (
+    ExceptionGroup,
+    GeneratorFlow,
+    MissingDomainError,
+    SingleRunGenerator,
+    _restore_source_dtypes,
+)
 from privacypark.generators.preprocessing import inverse_transform_data, transform_data
 from privacypark.modules.generation import DatasetDomainCountError
 from privacypark.modules.generation import GenerationModule as GenerationModuleRunner
@@ -121,7 +127,7 @@ async def test_run_isolates_generator_failures(tmp_path: Path) -> None:
 
     flow.run_each = fake_run_each
 
-    with pytest.raises(ExceptionGroup) as excinfo:  # noqa: F821  # tests run on 3.14
+    with pytest.raises(ExceptionGroup) as excinfo:
         await flow.run()
 
     assert completed == ["ok"]  # sibling ran to completion despite the sibling failure

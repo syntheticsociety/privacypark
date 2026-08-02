@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import codecs
 import logging
+import re
 
 from typing import TYPE_CHECKING
+
+from privacypark.utils.resources import NULL_RUNTIME_MONITOR, NullRuntimeMonitor
 
 
 if TYPE_CHECKING:
     import asyncio
 
-    from privacypark.utils.resources import ResourcePool
+    from privacypark.ui.runtime import RuntimeMonitor
 
 
 process_log = logging.getLogger("privacypark.process")
+_SEPARATORS = re.compile(rb"([\r\n])")
 
 
 class StreamPipe:
@@ -32,13 +36,13 @@ class StreamPipe:
         self,
         run_id: str,
         stream_name: str,
-        resource_pool: ResourcePool | None = None,
+        monitor: RuntimeMonitor | NullRuntimeMonitor | None = None,
     ) -> None:
         self.run_id = run_id
         self.stream_name = stream_name
-        self.resource_pool = resource_pool
+        self.monitor = monitor if monitor is not None else NULL_RUNTIME_MONITOR
         self.lines: list[str] = []
-        self._buffer = bytearray()
+        self._buffer = b""
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._pending_cr_line: str | None = None
 
@@ -50,12 +54,7 @@ class StreamPipe:
 
         self.lines.append(line)
 
-        if self.resource_pool is not None and self.resource_pool.monitor is not None:
-            self.resource_pool.monitor.append_process_log(
-                run_id=self.run_id,
-                stream=self.stream_name,
-                line=line,
-            )
+        self.monitor.append_process_log(run_id=self.run_id, stream=self.stream_name, line=line)
 
         process_log.debug("[%s][%s] %s", self.run_id, self.stream_name, line)
 
@@ -70,31 +69,14 @@ class StreamPipe:
             self._publish(text)
         self._pending_cr_line = None
 
-    def _find_separator(self) -> tuple[int, int] | None:
-        """Find the next newline or carriage return in the buffer.
-
-        Returns:
-            Tuple of (position, separator_byte) or None if no separator found.
-        """
-        nl_pos = self._buffer.find(b"\n")
-        cr_pos = self._buffer.find(b"\r")
-
-        if nl_pos == -1 and cr_pos == -1:
-            return None
-        if nl_pos == -1:
-            return (cr_pos, b"\r"[0])
-        if cr_pos == -1:
-            return (nl_pos, b"\n"[0])
-        return (cr_pos, b"\r"[0]) if cr_pos < nl_pos else (nl_pos, b"\n"[0])
-
-    def _handle_separator(self, sep: int, raw_record: bytes) -> None:
+    def _handle_separator(self, separator: bytes, raw_record: bytes) -> None:
         """Handle a separator character, updating pending state or publishing."""
         text = self._decode(raw_record).rstrip()
 
-        if sep == b"\r"[0]:
+        if separator == b"\r":
             # Carriage return replaces the current terminal line.
             self._pending_cr_line = text or None
-        elif sep == b"\n"[0]:
+        else:
             # Newline commits the current visible line.
             if text:
                 self._publish(text)
@@ -104,11 +86,10 @@ class StreamPipe:
 
     def _flush_remaining(self) -> None:
         """Flush any remaining buffered data at end of stream."""
-        if self._buffer:
-            text = self._decode(bytes(self._buffer), final=True).rstrip()
-            if text:
-                self._publish(text)
-                self._pending_cr_line = None
+        text = self._decode(self._buffer, final=True).rstrip()
+        if text:
+            self._publish(text)
+            self._pending_cr_line = None
 
     async def stream(self, pipe: asyncio.StreamReader | None) -> list[str]:
         """Stream all output from the pipe.
@@ -128,22 +109,14 @@ class StreamPipe:
             if not chunk:
                 break
 
-            self._buffer.extend(chunk)
-
-            while True:
-                sep_info = self._find_separator()
-                if sep_info is None:
-                    break
-
-                split_pos, sep = sep_info
-                raw_record = bytes(self._buffer[:split_pos])
-                del self._buffer[: split_pos + 1]
-                self._handle_separator(sep, raw_record)
+            records = _SEPARATORS.split(self._buffer + chunk)
+            self._buffer = records.pop()
+            for raw_record, separator in zip(records[::2], records[1::2], strict=True):
+                self._handle_separator(separator, raw_record)
 
             # Hard guard against unbounded output with no separators.
             if len(self._buffer) >= self.MAX_RECORD_BYTES:
-                raw_record = bytes(self._buffer)
-                self._buffer.clear()
+                raw_record, self._buffer = self._buffer, b""
                 self._flush_unterminated_record(raw_record)
 
         self._flush_remaining()

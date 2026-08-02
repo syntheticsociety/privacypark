@@ -23,6 +23,26 @@ log = logging.getLogger(__name__)
 _EPSILON = 1e-9
 
 
+def _ignore_monitor_event(**_kwargs: object) -> None:
+    pass
+
+
+class NullRuntimeMonitor:
+    """Empty runtime monitor used when the Textual UI is disabled."""
+
+    configure_resources = staticmethod(_ignore_monitor_event)
+    register_process = staticmethod(_ignore_monitor_event)
+    mark_resources_acquired = staticmethod(_ignore_monitor_event)
+    mark_process_started = staticmethod(_ignore_monitor_event)
+    append_process_log = staticmethod(_ignore_monitor_event)
+    mark_process_finished = staticmethod(_ignore_monitor_event)
+    mark_process_failed = staticmethod(_ignore_monitor_event)
+    release_resources = staticmethod(_ignore_monitor_event)
+
+
+NULL_RUNTIME_MONITOR = NullRuntimeMonitor()
+
+
 @dataclass
 class _GPU:
     id: int
@@ -83,9 +103,8 @@ class ResourcePool:
         self._cpu_slots: list[str | None] = [None] * self._cpu_capacity
         self._anonymous_counter = 0
         self._warned_no_gpus = False
-        self.monitor = monitor
-        if self.monitor is not None:
-            self.monitor.configure_resources(total_gpus=len(self._gpus), total_cpu_slots=self._cpu_capacity)
+        self.monitor = monitor if monitor is not None else NULL_RUNTIME_MONITOR
+        self.monitor.configure_resources(total_gpus=len(self._gpus), total_cpu_slots=self._cpu_capacity)
         log.info(
             "ResourcePool: %d GPU(s), %d CPU slot(s), cpu_threshold=%.2f",
             len(self._gpus),
@@ -246,10 +265,10 @@ class ResourcePool:
             deadline=deadline,
         )
         try:
-            if self.monitor is not None and job_id is not None:
+            if job_id is not None:
                 self.monitor.mark_resources_acquired(run_id=job_id, gpu_id=gpu_id, cpu_slots=acquired_slots)
             yield gpu_id
         finally:
             await self._release(owner=owner, gpu_id=gpu_id, gpu_need=gpu_need)
-            if self.monitor is not None and job_id is not None:
+            if job_id is not None:
                 self.monitor.release_resources(run_id=job_id)

@@ -88,6 +88,7 @@ platforms = ["linux-64", "linux-aarch64"]
 packaging = ">=20,<22"
 attrs = "*"
 cattrs = "*"
+exceptiongroup = "*"
 filelock = "*"
 
 [tool.pixi.feature.cuda]
