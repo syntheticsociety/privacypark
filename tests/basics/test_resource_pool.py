@@ -8,6 +8,28 @@ import pytest
 from privacypark.utils.resources import ResourcePool
 
 
+@pytest.fixture(autouse=True)
+def _clear_cuda_visible_devices(monkeypatch) -> None:
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+
+
+def test_pool_maps_logical_ids_to_parent_visible_devices(monkeypatch) -> None:
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4, 5")
+    pool = ResourcePool(num_gpus=2)
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "6,7")
+
+    assert pool.cuda_visible_device(0) == "4"
+    assert pool.cuda_visible_device(1) == "5"
+
+
+def test_pool_rejects_more_gpus_than_parent_exposes(monkeypatch) -> None:
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4,5")
+
+    with pytest.raises(ValueError, match=r"settings\.num_gpus is 3.*only 2"):
+        ResourcePool(num_gpus=3)
+
+
 @pytest.mark.asyncio
 async def test_fractional_jobs_pack_onto_one_gpu() -> None:
     """Best-fit packs small jobs together so other GPUs stay free for large jobs."""
