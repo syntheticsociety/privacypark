@@ -38,7 +38,7 @@ class GeneratorRegistry:
         "builtin": ProviderConfig(
             actor_class_name="BuiltinActor",
             nominal_encoder="passthrough",
-            continuous_encoder="kbin",
+            continuous_encoder="passthrough",
         ),
         "sdv": ProviderConfig(
             actor_class_name="SDVActor",
@@ -70,8 +70,8 @@ class GeneratorRegistry:
         "ctabgan": ProviderConfig(
             actor_class_name="CTABGANActor",
             pixi_env="env-ctabgan",
-            nominal_encoder="passthrough",
-            continuous_encoder="passthrough",
+            nominal_encoder="OrdinalEncoder",
+            continuous_encoder="minmax",
             num_gpus=1.0,
         ),
         "privatepgm": ProviderConfig(
