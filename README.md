@@ -84,11 +84,16 @@ The `workflow.yaml` file is the main configuration file, structured as follows:
 
 ```yaml
 settings:
+  num_cpus: null  # null auto-detects the available CPUs
+  num_gpus: null  # null auto-detects CUDA GPUs; use 0 to disable GPU scheduling
   seed: 12345678
   modules:
     - modules.generation
 ```
 
+- `num_cpus`: CPUs available to generator workers. Setting it to`null` uses all available CPUs.
+- `num_gpus`: CUDA GPUs available to generator workers. Setting it to `null` uses all GPUs; set to `0` to disable GPU
+  scheduling, or an integer to override the detected count.
 - `seed`: Random seed for reproducibility
 - `modules`: List of modules to run. The code currently supports `modules.generation`.
 

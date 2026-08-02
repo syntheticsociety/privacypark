@@ -4,12 +4,15 @@ import asyncio
 
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from privacypark.datatypes.workflow import Dataset, GenerationModule, Generator, Modules, WorkflowConfig
-from privacypark.generators.flow import GeneratorFlow, MissingDomainError
+from privacypark.generators.flow import GeneratorFlow, MissingDomainError, SingleRunGenerator
 from privacypark.modules.generation import DatasetDomainCountError
 from privacypark.modules.generation import GenerationModule as GenerationModuleRunner
+from privacypark.ui.runtime import RuntimeMonitor
+from privacypark.utils.resources import ResourcePool
 
 
 def _make_dataset(tmp_path: Path) -> tuple[Dataset, Path]:
@@ -119,3 +122,46 @@ async def test_run_isolates_generator_failures(tmp_path: Path) -> None:
 
     assert completed == ["ok"]  # sibling ran to completion despite the sibling failure
     assert len(excinfo.value.exceptions) == 1
+
+
+@pytest.mark.asyncio
+async def test_resource_configuration_error_marks_queued_process_failed(tmp_path: Path, mocker) -> None:
+    """A RuntimeError before launch must kick the process out of the queued state."""
+    sample_path = tmp_path / "sample.csv"
+    domain_path = tmp_path / "sample.csv.json"
+    sample_path.write_text("x\n1\n")
+    domain_path.write_text("{}")
+    monitor = RuntimeMonitor()
+    pool = ResourcePool(num_gpus=0, num_cpus=1, monitor=monitor)
+    runner = SingleRunGenerator(
+        module_name="module.generation",
+        sample_df_path=sample_path,
+        domain_path=domain_path,
+        generator_config=Generator(model="rap:rap", name="rap"),
+        rep=0,
+        synth_count=1,
+        output_path=tmp_path / "out",
+        resource_pool=pool,
+    )
+    mocker.patch.object(pd.DataFrame, "to_parquet")
+
+    with pytest.raises(RuntimeError, match="machine has none"):
+        await runner.run_generator_subprocess(pd.DataFrame({"x": [1]}))
+
+    (record,) = monitor.snapshot().processes
+    assert record.status == "failed"
+    assert record.finished_at is not None
+    assert record.error is not None
+    assert "machine has none" in record.error
+
+
+def test_generator_flow_auto_detects_gpus_when_setting_is_omitted(tmp_path: Path, mocker) -> None:
+    """The default None setting preserves automatic CUDA device discovery."""
+    mocker.patch("privacypark.generators.flow.torch.cuda.device_count", return_value=3)
+    cfg = WorkflowConfig(
+        modules=Modules(generation=GenerationModule(output_path=str(tmp_path / "out"))),
+    )
+
+    flow = GeneratorFlow("module.generation", cfg, ui=None)
+
+    assert len(flow.resource_pool._gpus) == 3

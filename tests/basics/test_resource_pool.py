@@ -145,7 +145,7 @@ async def test_gpu_request_without_gpus_falls_back_to_cpu(caplog) -> None:
             assert gpu is None
         async with pool.acquire(num_gpus=0.5) as gpu:
             assert gpu is None
-    warnings = [r for r in caplog.records if "pool has none" in r.getMessage()]
+    warnings = [r for r in caplog.records if "machine has none" in r.getMessage()]
     assert len(warnings) == 1
 
 
