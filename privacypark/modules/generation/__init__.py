@@ -3,7 +3,7 @@ import logging
 from pathlib import Path
 
 from privacypark.datatypes import WorkflowConfig
-from privacypark.generators import GeneratorFlow
+from privacypark.generators.flow import GeneratorFlow
 from privacypark.modules.base.module import AbstractModule
 from privacypark.utils import derive_seed, load_df, make_rng
 from privacypark.utils.decorators import checkpoint

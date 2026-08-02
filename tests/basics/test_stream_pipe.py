@@ -1,5 +1,3 @@
-import asyncio
-
 import pytest
 
 from privacypark.utils.stream_pipe import StreamPipe
@@ -19,9 +17,9 @@ class _FakeReader:
         return chunk
 
 
-async def _collect(data: bytes) -> list[str]:
+async def _collect(data: bytes, *, chunk_size: int = 4) -> list[str]:
     pipe = StreamPipe(run_id="test", stream_name="stdout")
-    return await pipe.stream(_FakeReader(data))
+    return await pipe.stream(_FakeReader(data, chunk_size=chunk_size))
 
 
 @pytest.mark.asyncio
@@ -47,3 +45,35 @@ async def test_multiple_cr_updates_then_eof() -> None:
 @pytest.mark.asyncio
 async def test_newline_with_empty_text_publishes_pending_cr() -> None:
     assert await _collect(b"progress\r\n") == ["progress"]
+
+
+@pytest.mark.asyncio
+async def test_crlf_split_across_chunks() -> None:
+    assert await _collect(b"progress\r\n", chunk_size=1) == ["progress"]
+
+
+@pytest.mark.asyncio
+async def test_utf8_character_split_across_chunks() -> None:
+    assert await _collect("café\n".encode(), chunk_size=1) == ["café"]
+
+
+@pytest.mark.asyncio
+async def test_empty_records_are_dropped() -> None:
+    assert await _collect(b"\nfirst\n\nsecond\n") == ["first", "second"]
+
+
+@pytest.mark.asyncio
+async def test_incomplete_oversized_utf8_record_is_flushed() -> None:
+    pipe = StreamPipe(run_id="test", stream_name="stdout")
+    pipe.MAX_RECORD_BYTES = 1
+
+    assert await pipe.stream(_FakeReader(b"\xc3", chunk_size=1)) == ["�"]
+
+
+@pytest.mark.asyncio
+async def test_published_lines_are_forwarded_to_monitor(mocker) -> None:
+    monitor = mocker.Mock()
+    pipe = StreamPipe(run_id="run", stream_name="stderr", monitor=monitor)
+
+    assert await pipe.stream(_FakeReader(b"failure\n")) == ["failure"]
+    monitor.append_process_log.assert_called_once_with(run_id="run", stream="stderr", line="failure")

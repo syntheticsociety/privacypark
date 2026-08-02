@@ -1,5 +1,6 @@
 """Reproducibility regression tests: seed derivation and pipeline runs."""
 
+import json
 import os
 import subprocess
 import sys
@@ -75,21 +76,24 @@ class TestSeedWorker:
         return path
 
     def _run_worker(self, input_path: Path, output_path: Path, seed: int | None) -> None:
+        params_path = output_path.with_suffix(".params.json")
+        params_path.write_text(
+            json.dumps(
+                {
+                    "model": "builtin:resample",
+                    "input": str(input_path),
+                    "output": str(output_path),
+                    "count": 50,
+                    "seed": seed,
+                }
+            )
+        )
         command = [
             sys.executable,
             "-m",
             "privacypark.generators.worker",
-            "--model",
-            "builtin:resample",
-            "--input",
-            str(input_path),
-            "--output",
-            str(output_path),
-            "--count",
-            "50",
+            str(params_path),
         ]
-        if seed is not None:
-            command.extend(["--seed", str(seed)])
         subprocess.run(command, cwd=PROJECT_ROOT, capture_output=True, text=True, check=True)  # noqa: S603
 
     def test_same_seed_is_byte_identical(self, input_path: Path, tmp_path: Path) -> None:
@@ -105,7 +109,6 @@ class TestSeedWorker:
         assert not pd.read_parquet(first).equals(pd.read_parquet(second))
 
     def test_unseeded_run_works(self, input_path: Path, tmp_path: Path) -> None:
-        # --seed is optional again: omitting it must mean "do not seed", not seed 0.
         output = tmp_path / "unseeded.parquet"
         self._run_worker(input_path, output, seed=None)
         assert len(pd.read_parquet(output)) == 50

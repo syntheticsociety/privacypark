@@ -1,0 +1,85 @@
+import json
+import subprocess
+import sys
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pandas as pd
+
+from privacypark.generators import worker
+
+
+def test_worker_parser_accepts_params_file() -> None:
+    args = worker.build_parser().parse_args(["params.json"])
+
+    assert args.params_file == Path("params.json")
+
+
+def test_worker_loads_configuration_from_file(tmp_path: Path, monkeypatch, mocker) -> None:
+    params = {
+        "model": "test:example",
+        "input": str(tmp_path / "input.parquet"),
+        "output": str(tmp_path / "output.parquet"),
+        "seed": 42,
+        "strict": True,
+        "count": 2,
+        "model_params": {"model": "value"},
+        "fit_params": {"fit": "value"},
+        "gen_params": {"gen": "value"},
+        "bounds": {"x": {"min": 0, "max": 1}},
+    }
+    params_path = tmp_path / "params.json"
+    params_path.write_text(json.dumps(params))
+    source = pd.DataFrame({"x": [1, 2]})
+    generated = pd.DataFrame({"x": [3, 4]})
+    calls = {}
+
+    class TestActor:
+        def __init__(self, model_name, **kwargs) -> None:
+            calls["init"] = (model_name, kwargs)
+
+        def set_bounds(self, bounds) -> None:
+            calls["bounds"] = bounds
+
+        def fit_and_generate(self, data, **kwargs):
+            calls["generate"] = (data, kwargs)
+            return generated
+
+    monkeypatch.setattr(
+        worker.GeneratorRegistry,
+        "resolve_provider",
+        lambda _model: (SimpleNamespace(actor_class_name="TestActor"), "example"),
+    )
+    monkeypatch.setattr(worker.actor_module, "TestActor", TestActor, raising=False)
+    monkeypatch.setattr(worker.utils.random, "RANDOM_SEED", None)
+    monkeypatch.setattr(worker.utils.random, "STRICT_DETERMINISM", False)
+    read_parquet = mocker.patch.object(worker.pd, "read_parquet", return_value=source)
+    to_parquet = mocker.patch.object(pd.DataFrame, "to_parquet")
+    seed_random = mocker.patch.object(worker, "seed_random")
+
+    worker.main([str(params_path)])
+
+    read_parquet.assert_called_once_with(params["input"])
+    seed_random.assert_called_once_with(42, strict=True)
+    assert worker.utils.random.RANDOM_SEED == 42
+    assert worker.utils.random.STRICT_DETERMINISM is True
+    assert calls["init"] == (
+        "example",
+        {
+            "model_params": params["model_params"],
+            "fit_params": params["fit_params"],
+            "gen_params": params["gen_params"],
+        },
+    )
+    assert calls["bounds"] == params["bounds"]
+    generated_data, generate_kwargs = calls["generate"]
+    pd.testing.assert_frame_equal(generated_data, source)
+    assert generate_kwargs == {"count": 2, "_random_seed": 42}
+    to_parquet.assert_called_once_with(params["output"], index=False)
+
+
+def test_importing_worker_does_not_import_orchestration() -> None:
+    code = "import sys; import privacypark.generators.worker; assert 'privacypark.generators.flow' not in sys.modules"
+
+    subprocess.run([sys.executable, "-c", code], check=True)  # noqa: S603  # trusted interpreter and source
