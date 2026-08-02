@@ -27,3 +27,13 @@ class TestTableDiffusionActor(AbstractActorTest):
         """Create a TableDiffusion actor with various models and epsilon values for testing."""
         model_name, model_params = request.param
         return self.create_actor(model_name, model_params)
+
+    @pytest.mark.parametrize(
+        "model_name", ["dpattentionvae", "dpattentiongan", "dpautogan", "pategan", "tablediffusion"]
+    )
+    def test_models_store_privacy_parameters(self, model_name):
+        actor = self.create_actor(model_name, {"cuda": False, "epsilon_target": 3.0, "delta": 4e-6})
+
+        model = actor.get_model_instance()
+
+        assert (model.epsilon_target, model._delta) == (3.0, 4e-6)

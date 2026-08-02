@@ -162,7 +162,7 @@ async def test_resource_configuration_error_marks_queued_process_failed(tmp_path
 def test_generator_flow_auto_detects_gpus_when_setting_is_omitted(tmp_path: Path, monkeypatch, mocker) -> None:
     """The default None setting preserves automatic CUDA device discovery."""
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
-    mocker.patch("privacypark.generators.flow.torch.cuda.device_count", return_value=3)
+    mocker.patch("torch.cuda.device_count", return_value=3)
     cfg = WorkflowConfig(
         modules=Modules(generation=GenerationModule(output_path=str(tmp_path / "out"))),
     )

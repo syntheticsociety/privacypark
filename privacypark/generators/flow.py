@@ -14,7 +14,6 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 import pandas as pd
-import torch
 
 from attrs import evolve
 
@@ -348,7 +347,11 @@ class GeneratorFlow(AbstractModule):
         self.synth_count = module.synth_count
         self.output_path = Path(module.output_path)  # Add after super().__init__
         num_cpus = cfg.settings.num_cpus if cfg.settings.num_cpus is not None else max(1, os.cpu_count() or 1)
-        num_gpus = cfg.settings.num_gpus if cfg.settings.num_gpus is not None else torch.cuda.device_count()
+        num_gpus = cfg.settings.num_gpus
+        if num_gpus is None:
+            import torch
+
+            num_gpus = torch.cuda.device_count()
         monitor = ui.monitor if ui is not None else None
         self.resource_pool = ResourcePool(num_gpus=num_gpus, num_cpus=num_cpus, monitor=monitor)
 
