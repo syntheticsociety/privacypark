@@ -1,6 +1,7 @@
 """Tests for ResourcePool GPU selection and queue behavior."""
 
 import asyncio
+import logging
 
 import pytest
 
@@ -136,11 +137,16 @@ async def _hold(pool: ResourcePool, **kwargs: object) -> None:
 
 
 @pytest.mark.asyncio
-async def test_gpu_request_without_gpus_raises() -> None:
+async def test_gpu_request_without_gpus_falls_back_to_cpu(caplog) -> None:
+    """With an empty GPU pool, GPU requests degrade to CPU-only jobs with a single warning."""
     pool = ResourcePool(num_gpus=0, num_cpus=4)
-    with pytest.raises(RuntimeError, match="requires"):
-        async with pool.acquire(num_gpus=1.0):
-            pass
+    with caplog.at_level(logging.WARNING, logger="privacypark.utils.resources"):
+        async with pool.acquire(num_gpus=1.0) as gpu:
+            assert gpu is None
+        async with pool.acquire(num_gpus=0.5) as gpu:
+            assert gpu is None
+    warnings = [r for r in caplog.records if "pool has none" in r.getMessage()]
+    assert len(warnings) == 1
 
 
 @pytest.mark.asyncio

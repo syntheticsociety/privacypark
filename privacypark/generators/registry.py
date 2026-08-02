@@ -19,12 +19,16 @@ class ProviderConfig:
     """Immutable configuration for a generator provider."""
 
     actor_class_name: str
+    # When pixi_env is None, the worker runs with the orchestrator's own interpreter, inheriting its environment.
+    # CUDA is only available when the orchestrator itself runs in a GPU environment (pixi run -e default-gpu ...).
     pixi_env: str | None = None
     env_vars: dict[str, str] = field(default_factory=dict)
     nominal_encoder: NominalEncoderType = "OrdinalEncoder"
     continuous_encoder: ContinuousEncoderType = "minmax"
     num_cpus: float | Callable[[str], float] = 1.0
     num_gpus: float | Callable[[str], float] = 0.0
+    # Providers that can run without CUDA run on CPU when the machine has no GPUs
+    gpu_optional: bool = True
 
 
 class GeneratorRegistry:
@@ -61,6 +65,7 @@ class GeneratorRegistry:
             nominal_encoder="OrdinalEncoder",
             continuous_encoder="kbin",
             num_gpus=1.0,
+            gpu_optional=False,
         ),
         "ctabgan": ProviderConfig(
             actor_class_name="CTABGANActor",
@@ -76,6 +81,7 @@ class GeneratorRegistry:
             nominal_encoder="OrdinalEncoder",
             continuous_encoder="kbin",
             num_gpus=0.1,
+            gpu_optional=False,
         ),
         "tablediffusion": ProviderConfig(
             actor_class_name="TableDiffusionActor",

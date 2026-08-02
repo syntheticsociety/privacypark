@@ -68,6 +68,7 @@ class ResourcePool:
         self._cpu_capacity = max(0, math.floor(float(num_cpus)))
         self._cpu_slots: list[str | None] = [None] * self._cpu_capacity
         self._anonymous_counter = 0
+        self._warned_no_gpus = False
         self.monitor = monitor
         if self.monitor is not None:
             self.monitor.configure_resources(total_gpus=len(self._gpus), total_cpu_slots=self._cpu_capacity)
@@ -184,6 +185,7 @@ class ResourcePool:
         num_cpus: float = 1.0,
         timeout: float | None = None,
         job_id: str | None = None,
+        gpu_optional: bool = True,
     ) -> AsyncIterator[int | None]:
         """Yield the physical GPU id assigned to the caller, or ``None`` for CPU-only."""
         gpu_need = float(num_gpus)
@@ -192,9 +194,20 @@ class ResourcePool:
         owner = job_id or self._next_owner()
 
         if needs_gpu and not self._gpus:
-            raise RuntimeError(
-                f"Generator requires {num_gpus} GPU(s) but the pool has none. Set 'num_gpus' in workflow settings."
-            )
+            if not gpu_optional:
+                raise RuntimeError(
+                    f"Generator requires {num_gpus} GPU(s) but the machine has none. Set 'num_gpus' in workflow settings."
+                )
+            if not self._warned_no_gpus:
+                self._warned_no_gpus = True
+                log.warning(
+                    "Job '%s' requested %.2f GPU(s) but the machine has none; "
+                    "generators will run on CPU instead. Set 'num_gpus' in workflow settings to use GPUs.",
+                    owner,
+                    gpu_need,
+                )
+            gpu_need = 0.0
+            needs_gpu = False
         if needs_gpu and gpu_need > max(gpu.capacity for gpu in self._gpus) + _EPSILON:
             raise RuntimeError(
                 f"Generator requires {num_gpus} GPU(s) but no single GPU can satisfy that; requests must fit one device."

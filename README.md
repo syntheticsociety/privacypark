@@ -13,9 +13,9 @@
 
 Before installing PrivacyPark, ensure you have:
 
-- [pixi](https://pixi.sh/latest/) package manager
+- [pixi](https://pixi.prefix.dev/latest/) package manager
 - Git
-- For GPU support: CUDA drivers
+- For GPU support: a CUDA driver (13+) on Linux x86-64
 
 ## Installation
 
@@ -24,20 +24,25 @@ Before installing PrivacyPark, ensure you have:
 ```bash
 git clone https://github.com/synthetic-society/privacypark.git
 cd privacypark
-pixi install --frozen --all
+pixi install --frozen
 ```
 
 > [!NOTE]
-> Pixi creates separate Python environments for packages with incompatible dependencies:
-> - default: For core packages, as well as builtin and RAP-based generators
-> - env-tests: For first-party tests
+> By default, this installs the CPU-only `default` environment. Pixi installs other environments when they are first used.
+> The available environments are:
+> - default: Core packages and built-in generators on CPU
+> - env-tests: First-party tests on CPU
+> - default-gpu: Core packages and GPU generators
+> - env-tests-gpu: First-party tests with GPU dependencies
 > - env-sdv: For SDV-based generators
 > - env-synthcity: For SynthCity-based generators
 > - env-dpart: For DPart-based generators
-> - env-ctabgan: For CTAB-GAN+ with differential privacy
-> - env-privatepgm: For Private-PGM models
-> - env-tablediffusion: For TableDiffusion models
-> - env-tabpfn: For TabPFN models
+> - env-ctabgan: For CTAB-GAN+ with differential privacy (CUDA)
+> - env-privatepgm: For Private-PGM models (CUDA)
+> - env-tablediffusion: For TableDiffusion models (CUDA)
+> - env-tabpfn: For TabPFN models (CUDA)
+>
+> To install a specific environment ahead of time, run `pixi install --frozen -e <environment>`.
 
 ## Usage
 
@@ -61,6 +66,14 @@ example-workflow/
 
 ```bash
 pixi run privacypark -c example-workflow/workflow.yaml
+```
+
+CUDA is not enabled or detected by default. The command above runs privacypark in the `default` environment
+with CPU only. On a machine with CUDA GPUs, run privacypark in the `default-gpu` environment instead so that
+all models can use CUDA if they need:
+
+```bash
+pixi run -e default-gpu privacypark -c example-workflow/workflow.yaml
 ```
 
 ## Configuration
@@ -212,14 +225,14 @@ PrivacyPark follows a subprocess-based architecture:
 
 ## Troubleshooting
 
-- **Supported OS and libraries:** PrivacyPark has been tested on macOS and GNU/Linux, with GPU support on GNU/Linux
-  with CUDA. Some generators may not work on macOS.
-- **Environment compatibility:** Core/default/test environments use Python 3.14. Most provider environments use
-  Python 3.10 because their dependencies are incompatible with each other.
+- **Supported systems:** The CPU environments support Linux x86-64 and ARM64. CUDA environments require Linux
+  x86-64 and a CUDA 13-compatible driver.
+- **Environment compatibility:** The default and test environments use Python 3.14. Most provider environments use
+  Python 3.10.
 - **CUDA Issues:** If you encounter CUDA errors, check the compatibility of PyTorch/TensorFlow with your CUDA version
   and test that the CUDA version is correctly installed. You can test CUDA with the following command:
   ```bash
-  pixi run -e [ENVIRONMENT NAME] python -c "import torch; print(torch.cuda.is_available())"
+  pixi run -e default-gpu python -c "import torch; print(torch.cuda.is_available())"
   ```
 - **PyKeOps:** If you encounter compilation issues with PyKeOps using synthcity, ensure you have
   `nvidia-cuda-toolkit` installed and try running the following commands to compile PyKeOps kernels for all your CUDA

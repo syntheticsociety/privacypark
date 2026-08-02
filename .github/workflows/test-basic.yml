@@ -13,18 +13,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6.0.2
 
-      - name: Setup pixi
-        uses: prefix-dev/setup-pixi@v0.9.6
-        with:
-          pixi-version: v0.69.0
-          cache: true
-          cache-write: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
-          frozen: true
-          environments: env-tests-cpu
+      - name: Setup environments
+        uses: ./.github/actions/setup
 
-
-      - name: Run basic unit tests
-        run: pixi run -e env-tests-cpu pytest tests/basics/ -v --tb=short
-
-      - name: Run preprocessing tests
-        run: pixi run -e env-tests-cpu pytest tests/generators/preprocessing/ -v --tb=short
+      - name: Run tests
+        run: pixi run test-cpu
