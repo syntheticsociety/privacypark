@@ -174,6 +174,7 @@ class SingleRunGenerator:
                     num_gpus=gpus,
                     num_cpus=cpus,
                     job_id=run_id,
+                    gpu_optional=self.provider_config.gpu_optional,
                 ) as gpu_id:
                     if gpu_id is not None:
                         env["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
