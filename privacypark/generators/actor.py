@@ -172,6 +172,13 @@ class SynthCityActor(AbstractActor):
 
         return Plugins().get_type(model_name)
 
+    def get_model_instance(self, **kwargs: dict) -> ModelProtocol:
+        if self._model_name == "pategan" and self._model_params.get("delta") is not None:
+            self._log_warning(
+                "PATEGAN ignores delta=%s and calculates it from the training data.", self._model_params["delta"]
+            )
+        return super().get_model_instance(**kwargs)
+
     def generate_data(self, model: ModelProtocol, count: int) -> pd.DataFrame:
         self._log_debug("Generating %d samples with parameters %s", count, self._gen_params)
         df = model.generate(count, **self._gen_params).dataframe()
@@ -201,7 +208,7 @@ class DPartActor(AbstractActor):
         self._bounds = bounds
 
     def fit_model(self, data: pd.DataFrame) -> ModelProtocol:
-        model = self.get_model_instance()
+        model = self.get_model_instance(**self._fit_params)
         if self._bounds:
             self._log_debug("Setting DP bounds: %s", self._bounds)
             model.bounds = self._bounds

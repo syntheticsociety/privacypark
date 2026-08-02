@@ -34,6 +34,7 @@ download-models = {depends-on = [{task = "download-tabpfn-models", environment =
 test-cpu = {depends-on = [{task = "pytest", environment = "env-tests"}]}
 test-vendors = {depends-on = [
     {task = "pytest-file", environment = "env-tests-dpart", args = ["tests/vendors/test_dpart.py"]},
+    {task = "pytest-file", environment = "env-tests-synthcity", args = ["tests/vendors/test_synthcity.py"]},
     {task = "pytest-file", environment = "env-tests-ctabgan", args = ["tests/vendors/test_ctab.py"]},
     {task = "pytest-file", environment = "env-tests-privatepgm", args = ["tests/vendors/test_privatepgm.py"]},
     {task = "pytest-file", environment = "env-tests-tablediffusion", args = ["tests/vendors/test_tablediffusion.py"]},
@@ -68,6 +69,7 @@ env-tabpfn = {features = ["cuda", "tabpfn", "min-reqs", "py310"], no-default-fea
 env-privatepgm = {features = ["privatepgm", "min-reqs", "py310"], no-default-feature = true, solve-group = "privatepgm"}
 env-tablediffusion = {features = ["tablediffusion", "min-reqs", "py310"], no-default-feature = true, solve-group = "tablediffusion"}
 env-tests-dpart = {features = ["portable", "dpart", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "dpart"}
+env-tests-synthcity = {features = ["portable", "synthcity", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "synthcity"}
 env-tests-ctabgan = {features = ["cuda", "ctabgan", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "ctabgan"}
 env-tests-privatepgm = {features = ["privatepgm", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "privatepgm"}
 env-tests-tablediffusion = {features = ["tablediffusion", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "tablediffusion"}

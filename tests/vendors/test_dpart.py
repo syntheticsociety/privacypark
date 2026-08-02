@@ -23,3 +23,17 @@ class TestDPartActor(AbstractActorTest):
     def actor(self, request):
         model_name, model_params = request.param
         return self.create_actor(model_name, model_params)
+
+    @pytest.mark.parametrize(
+        ("model_name", "dependency_epsilon", "column_epsilon"),
+        [("privbayes", 0.5, 0.25), ("dpsynthpop", 0, 0.5), ("independent", 0, 0.5)],
+    )
+    def test_models_use_epsilon_from_fit_params(
+        self, model_name, dependency_epsilon, column_epsilon, data_two_continuous
+    ):
+        actor = self.create_actor(model_name, fit_params={"epsilon": 1.0})
+
+        model = actor.fit_model(data_two_continuous)
+
+        assert model.dep_manager.epsilon == dependency_epsilon
+        assert {method.epsilon for method in model.methods.values()} == {column_epsilon}
