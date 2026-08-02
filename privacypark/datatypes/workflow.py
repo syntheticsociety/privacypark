@@ -32,6 +32,7 @@ def _expand_glob(value: str | list[str | Path]) -> list[Path]:
 @define
 class Settings:
     num_cpus: int | None = field(default=None, validator=optional(ge(0)))
+    # None auto-detects CUDA devices; use 0 to explicitly disable GPU scheduling
     num_gpus: int | None = field(default=None, validator=optional(ge(0)))
     seed: int | None = None
     modules: list[str] = Factory(list)
@@ -121,5 +122,4 @@ class WorkflowConfig:
     dataset: Dataset = Factory(Dataset)
     generators: dict[str, Generator] = Factory(dict)
     modules: Modules = Factory(Modules)
-
 

@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 import pandas as pd
+import torch
 
 from attrs import evolve
 
@@ -169,6 +170,7 @@ class SingleRunGenerator:
                     command=command,
                 )
             log.debug("[%s] Waiting for resources (gpus=%g, cpus=%g)", name, gpus, cpus)
+            failure_marked = False
             try:
                 async with self.resource_pool.acquire(
                     num_gpus=gpus,
@@ -192,6 +194,7 @@ class SingleRunGenerator:
                     except Exception as exc:
                         if self.resource_pool.monitor is not None:
                             self.resource_pool.monitor.mark_process_failed(run_id=run_id, error=str(exc))
+                            failure_marked = True
                         raise
 
                     if self.resource_pool.monitor is not None:
@@ -217,6 +220,7 @@ class SingleRunGenerator:
                             await terminate_process(process)
                             if self.resource_pool.monitor is not None:
                                 self.resource_pool.monitor.mark_process_failed(run_id=run_id, error="cancelled")
+                                failure_marked = True
                     completed_returncode = (
                         process.returncode if process.returncode is not None else completed_returncode
                     )
@@ -230,6 +234,7 @@ class SingleRunGenerator:
                                 error=error_output,
                                 returncode=completed_returncode,
                             )
+                            failure_marked = True
                     log.debug("[%s] Subprocess finished (pid=%s, rc=%s)", name, process.pid, completed_returncode)
 
                 stdout_text = "\n".join(line for line in stdout_lines if line).strip()
@@ -251,7 +256,7 @@ class SingleRunGenerator:
                         run_id=run_id, returncode=completed_returncode or 0
                     )
             except Exception as exc:
-                if self.resource_pool.monitor is not None and not isinstance(exc, RuntimeError):
+                if self.resource_pool.monitor is not None and not failure_marked:
                     self.resource_pool.monitor.mark_process_failed(run_id=run_id, error=str(exc))
                 raise
 
@@ -297,7 +302,7 @@ class GeneratorFlow(AbstractModule):
         self.synth_count = module.synth_count
         self.output_path = Path(module.output_path)  # Add after super().__init__
         num_cpus = cfg.settings.num_cpus if cfg.settings.num_cpus is not None else max(1, os.cpu_count() or 1)
-        num_gpus = cfg.settings.num_gpus if cfg.settings.num_gpus is not None else 0
+        num_gpus = cfg.settings.num_gpus if cfg.settings.num_gpus is not None else torch.cuda.device_count()
         monitor = ui.monitor if ui is not None else None
         self.resource_pool = ResourcePool(num_gpus=num_gpus, num_cpus=num_cpus, monitor=monitor)
 
