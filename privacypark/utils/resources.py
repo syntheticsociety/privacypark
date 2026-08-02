@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import os
 
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -62,7 +63,20 @@ class ResourcePool:
         cpu_threshold: float = 0.0,
         monitor: RuntimeMonitor | None = None,
     ) -> None:
-        self._gpus = [_GPU(id=i) for i in range(max(0, int(num_gpus)))]
+        gpu_count = max(0, int(num_gpus))
+        configured_devices = os.environ.get("CUDA_VISIBLE_DEVICES")
+        if configured_devices is None:
+            self._visible_devices = tuple(str(gpu_id) for gpu_id in range(gpu_count))
+        else:
+            devices = tuple(map(str.strip, configured_devices.split(",")))
+            end = next((index for index, device in enumerate(devices) if device in ("", "-1")), len(devices))
+            self._visible_devices = devices[:end]
+        if gpu_count > len(self._visible_devices):
+            raise ValueError(
+                f"settings.num_gpus is {gpu_count}, but CUDA_VISIBLE_DEVICES lists only "
+                f"{len(self._visible_devices)} device(s)."
+            )
+        self._gpus = [_GPU(id=i) for i in range(gpu_count)]
         self._cpu_threshold = cpu_threshold
         self._cond = asyncio.Condition()
         self._cpu_capacity = max(0, math.floor(float(num_cpus)))
@@ -78,6 +92,10 @@ class ResourcePool:
             self._cpu_capacity,
             cpu_threshold,
         )
+
+    def cuda_visible_device(self, gpu_id: int) -> str:
+        """Return the configured device for a GPU in this pool."""
+        return self._visible_devices[gpu_id]
 
     def _best_fit(self, need: float, owner: str) -> int | None:
         """Pack onto the fullest GPU that still fits ``need``, skipping devices reserved for another job."""

@@ -179,7 +179,7 @@ class SingleRunGenerator:
                     gpu_optional=self.provider_config.gpu_optional,
                 ) as gpu_id:
                     if gpu_id is not None:
-                        env["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
+                        env["CUDA_VISIBLE_DEVICES"] = self.resource_pool.cuda_visible_device(gpu_id)
                     log.debug(
                         "[%s] Resources acquired (GPU=%s), launching subprocess: %s", name, gpu_id, " ".join(command)
                     )
