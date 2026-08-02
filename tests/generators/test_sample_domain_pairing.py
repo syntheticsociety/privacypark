@@ -1,14 +1,18 @@
 """Sample/domain pairing is keyed by dataset stem and survives partial-failure reruns."""
 
 import asyncio
+import logging
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
+from privacypark.datatypes.domain import DomainConfig
 from privacypark.datatypes.workflow import Dataset, GenerationModule, Generator, Modules, WorkflowConfig
-from privacypark.generators.flow import GeneratorFlow, MissingDomainError, SingleRunGenerator
+from privacypark.generators.flow import GeneratorFlow, MissingDomainError, SingleRunGenerator, _restore_source_dtypes
+from privacypark.generators.preprocessing import inverse_transform_data, transform_data
 from privacypark.modules.generation import DatasetDomainCountError
 from privacypark.modules.generation import GenerationModule as GenerationModuleRunner
 from privacypark.ui.runtime import RuntimeMonitor
@@ -166,3 +170,85 @@ def test_generator_flow_auto_detects_gpus_when_setting_is_omitted(tmp_path: Path
     flow = GeneratorFlow("module.generation", cfg, ui=None)
 
     assert len(flow.resource_pool._gpus) == 3
+
+
+@pytest.mark.asyncio
+async def test_run_restores_source_dtypes_in_saved_csv(tmp_path: Path, mocker) -> None:
+    sample_path = tmp_path / "sample.csv"
+    domain_path = tmp_path / "sample.csv.json"
+    sample_path.write_text("count,score,active,label\n20,1.5,true,alpha\n35,2.5,false,beta\n")
+    domain_path.write_text(
+        '{"features":{"count":"continuous","score":"continuous","active":"nominal","label":"nominal"}}'
+    )
+    runner = SingleRunGenerator(
+        module_name="module.generation",
+        sample_df_path=sample_path,
+        domain_path=domain_path,
+        generator_config=Generator(model="builtin:resample", name="resample"),
+        rep=0,
+        synth_count=1,
+        output_path=tmp_path / "out",
+        resource_pool=ResourcePool(num_gpus=0, num_cpus=1),
+    )
+    mocker.patch.object(runner, "generate_encoded_data", return_value=pd.DataFrame())
+    mocker.patch(
+        "privacypark.generators.flow.inverse_transform_data",
+        return_value=pd.DataFrame(
+            {
+                "count": [35.000000000000004, 19.999999999999996],
+                "score": [3.125, 4.75],
+                "active": [False, True],
+                "label": ["beta", "alpha"],
+            }
+        ),
+    )
+
+    await runner.run()
+
+    output_path = runner.output_path / "sample.synthetic.csv"
+    output = pd.read_csv(output_path)
+    source = pd.read_csv(sample_path)
+    pd.testing.assert_series_equal(output.dtypes, source.dtypes)
+    pd.testing.assert_frame_equal(
+        output,
+        pd.DataFrame({"count": [35, 20], "score": [3.125, 4.75], "active": [False, True], "label": ["beta", "alpha"]}),
+    )
+    assert [line.split(",")[0] for line in output_path.read_text().splitlines()[1:]] == ["35", "20"]
+
+
+def test_restore_source_dtypes_continues_after_invalid_column(caplog) -> None:
+    data = pd.DataFrame({"count": [np.nan], "score": [2]})
+    dtypes = pd.Series({"count": np.dtype("int64"), "score": np.dtype("float64")})
+
+    with caplog.at_level(logging.WARNING):
+        result, failed_columns = _restore_source_dtypes(data, dtypes)
+
+    assert result["count"].dtype == np.dtype("float64")
+    assert result["score"].dtype == np.dtype("float64")
+    assert failed_columns == ["count"]
+    assert "Could not restore the original data type for column count" in caplog.text
+
+
+def test_restore_source_dtypes_survives_minmax_round_trip() -> None:
+    """Every original dtype should come back as-is after a minmax encode/decode, with booleans rounded to the nearest value."""
+    source = pd.DataFrame(
+        {
+            "count": pd.Series([1, 2, 3], dtype="int64"),
+            "active": pd.Series([True, False, True], dtype="bool"),
+            "score": pd.Series([0.5, 1.5, 2.5], dtype="float64"),
+            "label": pd.Series(["a", "b", "a"], dtype="category"),
+        }
+    )
+    domain = DomainConfig.from_json_string(
+        '{"features":{"count":"continuous","active":"continuous","score":"continuous","label":"nominal"}}'
+    )
+
+    encoded, preprocessor = transform_data(source, domain, "OrdinalEncoder", "minmax")
+    # Generators return arbitrary floats in the encoded [0, 1] space. 0.3 must come back as False, not True!
+    encoded["minmax__active"] = [0.3, 0.7, 0.9]
+
+    result, failed_columns = _restore_source_dtypes(inverse_transform_data(encoded, preprocessor), source.dtypes)
+
+    assert failed_columns == []
+    pd.testing.assert_series_equal(result.dtypes, source.dtypes)
+    assert result["active"].tolist() == [False, True, True]
