@@ -7,6 +7,7 @@ import logging
 import subprocess
 import sys
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 
@@ -15,13 +16,15 @@ if TYPE_CHECKING:
 
 
 log = logging.getLogger(__name__)
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+MANIFEST_PATH = PROJECT_ROOT / "pyproject.toml"
 
 
 def pixi_command(env_name: str | None) -> list[str]:
     """Build the Python command prefix for a provider environment."""
     if env_name is None:
         return [sys.executable]
-    return ["pixi", "run", "--frozen", "-e", env_name, "python"]
+    return ["pixi", "run", "--manifest-path", str(MANIFEST_PATH), "--frozen", "-e", env_name, "python"]
 
 
 def validate_pixi_envs(env_names: Iterable[str | None]) -> None:
