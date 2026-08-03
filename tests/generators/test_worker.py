@@ -71,6 +71,7 @@ def test_worker_loads_configuration_from_file(tmp_path: Path, monkeypatch, mocke
             "model_params": params["model_params"],
             "fit_params": params["fit_params"],
             "gen_params": params["gen_params"],
+            "seed": 42,
         },
     )
     assert calls["bounds"] == params["bounds"]

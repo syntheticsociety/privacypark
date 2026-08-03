@@ -7,8 +7,9 @@ from typing import Any, Protocol
 
 import pandas as pd
 
+from privacypark.generators import ctabgan_utils
 from privacypark.generators.actors.base import AbstractActor
-from privacypark.generators.ctabgan_utils import compute_sigma, infer_column_types
+from privacypark.generators.ctabgan_utils import compute_sigma
 from privacypark.generators.registry import register_provider
 
 
@@ -36,25 +37,33 @@ class CTABGANActor(AbstractActor[CTABGANModelProtocol]):
 
         return {"ctabganplusdp": CTABGANSynthesizer}
 
-    def fit_model(self, data: pd.DataFrame) -> CTABGANModelProtocol:
-        data = data.infer_objects()
-        model = self.get_model_instance()
-        model.target_delta = self._fit_params.get("delta", 1e-5)
+    def prepare_data(self, data: pd.DataFrame) -> pd.DataFrame:
+        return data.infer_objects()
 
-        if "eps" in self._fit_params:
-            model.sigma = compute_sigma(model, data, self._fit_params["eps"], model.target_delta)
-        elif "sigma" in self._fit_params:
-            model.sigma = self._fit_params["sigma"]
+    def fit(
+        self,
+        model: CTABGANModelProtocol,
+        data: pd.DataFrame,
+        *,
+        eps: float | None = None,
+        sigma: float | None = None,
+        delta: float = 1e-5,
+        infer_column_types: bool = False,
+    ) -> None:
+        model.target_delta = delta
+        if eps is not None:
+            model.sigma = compute_sigma(model, data, eps, delta)
+        elif sigma is not None:
+            model.sigma = sigma
         else:
             raise ValueError("Either 'eps' or 'sigma' must be provided in fit_params.")
 
-        if self._fit_params.get("infer_column_types", False):
-            model.fit(data, **infer_column_types(data))
+        if infer_column_types:
+            model.fit(data, **ctabgan_utils.infer_column_types(data))
         else:
             model.fit(data, categorical=[], mixed={}, general=[], non_categorical=[])
 
         self._columns = data.columns
-        return model
 
-    def generate_data(self, model: CTABGANModelProtocol, count: int) -> pd.DataFrame:
+    def generate(self, model: CTABGANModelProtocol, count: int) -> pd.DataFrame:
         return pd.DataFrame(model.sample(count), columns=self._columns)

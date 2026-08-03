@@ -34,14 +34,8 @@ class RAPActor(AbstractActor[RAPModelProtocol]):
 
         return {"rap": RAPModel, "rapsoftmax": RAPSoftmaxModel}
 
-    def get_model_instance(self, **kwargs: Any) -> RAPModelProtocol:
-        from privacypark import utils
+    def seed_model(self, model: RAPModelProtocol, seed: int) -> None:
+        model.seed = seed
 
-        model = super().get_model_instance(**kwargs)
-        if utils.random.RANDOM_SEED is not None:
-            model.seed = utils.random.RANDOM_SEED
-        return model
-
-    def generate_data(self, model: RAPModelProtocol, count: int) -> pd.DataFrame:
-        self._log_debug("Generating %d samples with parameters %s", count, self._gen_params)
-        return model.generate(count, **self._gen_params)
+    def generate(self, model: RAPModelProtocol, count: int, **gen_params: Any) -> pd.DataFrame:
+        return model.generate(count, **gen_params)

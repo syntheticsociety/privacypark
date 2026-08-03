@@ -42,7 +42,10 @@ class DPartActor(AbstractActor[DPartModelProtocol]):
         self._bounds = bounds
 
     def fit_model(self, data: pd.DataFrame) -> DPartModelProtocol:
-        model = self.get_model_instance(**self._fit_params)
+        model = self.build_model(data, **self._model_params, **self._fit_params)  # in case wrong params are passed
+        if (seed := self.seed) is not None:
+            self.seed_model(model, seed)
+
         if self._bounds:
             self._log_debug("Setting DP bounds: %s", self._bounds)
             model.bounds = self._bounds
@@ -57,7 +60,7 @@ class DPartActor(AbstractActor[DPartModelProtocol]):
             model.fit(data)
         return model
 
-    def generate_data(self, model: DPartModelProtocol, count: int) -> pd.DataFrame:
+    def generate(self, model: DPartModelProtocol, count: int) -> pd.DataFrame:
         if not isinstance(count, int):
             raise TypeError(f"'count' must be an integer, but got {count!r} (type: {type(count).__name__}).")
         return model.sample(count)

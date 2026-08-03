@@ -19,6 +19,15 @@ class ModelNotFoundError(PrivacyParkError):
         super().__init__(f"Model not found: {model_name}")
 
 
+class UnknownParameterError(PrivacyParkError):
+    """Error when an actor receives a parameter that it does not accept."""
+
+    def __init__(self, section: str, unknown: list[str], accepted: list[str], hook_name: str) -> None:
+        unknown_msg = ", ".join(repr(name) for name in unknown)
+        accepted_msg = f"accepts: {', '.join(accepted)}" if accepted else "accepts no parameters"
+        super().__init__(f"Unknown {section} {unknown_msg}: {hook_name} {accepted_msg}.")
+
+
 class ProviderNotFoundError(PrivacyParkError):
     """Error when a requested provider is not found."""
 
