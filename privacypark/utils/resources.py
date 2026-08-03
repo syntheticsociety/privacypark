@@ -1,4 +1,4 @@
-"""Async resource scheduling with best-fit GPU packing."""
+"""Limit concurrent GPU and CPU use."""
 
 from __future__ import annotations
 
@@ -6,10 +6,13 @@ import asyncio
 import logging
 import math
 import os
+import time
 
+from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from threading import RLock
+from typing import TYPE_CHECKING, NamedTuple
 
 
 if TYPE_CHECKING:
@@ -23,64 +26,64 @@ log = logging.getLogger(__name__)
 _EPSILON = 1e-9
 
 
-def _ignore_monitor_event(**_kwargs: object) -> None:
+def _do_nothing(*_args: object, **_kwargs: object) -> None:
     pass
 
 
-class NullRuntimeMonitor:
-    """Empty runtime monitor used when the Textual UI is disabled."""
+class InactiveMonitor:
+    """Monitor used when the UI is disabled."""
 
-    configure_resources = staticmethod(_ignore_monitor_event)
-    register_process = staticmethod(_ignore_monitor_event)
-    mark_resources_acquired = staticmethod(_ignore_monitor_event)
-    mark_process_started = staticmethod(_ignore_monitor_event)
-    append_process_log = staticmethod(_ignore_monitor_event)
-    mark_process_finished = staticmethod(_ignore_monitor_event)
-    mark_process_failed = staticmethod(_ignore_monitor_event)
-    release_resources = staticmethod(_ignore_monitor_event)
+    set_resource_source = staticmethod(_do_nothing)
+    register_process = staticmethod(_do_nothing)
+    mark_resources_ready = staticmethod(_do_nothing)
+    mark_process_started = staticmethod(_do_nothing)
+    mark_process_finished = staticmethod(_do_nothing)
+    mark_process_failed = staticmethod(_do_nothing)
 
 
-NULL_RUNTIME_MONITOR = NullRuntimeMonitor()
+INACTIVE_MONITOR = InactiveMonitor()
 
 
-@dataclass
+class ResourceAllocation(NamedTuple):
+    run_id: str
+    gpu_id: int | None
+    gpu_count: float
+    cpu_slots: tuple[int, ...]
+    assigned_at: float
+
+
+class ResourceRequest(NamedTuple):
+    run_id: str
+    gpu_count: float
+    cpu_count: int
+    queued_at: float
+
+
+class ResourceSnapshot(NamedTuple):
+    gpu_usage: tuple[float, ...]
+    cpu_slots: tuple[str | None, ...]
+    assigned: tuple[ResourceAllocation, ...]
+    queue: tuple[ResourceRequest, ...]
+
+
+@dataclass(slots=True)
 class _GPU:
-    id: int
-    committed: float = 0.0
-    capacity: float = 1.0
-    # Owner of a pending whole-GPU request that is draining this device; blocks new fractional commits.
-    reserved_by: str | None = None
+    used: float = 0.0
 
     @property
-    def avail(self) -> float:
-        return self.capacity - self.committed
+    def available(self) -> float:
+        return 1.0 - self.used
 
-    @property
-    def free(self) -> bool:
-        return self.committed <= _EPSILON
-
-    def can_fit(self, need: float) -> bool:
-        # Whole-GPU jobs require an empty device; fractional jobs just need room (within tolerance).
-        return self.free if need >= 1.0 else self.avail >= need - _EPSILON
-
-    def commit(self, need: float) -> None:
-        self.committed += need
-
-    def release(self, need: float) -> None:
-        self.committed = max(0.0, self.committed - need)
-        if self.committed <= _EPSILON:
-            self.committed = 0.0
+    def can_fit(self, requested: float) -> bool:
+        return self.used <= _EPSILON if requested >= 1.0 else self.available >= requested - _EPSILON
 
 
 class ResourcePool:
-    """Fractional GPU packing + explicit CPU slot assignments."""
-
     def __init__(
         self,
         num_gpus: float = 0,
         num_cpus: float = 1,
         *,
-        cpu_threshold: float = 0.0,
         monitor: RuntimeMonitor | None = None,
     ) -> None:
         gpu_count = max(0, int(num_gpus))
@@ -89,78 +92,49 @@ class ResourcePool:
             self._visible_devices = tuple(str(gpu_id) for gpu_id in range(gpu_count))
         else:
             devices = tuple(map(str.strip, configured_devices.split(",")))
-            end = next((index for index, device in enumerate(devices) if device in ("", "-1")), len(devices))
-            self._visible_devices = devices[:end]
+            visible_count = next((index for index, device in enumerate(devices) if device in ("", "-1")), len(devices))
+            self._visible_devices = devices[:visible_count]
         if gpu_count > len(self._visible_devices):
             raise ValueError(
                 f"settings.num_gpus is {gpu_count}, but CUDA_VISIBLE_DEVICES lists only "
                 f"{len(self._visible_devices)} device(s)."
             )
-        self._gpus = [_GPU(id=i) for i in range(gpu_count)]
-        self._cpu_threshold = cpu_threshold
-        self._cond = asyncio.Condition()
-        self._cpu_capacity = max(0, math.floor(float(num_cpus)))
-        self._cpu_slots: list[str | None] = [None] * self._cpu_capacity
-        self._anonymous_counter = 0
+        self._gpus = [_GPU() for _ in range(gpu_count)]
+        self._condition = asyncio.Condition()
+        self._lock = RLock()
+        self._cpu_count = max(0, math.floor(float(num_cpus)))
+        self._cpu_slots: list[str | None] = [None] * self._cpu_count
+        self._queue: deque[ResourceRequest] = deque()
+        self._assigned: dict[str, ResourceAllocation] = {}
+        self._unnamed_count = 0
         self._warned_no_gpus = False
-        self.monitor = monitor if monitor is not None else NULL_RUNTIME_MONITOR
-        self.monitor.configure_resources(total_gpus=len(self._gpus), total_cpu_slots=self._cpu_capacity)
-        log.info(
-            "ResourcePool: %d GPU(s), %d CPU slot(s), cpu_threshold=%.2f",
-            len(self._gpus),
-            self._cpu_capacity,
-            cpu_threshold,
-        )
+        self.monitor = monitor if monitor is not None else INACTIVE_MONITOR
+        self.monitor.set_resource_source(self.snapshot)
+        log.info("Resources: %d GPU(s), %d CPU slot(s)", len(self._gpus), self._cpu_count)
 
     def cuda_visible_device(self, gpu_id: int) -> str:
-        """Return the configured device for a GPU in this pool."""
         return self._visible_devices[gpu_id]
 
-    def _best_fit(self, need: float, owner: str) -> int | None:
-        """Pack onto the fullest GPU that still fits ``need``, skipping devices reserved for another job."""
-        best, best_avail = None, float("inf")
-        for gpu in self._gpus:
-            if gpu.reserved_by not in (None, owner):
-                continue
-            if gpu.can_fit(need) and gpu.avail < best_avail:
-                best, best_avail = gpu.id, gpu.avail
-        return best
+    def snapshot(self) -> ResourceSnapshot:
+        with self._lock:
+            return ResourceSnapshot(
+                gpu_usage=tuple(gpu.used for gpu in self._gpus),
+                cpu_slots=tuple(self._cpu_slots),
+                assigned=tuple(self._assigned.values()),
+                queue=tuple(self._queue),
+            )
 
-    def _reserve_gpu(self, owner: str) -> None:
-        if any(gpu.reserved_by == owner for gpu in self._gpus):
-            return
-        candidates = [gpu for gpu in self._gpus if gpu.reserved_by is None]
-        # Always keep one device unreserved (when the pool has more than one) so fractional
-        # jobs can pack; otherwise multiple whole-GPU waiters reserve every device and
-        # 0.1-GPU jobs starve even though plenty of capacity remains.
-        max_reservations = max(1, len(self._gpus) - 1)
-        if len(self._gpus) - len(candidates) >= max_reservations:
-            return
-        if candidates:
-            # Reserve the device closest to empty so it frees up fastest.
-            min(candidates, key=lambda gpu: gpu.committed).reserved_by = owner
-
-    def _clear_reservation(self, owner: str) -> bool:
-        cleared = False
-        for gpu in self._gpus:
-            if gpu.reserved_by == owner:
-                gpu.reserved_by = None
-                cleared = True
-        return cleared
-
-    @staticmethod
-    def _remaining(loop: asyncio.AbstractEventLoop, deadline: float | None) -> float | None:
-        if deadline is None:
-            return None
-        remaining = deadline - loop.time()
-        if remaining <= 0:
-            raise TimeoutError("Timed out waiting for resources")
-        return remaining
+    def _find_gpu(self, requested: float) -> int | None:
+        selected, smallest_gap = None, float("inf")
+        for gpu_id, gpu in enumerate(self._gpus):
+            if gpu.can_fit(requested) and gpu.available < smallest_gap:
+                selected, smallest_gap = gpu_id, gpu.available
+        return selected
 
     def _find_cpu_slots(self, count: int) -> tuple[int, ...] | None:
         if count <= 0:
             return ()
-        available = [index for index, owner in enumerate(self._cpu_slots) if owner is None]
+        available = [index for index, run_id in enumerate(self._cpu_slots) if run_id is None]
         if len(available) < count:
             return None
         return tuple(available[:count])
@@ -168,51 +142,61 @@ class ResourcePool:
     async def _acquire(
         self,
         *,
-        owner: str,
-        gpu_need: float,
-        needs_gpu: bool,
+        request_id: str,
+        gpu_count: float,
         cpu_count: int,
         deadline: float | None,
-    ) -> tuple[int | None, tuple[int, ...]]:
-        """Atomically commit a GPU (if needed) and CPU slots, or wait until both are available."""
+    ) -> int | None:
         loop = asyncio.get_running_loop()
-        async with self._cond:
+        requests_gpu = gpu_count > 0.0
+        request = ResourceRequest(request_id, gpu_count, cpu_count, time.monotonic())
+        async with self._condition:
+            with self._lock:
+                self._queue.append(request)
             try:
                 while True:
-                    gpu_id = self._best_fit(gpu_need, owner) if needs_gpu else None
-                    slots = self._find_cpu_slots(cpu_count)
-                    if (not needs_gpu or gpu_id is not None) and slots is not None:
-                        if gpu_id is not None:
-                            self._gpus[gpu_id].commit(gpu_need)
-                            self._clear_reservation(owner)
-                        for slot in slots:
-                            self._cpu_slots[slot] = owner
-                        return gpu_id, slots
-                    # Whole-GPU requests would otherwise starve behind fractional churn: reserve a device to drain.
-                    if needs_gpu and gpu_need >= 1.0:
-                        self._reserve_gpu(owner)
-                    timeout = self._remaining(loop, deadline)
+                    with self._lock:
+                        first_in_line = bool(self._queue) and self._queue[0] is request
+                        gpu_id = self._find_gpu(gpu_count) if first_in_line and requests_gpu else None
+                        slots = self._find_cpu_slots(cpu_count) if first_in_line else None
+                        resources_available = (
+                            first_in_line and (not requests_gpu or gpu_id is not None) and slots is not None
+                        )
+                        if resources_available:
+                            assert slots is not None
+                            self._queue.popleft()
+                            if gpu_id is not None:
+                                self._gpus[gpu_id].used += gpu_count
+                            for slot in slots:
+                                self._cpu_slots[slot] = request_id
+                            self._assigned[request_id] = ResourceAllocation(
+                                request_id, gpu_id, gpu_count, slots, time.monotonic()
+                            )
+                            self._condition.notify_all()
+                            return gpu_id
+                    timeout = None if deadline is None else deadline - loop.time()
+                    if timeout is not None and timeout <= 0:
+                        raise TimeoutError("Timed out waiting for resources")
                     if timeout is None:
-                        await self._cond.wait()
+                        await self._condition.wait()
                     else:
-                        await asyncio.wait_for(self._cond.wait(), timeout=timeout)
+                        await asyncio.wait_for(self._condition.wait(), timeout=timeout)
             finally:
-                # If we bailed out (timeout/cancellation) still holding a reservation, free it for others.
-                if self._clear_reservation(owner):
-                    self._cond.notify_all()
+                with self._lock:
+                    if request in self._queue:
+                        self._queue.remove(request)
+                        self._condition.notify_all()
 
-    async def _release(self, *, owner: str, gpu_id: int | None, gpu_need: float) -> None:
-        async with self._cond:
-            if gpu_id is not None:
-                self._gpus[gpu_id].release(gpu_need)
-            for slot, current_owner in enumerate(self._cpu_slots):
-                if current_owner == owner:
+    async def _release(self, request_id: str) -> None:
+        async with self._condition:
+            with self._lock:
+                assigned = self._assigned.pop(request_id)
+                if assigned.gpu_id is not None:
+                    remaining = self._gpus[assigned.gpu_id].used - assigned.gpu_count
+                    self._gpus[assigned.gpu_id].used = 0.0 if remaining <= _EPSILON else remaining
+                for slot in assigned.cpu_slots:
                     self._cpu_slots[slot] = None
-            self._cond.notify_all()
-
-    def _next_owner(self) -> str:
-        self._anonymous_counter += 1
-        return f"anonymous-{self._anonymous_counter}"
+            self._condition.notify_all()
 
     @asynccontextmanager
     async def acquire(
@@ -221,16 +205,18 @@ class ResourcePool:
         num_gpus: float = 0.0,
         num_cpus: float = 1.0,
         timeout: float | None = None,
-        job_id: str | None = None,
+        run_id: str | None = None,
         gpu_optional: bool = True,
     ) -> AsyncIterator[int | None]:
-        """Yield the physical GPU id assigned to the caller, or ``None`` for CPU-only."""
-        gpu_need = float(num_gpus)
-        cpu_slots_needed = 0 if num_cpus <= 0 else max(1, round(num_cpus))
-        needs_gpu = gpu_need > self._cpu_threshold
-        owner = job_id or self._next_owner()
+        """Yield the assigned GPU number, or ``None`` for CPU-only jobs."""
+        gpu_count = float(num_gpus)
+        cpu_count = 0 if num_cpus <= 0 else max(1, round(num_cpus))
+        requests_gpu = gpu_count > 0.0
+        if run_id is None:
+            self._unnamed_count += 1
+        request_id = run_id or f"unnamed-{self._unnamed_count}"
 
-        if needs_gpu and not self._gpus:
+        if requests_gpu and not self._gpus:
             if not gpu_optional:
                 raise RuntimeError(
                     f"Generator requires {num_gpus} GPU(s) but the machine has none. Set 'num_gpus' in workflow settings."
@@ -240,35 +226,30 @@ class ResourcePool:
                 log.warning(
                     "Job '%s' requested %.2f GPU(s) but the machine has none; "
                     "generators will run on CPU instead. Set 'num_gpus' in workflow settings to use GPUs.",
-                    owner,
-                    gpu_need,
+                    request_id,
+                    gpu_count,
                 )
-            gpu_need = 0.0
-            needs_gpu = False
-        if needs_gpu and gpu_need > max(gpu.capacity for gpu in self._gpus) + _EPSILON:
+            gpu_count = 0.0
+            requests_gpu = False
+        if requests_gpu and gpu_count > 1.0 + _EPSILON:
             raise RuntimeError(
                 f"Generator requires {num_gpus} GPU(s) but no single GPU can satisfy that; requests must fit one device."
             )
-        if cpu_slots_needed > self._cpu_capacity:
-            raise RuntimeError(
-                f"Generator requires {cpu_slots_needed} CPU slot(s) but the pool has only {self._cpu_capacity}."
-            )
+        if cpu_count > self._cpu_count:
+            raise RuntimeError(f"Generator requires {cpu_count} CPU slot(s) but only {self._cpu_count} are available.")
 
         loop = asyncio.get_running_loop()
         deadline = None if timeout is None else loop.time() + timeout
 
-        gpu_id, acquired_slots = await self._acquire(
-            owner=owner,
-            gpu_need=gpu_need,
-            needs_gpu=needs_gpu,
-            cpu_count=cpu_slots_needed,
+        gpu_id = await self._acquire(
+            request_id=request_id,
+            gpu_count=gpu_count,
+            cpu_count=cpu_count,
             deadline=deadline,
         )
         try:
-            if job_id is not None:
-                self.monitor.mark_resources_acquired(run_id=job_id, gpu_id=gpu_id, cpu_slots=acquired_slots)
+            if run_id is not None:
+                self.monitor.mark_resources_ready(run_id=run_id)
             yield gpu_id
         finally:
-            await self._release(owner=owner, gpu_id=gpu_id, gpu_need=gpu_need)
-            if job_id is not None:
-                self.monitor.release_resources(run_id=job_id)
+            await self._release(request_id)

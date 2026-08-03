@@ -156,7 +156,7 @@ async def test_resource_configuration_error_marks_queued_process_failed(tmp_path
     mocker.patch.object(pd.DataFrame, "to_parquet")
 
     with pytest.raises(RuntimeError, match="machine has none"):
-        await runner.run_generator_subprocess(pd.DataFrame({"x": [1]}))
+        await runner.run_generator_process(pd.DataFrame({"x": [1]}))
 
     (record,) = monitor.snapshot().processes
     assert record.status == "failed"

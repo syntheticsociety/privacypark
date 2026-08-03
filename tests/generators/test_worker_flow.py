@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from privacypark.datatypes.workflow import Generator
-from privacypark.generators.flow import GeneratorSubprocessError, SingleRunGenerator
+from privacypark.generators.flow import GeneratorProcessError, SingleRunGenerator
 from privacypark.ui.runtime import RuntimeMonitor
 from privacypark.utils.resources import ResourcePool
 
@@ -61,17 +61,17 @@ async def test_worker_parameters_are_written_to_file(tmp_path: Path, mocker) -> 
 
 
 @pytest.mark.asyncio
-async def test_run_generator_subprocess_succeeds(tmp_path: Path) -> None:
+async def test_generator_process_succeeds(tmp_path: Path) -> None:
     runner = _runner(tmp_path)
     source = pd.DataFrame({"x": [1, 2]})
 
-    result = await runner.run_generator_subprocess(source)
+    result = await runner.run_generator_process(source)
 
     pd.testing.assert_frame_equal(result.reset_index(drop=True), source.head(1))
 
 
 @pytest.mark.asyncio
-async def test_run_generator_subprocess_reports_worker_failure(tmp_path: Path) -> None:
+async def test_generator_process_reports_failure(tmp_path: Path) -> None:
     monitor = RuntimeMonitor()
     runner = _runner(
         tmp_path,
@@ -79,13 +79,13 @@ async def test_run_generator_subprocess_reports_worker_failure(tmp_path: Path) -
         monitor=monitor,
     )
 
-    with pytest.raises(GeneratorSubprocessError, match="Model not found") as exc_info:
-        await runner.run_generator_subprocess(pd.DataFrame({"x": [1]}))
+    with pytest.raises(GeneratorProcessError, match="Model not found") as exc_info:
+        await runner.run_generator_process(pd.DataFrame({"x": [1]}))
 
-    assert exc_info.value.returncode != 0
+    assert exc_info.value.return_code != 0
     (record,) = monitor.snapshot().processes
     assert record.status == "failed"
-    assert record.returncode == exc_info.value.returncode
+    assert record.return_code == exc_info.value.return_code
 
 
 @pytest.mark.asyncio
@@ -98,7 +98,7 @@ async def test_drain_cancellation_terminates_child(tmp_path: Path) -> None:
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
     )
-    task = asyncio.create_task(runner._drain(process))
+    task = asyncio.create_task(runner._wait_for_process(process))
     await asyncio.sleep(0.05)
 
     task.cancel()
