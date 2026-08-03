@@ -315,9 +315,9 @@ class SingleRunGenerator:
     async def generate_from_encoded_data(self, encoded_data: pd.DataFrame, preprocessor: object) -> pd.DataFrame:
         """Run the generator on encoded data in a separate process."""
         bounds = None
-        if self.provider_config.actor_class_name == "DPartActor":
+        if self.provider_config.needs_bounds:
             bounds = get_bounds_from_preprocessor(encoded_data, preprocessor)
-            log.info("Using DPart bounds: %s", bounds)
+            log.info("Using bounds from the preprocessor: %s", bounds)
 
         return await self.run_generator_process(encoded_data, bounds=bounds)
 

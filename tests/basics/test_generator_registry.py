@@ -1,27 +1,49 @@
 """Tests for GeneratorRegistry configuration."""
 
+import subprocess
+import sys
+
+import pytest
+
 from privacypark.generators.registry import GeneratorRegistry
+
+
+PROVIDERS = ("builtin", "ctabgan", "dpart", "privatepgm", "rap", "sdv", "synthcity", "tablediffusion", "tabpfn")
 
 
 def test_all_providers_registered() -> None:
     """Verify all expected providers are registered."""
-    expected_providers = {
-        "builtin",
-        "sdv",
-        "synthcity",
-        "dpart",
-        "rap",
-        "ctabgan",
-        "privatepgm",
-        "tablediffusion",
-        "tabpfn",
-    }
-    assert set(GeneratorRegistry._providers.keys()) == expected_providers
+    assert set(GeneratorRegistry.provider_names()) == set(PROVIDERS)
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_provider_modules_own_their_actor_and_metadata(provider: str) -> None:
+    code = f"""
+from privacypark.generators.registry import GeneratorRegistry
+config = GeneratorRegistry.provider_config({provider!r})
+assert config.actor.__module__ == "privacypark.generators.actors.{provider}"
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)  # noqa: S603
+
+
+def test_provider_behavior_flags() -> None:
+    assert GeneratorRegistry.provider_config("dpart").needs_bounds
+    assert GeneratorRegistry.provider_config("tabpfn").encode_categorical
+
+
+def test_provider_loading_does_not_import_vendor_package() -> None:
+    code = """
+import sys
+from privacypark.generators.registry import GeneratorRegistry
+GeneratorRegistry.provider_config("sdv")
+assert "sdv" not in sys.modules
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)  # noqa: S603
 
 
 def test_builtin_config() -> None:
     """Builtin provider has no pixi env and no GPU."""
-    config = GeneratorRegistry._providers["builtin"]
+    config = GeneratorRegistry.provider_config("builtin")
     assert config.pixi_env is None
     assert config.num_gpus == 0
     assert config.num_cpus == 1.0
@@ -29,7 +51,7 @@ def test_builtin_config() -> None:
 
 def test_sdv_config() -> None:
     """SDV provider has pixi env and callable num_gpus."""
-    config = GeneratorRegistry._providers["sdv"]
+    config = GeneratorRegistry.provider_config("sdv")
     assert config.pixi_env == "env-sdv"
     assert callable(config.num_gpus)
     assert config.num_gpus("GaussianCopulaSynthesizer") == 0.01
@@ -38,7 +60,7 @@ def test_sdv_config() -> None:
 
 def test_synthcity_config() -> None:
     """SynthCity provider has pixi env and callable num_gpus."""
-    config = GeneratorRegistry._providers["synthcity"]
+    config = GeneratorRegistry.provider_config("synthcity")
     assert config.pixi_env == "env-synthcity"
     assert callable(config.num_gpus)
     # Small GPU models
@@ -53,7 +75,7 @@ def test_synthcity_config() -> None:
 
 def test_privatepgm_config() -> None:
     """PrivatePGM provider has both pixi env and env_vars."""
-    config = GeneratorRegistry._providers["privatepgm"]
+    config = GeneratorRegistry.provider_config("privatepgm")
     assert config.pixi_env == "env-privatepgm"
     assert config.env_vars["JAX_PLATFORMS"] == "gpu"
     assert config.num_gpus == 0.1
@@ -61,7 +83,7 @@ def test_privatepgm_config() -> None:
 
 def test_rap_config() -> None:
     """RAP provider has no pixi env but requires GPU."""
-    config = GeneratorRegistry._providers["rap"]
+    config = GeneratorRegistry.provider_config("rap")
     assert config.pixi_env is None
     assert config.num_gpus == 1
 
@@ -70,7 +92,7 @@ def test_gpu_providers() -> None:
     """Verify GPU-intensive providers are configured correctly."""
     gpu_providers = ["rap", "ctabgan", "tablediffusion", "tabpfn"]
     for provider in gpu_providers:
-        config = GeneratorRegistry._providers[provider]
+        config = GeneratorRegistry.provider_config(provider)
         num_gpus = config.num_gpus if not callable(config.num_gpus) else config.num_gpus("default")
         assert num_gpus >= 0.5, f"{provider} should require significant GPU resources"
 
@@ -79,5 +101,5 @@ def test_cpu_only_providers() -> None:
     """Verify CPU-only providers have no GPU allocation."""
     cpu_providers = ["builtin", "dpart"]
     for provider in cpu_providers:
-        config = GeneratorRegistry._providers[provider]
+        config = GeneratorRegistry.provider_config(provider)
         assert config.num_gpus == 0, f"{provider} should be CPU-only"

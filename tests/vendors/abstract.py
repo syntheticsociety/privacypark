@@ -5,7 +5,6 @@ import pandas as pd
 import pytest
 
 from privacypark.core.exceptions import ModelNotFoundError
-from privacypark.generators import actor as actor_module
 from privacypark.generators.registry import GeneratorRegistry
 
 
@@ -45,8 +44,7 @@ class AbstractActorTest(ABC):
     ) -> ActorProtocol:
         """Create an actor instance directly from the registry metadata."""
         provider_config, resolved_model = GeneratorRegistry.resolve_provider(f"{self.provider}:{model_name}")
-        actor_class = getattr(actor_module, provider_config.actor_class_name)
-        return actor_class(
+        return provider_config.actor(
             resolved_model,
             model_params=model_params or {},
             fit_params=fit_params or {},

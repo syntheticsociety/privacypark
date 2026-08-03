@@ -49,18 +49,19 @@ def test_worker_loads_configuration_from_file(tmp_path: Path, monkeypatch, mocke
     monkeypatch.setattr(
         worker.GeneratorRegistry,
         "resolve_provider",
-        lambda _model: (SimpleNamespace(actor_class_name="TestActor"), "example"),
+        lambda _model: (SimpleNamespace(actor=TestActor, encode_categorical=False), "example"),
     )
-    monkeypatch.setattr(worker.actor_module, "TestActor", TestActor, raising=False)
     monkeypatch.setattr(worker.utils.random, "RANDOM_SEED", None)
     monkeypatch.setattr(worker.utils.random, "STRICT_DETERMINISM", False)
     read_parquet = mocker.patch.object(worker.pd, "read_parquet", return_value=source)
+    ensure_numpy_dtypes = mocker.patch.object(worker, "ensure_numpy_dtypes", return_value=source)
     to_parquet = mocker.patch.object(pd.DataFrame, "to_parquet")
     seed_random = mocker.patch.object(worker, "seed_random")
 
     worker.main([str(params_path)])
 
     read_parquet.assert_called_once_with(params["input"])
+    ensure_numpy_dtypes.assert_called_once_with(source, encode_categorical=False)
     seed_random.assert_called_once_with(42, strict=True)
     assert worker.utils.random.RANDOM_SEED == 42
     assert worker.utils.random.STRICT_DETERMINISM is True
