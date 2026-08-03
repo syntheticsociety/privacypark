@@ -1,9 +1,12 @@
-"""Registry for generator providers and subprocess metadata."""
+"""Generator provider registry."""
 
 from __future__ import annotations
 
+import importlib
+import pkgutil
+
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 
 from privacypark.core.exceptions import ModelClassFormatError, ProviderNotFoundError
 
@@ -12,92 +15,56 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
     from privacypark.datatypes import ContinuousEncoderType, Generator, NominalEncoderType
+    from privacypark.generators.actors.base import AbstractActor
 
 
 @dataclass(frozen=True)
 class ProviderConfig:
     """Immutable configuration for a generator provider."""
 
-    actor_class_name: str
-    # When pixi_env is None, the worker runs with the orchestrator's own interpreter, inheriting its environment.
-    # CUDA is only available when the orchestrator itself runs in a GPU environment (pixi run -e default-gpu ...).
+    actor: type[AbstractActor[Any]]
     pixi_env: str | None = None
     env_vars: dict[str, str] = field(default_factory=dict)
     nominal_encoder: NominalEncoderType = "OrdinalEncoder"
     continuous_encoder: ContinuousEncoderType = "minmax"
     num_cpus: float | Callable[[str], float] = 1.0
     num_gpus: float | Callable[[str], float] = 0.0
-    # Providers that can run without CUDA run on CPU when the machine has no GPUs
     gpu_optional: bool = True
+    encode_categorical: bool = False
+    needs_bounds: bool = False
 
 
 class GeneratorRegistry:
     """Registry for synthetic data generator subprocess metadata."""
 
-    _providers: ClassVar[dict[str, ProviderConfig]] = {
-        "builtin": ProviderConfig(
-            actor_class_name="BuiltinActor",
-            nominal_encoder="passthrough",
-            continuous_encoder="passthrough",
-        ),
-        "sdv": ProviderConfig(
-            actor_class_name="SDVActor",
-            pixi_env="env-sdv",
-            nominal_encoder="passthrough",
-            continuous_encoder="minmax",
-            num_gpus=lambda model: 0.01 if model == "GaussianCopulaSynthesizer" else 0.1,
-        ),
-        "synthcity": ProviderConfig(
-            actor_class_name="SynthCityActor",
-            pixi_env="env-synthcity",
-            nominal_encoder="passthrough",
-            continuous_encoder="minmax",
-            num_gpus=lambda model: 0.1 if model in ("pategan", "ctgan", "privbayes", "rtvae", "ddpm") else 1.0,
-        ),
-        "dpart": ProviderConfig(
-            actor_class_name="DPartActor",
-            pixi_env="env-dpart",
-            nominal_encoder="OrdinalEncoder",
-            continuous_encoder="minmax",
-        ),
-        "rap": ProviderConfig(
-            actor_class_name="RAPActor",
-            nominal_encoder="OrdinalEncoder",
-            continuous_encoder="kbin",
-            num_gpus=1.0,
-            gpu_optional=False,
-        ),
-        "ctabgan": ProviderConfig(
-            actor_class_name="CTABGANActor",
-            pixi_env="env-ctabgan",
-            nominal_encoder="OrdinalEncoder",
-            continuous_encoder="minmax",
-            num_gpus=1.0,
-        ),
-        "privatepgm": ProviderConfig(
-            actor_class_name="PrivatePGMActor",
-            pixi_env="env-privatepgm",
-            env_vars={"JAX_PLATFORMS": "gpu"},
-            nominal_encoder="OrdinalEncoder",
-            continuous_encoder="kbin",
-            num_gpus=0.1,
-            gpu_optional=False,
-        ),
-        "tablediffusion": ProviderConfig(
-            actor_class_name="TableDiffusionActor",
-            pixi_env="env-tablediffusion",
-            nominal_encoder="OneHotEncoder",
-            continuous_encoder="minmax",
-            num_gpus=1.0,
-        ),
-        "tabpfn": ProviderConfig(
-            actor_class_name="TabPFNActor",
-            pixi_env="env-tabpfn",
-            nominal_encoder="OrdinalEncoder",
-            continuous_encoder="minmax",
-            num_gpus=0.5,
-        ),
-    }
+    _providers: ClassVar[dict[str, ProviderConfig]] = {}
+
+    @classmethod
+    def register(cls, provider: str, config: ProviderConfig) -> None:
+        cls._providers[provider] = config
+
+    @staticmethod
+    def provider_names() -> list[str]:
+        """Return provider module names without importing them."""
+        from privacypark.generators import actors
+
+        return sorted(
+            module.name
+            for module in pkgutil.iter_modules(actors.__path__)
+            if module.name != "base" and not module.name.startswith("_")
+        )
+
+    @classmethod
+    def provider_config(cls, provider: str) -> ProviderConfig:
+        """Load and return one provider's configuration."""
+        providers = cls.provider_names()
+        if provider not in providers:
+            raise ProviderNotFoundError(provider, providers)
+        if provider not in cls._providers:
+            importlib.import_module(f"privacypark.generators.actors.{provider}")
+        if provider not in cls._providers:
+            raise RuntimeError(f"Actor module '{provider}' did not register its provider.")
+        return cls._providers[provider]
 
     @staticmethod
     def _resolve_amount(value: float | Callable[[str], float], model: str) -> float:
@@ -105,7 +72,7 @@ class GeneratorRegistry:
 
     @classmethod
     def _resolve_provider_config(cls, provider: str, model: str) -> ProviderConfig:
-        config = cls._providers[provider]
+        config = cls.provider_config(provider)
         return replace(
             config,
             num_cpus=cls._resolve_amount(config.num_cpus, model),
@@ -116,10 +83,8 @@ class GeneratorRegistry:
     @classmethod
     def resolve_provider(cls, name: str) -> tuple[ProviderConfig, str]:
         match name.split(":", 1):
-            case [provider, model] if provider in cls._providers:
+            case [provider, model]:
                 return cls._resolve_provider_config(provider, model), model
-            case [provider, _]:
-                raise ProviderNotFoundError(provider, list(cls._providers.keys()))
             case _:
                 raise ModelClassFormatError(name)
 
@@ -131,3 +96,19 @@ class GeneratorRegistry:
     def iter_pixi_envs(cls, generators: Iterable[Generator]) -> list[str]:
         envs = {cls.resolve_config(g)[0].pixi_env for g in generators}
         return sorted(env for env in envs if env)
+
+
+ActorT = TypeVar("ActorT", bound=type)
+
+
+def register_provider(provider: str, **metadata: Any) -> Callable[[ActorT], ActorT]:
+    """Register an actor and its runtime metadata."""
+
+    def decorator(actor: ActorT) -> ActorT:
+        module_provider = actor.__module__.rsplit(".", 1)[-1]
+        if module_provider != provider:
+            raise ValueError(f"Provider '{provider}' must be defined in actors/{provider}.py.")
+        GeneratorRegistry.register(provider, ProviderConfig(actor=actor, **metadata))
+        return actor
+
+    return decorator

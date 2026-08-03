@@ -280,15 +280,16 @@ search_path = ["privacypark", "tests"]
 project-excludes = [
     "privacypark/vendors",
 ]
-site-package-path = [
-    ".pixi/envs/env-tests/lib/python3.14/site-packages",
-    ".pixi/envs/env-sdv/lib/python3.14/site-packages",
-    ".pixi/envs/env-ctabgan/lib/python3.10/site-packages",
-    ".pixi/envs/env-synthcity/lib/python3.10/site-packages",
-    ".pixi/envs/env-dpart/lib/python3.10/site-packages",
-    ".pixi/envs/env-tabpfn/lib/python3.10/site-packages",
-    ".pixi/envs/env-privatepgm/lib/python3.10/site-packages",
-    ".pixi/envs/env-tablediffusion/lib/python3.10/site-packages",
+replace-imports-with-any = [
+    "dpart.engines",
+    "sdv.metadata",
+    "sdv.single_table",
+    "synthcity.plugins",
+    "tablediffusion",
+    "tablediffusion.models",
+    "tabpfn",
+    "tabpfn.model_loading",
+    "tabpfn_extensions.unsupervised",
 ]
 python-version = "3.14"
 python-interpreter = ".pixi/envs/env-tests/bin/python"

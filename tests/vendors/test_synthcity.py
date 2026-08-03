@@ -2,7 +2,7 @@ import logging
 
 import pytest
 
-from privacypark.generators.actor import SynthCityActor
+from privacypark.generators.actors.synthcity import SynthCityActor
 
 
 pytest.importorskip(

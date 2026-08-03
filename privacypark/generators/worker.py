@@ -11,7 +11,6 @@ from pathlib import Path
 import pandas as pd
 
 from privacypark import utils
-from privacypark.generators import actor as actor_module
 from privacypark.generators.preprocessing import ensure_numpy_dtypes
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.utils.random import seed_random
@@ -28,7 +27,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     params = json.loads(args.params_file.read_text(encoding="utf-8"))
 
     provider_config, model_name = GeneratorRegistry.resolve_provider(params["model"])
-    actor_class = getattr(actor_module, provider_config.actor_class_name)
+    actor_class = provider_config.actor
 
     seed = params.get("seed")
     strict = params.get("strict", False)
@@ -37,7 +36,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     seed_random(seed, strict=strict)
 
     input_df = pd.read_parquet(params["input"])
-    input_df = ensure_numpy_dtypes(input_df, encode_categorical=provider_config.actor_class_name == "TabPFNActor")
+    input_df = ensure_numpy_dtypes(input_df, encode_categorical=provider_config.encode_categorical)
     actor = actor_class(
         model_name,
         model_params=params.get("model_params", {}),
