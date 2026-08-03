@@ -13,35 +13,20 @@ from textual.app import App
 from textual.binding import Binding, BindingType
 from textual.containers import VerticalScroll
 from textual.events import Print
-from textual.widgets import DataTable, Footer, Header, RichLog, Static, TabbedContent, TabPane, Tree
+from textual.widgets import Footer, Header, RichLog, Static, TabbedContent, TabPane, Tree
 
 from privacypark.modules.base.progress import TaskProgress
-from privacypark.ui.runtime import (
-    CPU_COLUMNS,
-    GPU_COLUMNS,
-    QUEUE_COLUMNS,
-    RUNTIME_COLUMNS,
-    MonitorLogHandler,
-    cpu_rows,
-    gpu_rows,
-    queue_rows,
-    render_log_view,
-    render_queue_summary,
-    render_resource_summary,
-    render_runtime_summary,
-    runtime_rows,
-)
+from privacypark.ui.runtime import render_queue, render_resources, render_runtime
 
 
-# Configure logging
 log = logging.getLogger(__name__)
 
 
 class ModuleProgress(Static):
-    """Right panel widget that displays all modules and their progress."""
+    """Show module and task progress."""
 
     STATUS_STYLES: ClassVar[dict[str, str]] = {"inprogress": "bold", "complete": "bold green", "failed": "bold red"}
-    tree: Tree = Tree("Modules")  # pyrefly: ignore[bad-override]  # shadows Static.tree property by design
+    tree: Tree = Tree("Modules")  # pyrefly: ignore[bad-override]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -80,51 +65,23 @@ class ModuleProgress(Static):
         module_node.refresh()
 
 
-class PrintLog(RichLog):
+class ActivityView(RichLog):
+    """Show logs and printed output."""
+
     def on_mount(self) -> None:
         self.begin_capture_print()
 
     def on_print(self, event: Print) -> None:
-        clean_text = re.sub(r"\x1b\[[0-9;]*m", "", event.text)
-        self.write(clean_text)
+        text = re.sub(r"\x1b\[[0-9;]*m", "", event.text)
+        self.write(text)
 
 
 class TextualUI(App):
-    """Textual application UI with one right panel (module_progress)."""
+    """Terminal interface."""
 
     CSS = """
-    #main-container {
-        width: 100%;
+    #activity-view {
         height: 100%;
-    }
-
-    .section-header {
-        text-align: center;
-        background: $accent;
-        color: $text;
-        padding: 0;
-        text-style: bold;
-    }
-
-    .section-block {
-        height: 50%;
-        width: 100%;
-    }
-
-    .summary {
-        color: $text-muted;
-        padding: 0 1;
-    }
-
-    .table-label {
-        text-style: bold;
-        padding: 1 1 0 1;
-    }
-
-    DataTable {
-        height: auto;
-        max-height: 100%;
-        margin-bottom: 1;
     }
     """
 
@@ -139,7 +96,7 @@ class TextualUI(App):
     def __init__(self, callback, *, monitor=None, **kwargs):
         super().__init__(**kwargs)
         self.theme = "nord"
-        self.callback_called = False
+        self.callback_started = False
         self.callback = callback
         self.callback_thread = None
         self.callback_loop: asyncio.AbstractEventLoop | None = None
@@ -147,10 +104,8 @@ class TextualUI(App):
         self.running_loop = None
         self.monitor = monitor
         self.callback_error: BaseException | None = None
-        self._monitor_log_handler = None
 
     def _cleanup_event_loop(self, loop: asyncio.AbstractEventLoop) -> None:
-        """Clean up and close an event loop properly."""
         pending_tasks = asyncio.all_tasks(loop)
         if pending_tasks:
             log.warning("Cancelling %d pending tasks before shutting down", len(pending_tasks))
@@ -162,9 +117,9 @@ class TextualUI(App):
         loop.close()
 
     def call_callback_once(self):
-        if self.callback_called:
+        if self.callback_started:
             return
-        self.callback_called = True
+        self.callback_started = True
         loop = asyncio.new_event_loop()
         task = loop.create_task(self.callback())
         self.callback_loop = loop
@@ -177,7 +132,7 @@ class TextualUI(App):
             except asyncio.CancelledError:
                 log.info("Callback was cancelled")
             except Exception as exc:
-                log.exception("Error in callback")
+                log.exception("Callback failed")
                 self.callback_error = exc
             finally:
                 self._cleanup_event_loop(loop)
@@ -192,7 +147,6 @@ class TextualUI(App):
             loop.call_soon_threadsafe(task.cancel)
 
     async def wait_for_callback(self) -> None:
-        """Cancel the callback and wait for its thread to finish."""
         self._cancel_callback()
         thread = self.callback_thread
         if thread is not None and thread.is_alive():
@@ -208,40 +162,26 @@ class TextualUI(App):
         self.callback_task = None
 
     def compose(self):
-        """Define the widget composition."""
         yield Header()
 
         self.module_progress = ModuleProgress(id="module-progress")
-        self.output_log = PrintLog(markup=True, id="output-log")
-        self.app_log_view = Static(id="app-log-view")
+        self.activity_view = ActivityView(id="activity-view", wrap=True, auto_scroll=True, markup=False)
 
-        self.runtime_summary = Static(classes="summary", id="runtime-summary")
-        self.runtime_table = DataTable(id="runtime-table", zebra_stripes=True, cursor_type="row")
-        self.resource_summary = Static(classes="summary", id="resource-summary")
-        self.gpu_table = DataTable(id="gpu-table", zebra_stripes=True, cursor_type="row")
-        self.cpu_table = DataTable(id="cpu-table", zebra_stripes=True, cursor_type="row")
-        self.queue_summary = Static(classes="summary", id="queue-summary")
-        self.queue_table = DataTable(id="queue-table", zebra_stripes=True, cursor_type="row")
+        self.runtime_view = Static(id="runtime-view")
+        self.resource_view = Static(id="resource-view")
+        self.queue_view = Static(id="queue-view")
 
         with TabbedContent():
             with TabPane("Progress", id="tab-progress"):
                 yield self.module_progress
             with TabPane("Runtime", id="tab-runtime"), VerticalScroll():
-                yield self.runtime_summary
-                yield self.runtime_table
+                yield self.runtime_view
             with TabPane("Resources", id="tab-resources"), VerticalScroll():
-                yield self.resource_summary
-                yield Static("GPUs", classes="table-label")
-                yield self.gpu_table
-                yield Static("CPU slots", classes="table-label")
-                yield self.cpu_table
+                yield self.resource_view
             with TabPane("Queue", id="tab-queue"), VerticalScroll():
-                yield self.queue_summary
-                yield self.queue_table
-            with TabPane("Activity", id="tab-activity"), VerticalScroll():
-                yield self.app_log_view
-            with TabPane("Logs", id="tab-logs"):
-                yield self.output_log
+                yield self.queue_view
+            with TabPane("Activity", id="tab-activity"):
+                yield self.activity_view
 
         yield Footer()
 
@@ -249,50 +189,20 @@ class TextualUI(App):
         self.call_callback_once()
 
     def on_mount(self) -> None:
-        """Start runtime telemetry rendering once the monitor is available."""
-        self.runtime_table.add_columns(*RUNTIME_COLUMNS)
-        self.gpu_table.add_columns(*GPU_COLUMNS)
-        self.cpu_table.add_columns(*CPU_COLUMNS)
-        self.queue_table.add_columns(*QUEUE_COLUMNS)
         if self.monitor is None:
             return
-        self._monitor_log_handler = MonitorLogHandler(self.monitor)
-        self._monitor_log_handler.setFormatter(logging.Formatter("%(message)s"))
-        logging.getLogger("privacypark").addHandler(self._monitor_log_handler)
         self.set_interval(1.0, self._refresh_runtime)
         self._refresh_runtime()
 
     def _refresh_runtime(self) -> None:
-        """Render the latest runtime snapshot into the monitor-backed tabs."""
         if self.monitor is None:
             return
         snapshot = self.monitor.snapshot()
-
-        self.runtime_summary.update(render_runtime_summary(snapshot))
-        self._fill_table(self.runtime_table, runtime_rows(snapshot))
-
-        self.resource_summary.update(render_resource_summary(snapshot))
-        self._fill_table(self.gpu_table, gpu_rows(snapshot))
-        self._fill_table(self.cpu_table, cpu_rows(snapshot))
-
-        self.queue_summary.update(render_queue_summary(snapshot))
-        self._fill_table(self.queue_table, queue_rows(snapshot))
-
-        self.app_log_view.update(render_log_view(snapshot, ("application", "")))
-
-    @staticmethod
-    def _fill_table(table: DataTable, rows: list) -> None:
-        """Replace a table's rows, preserving its columns."""
-        table.clear()
-        if rows:
-            table.add_rows(rows)
+        self.runtime_view.update(render_runtime(snapshot))
+        self.resource_view.update(render_resources(snapshot))
+        self.queue_view.update(render_queue(snapshot))
 
     def on_unmount(self) -> None:
-        """Handle application shutdown gracefully."""
-        if self._monitor_log_handler is not None:
-            logging.getLogger("privacypark").removeHandler(self._monitor_log_handler)
-            self._monitor_log_handler = None
-
         self.running_loop = None
         self._cancel_callback()
 

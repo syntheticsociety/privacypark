@@ -1,17 +1,20 @@
-"""Quitting the UI stops the worker loop instead of orphaning subprocesses."""
+"""The UI stops its work before closing."""
 
 import asyncio
+import logging
 import threading
 
 import pytest
 
+from textual.widgets import TabbedContent
+
 from privacypark.generators.flow import terminate_process
+from privacypark.ui.runtime import RuntimeMonitor
 from privacypark.ui.textual import TextualUI
 
 
 @pytest.mark.asyncio
 async def test_terminate_process_kills_running_child() -> None:
-    """A live child is terminated and reaped, leaving a non-None return code."""
     process = await asyncio.create_subprocess_exec(
         "sleep", "30", stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
     )
@@ -23,22 +26,20 @@ async def test_terminate_process_kills_running_child() -> None:
 
 
 @pytest.mark.asyncio
-async def test_terminate_process_is_noop_for_finished_child() -> None:
-    """Terminating an already-exited child leaves its return code untouched and does not raise."""
+async def test_terminate_process_leaves_finished_process_unchanged() -> None:
     process = await asyncio.create_subprocess_exec(
         "true", stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
     )
     await process.wait()
-    returncode = process.returncode
+    return_code = process.returncode
 
     await terminate_process(process)
 
-    assert process.returncode == returncode
+    assert process.returncode == return_code
 
 
 @pytest.mark.asyncio
-async def test_shutdown_cancels_worker_thread() -> None:
-    """Shutdown cancels the callback and waits for its worker thread."""
+async def test_shutdown_stops_callback_thread() -> None:
     started = threading.Event()
     cancelled = threading.Event()
 
@@ -78,3 +79,29 @@ async def test_callback_state_is_set_before_thread_starts(mocker) -> None:
     ui.call_callback_once()
     mocker.stop(patched_start)
     await ui.wait_for_callback()
+
+
+@pytest.mark.asyncio
+async def test_activity_captures_logs_and_prints() -> None:
+    async def callback() -> None:
+        pass
+
+    ui = TextualUI(callback, monitor=RuntimeMonitor())
+
+    async with ui.run_test() as pilot:
+        ui.query_one(TabbedContent).active = "tab-activity"
+        await pilot.pause()
+
+        logger = logging.getLogger("privacypark.test")
+        handler = logging.StreamHandler()
+        logger.addHandler(handler)
+        logger.propagate = False
+        logger.warning("logged")
+        logger.removeHandler(handler)
+        logger.propagate = True
+        print("printed")
+        await pilot.pause()
+
+        activity = "\n".join(line.text for line in ui.activity_view.lines)
+        assert "logged" in activity
+        assert "printed" in activity

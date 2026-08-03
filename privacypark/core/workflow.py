@@ -124,10 +124,8 @@ async def run_workflow(
         await run_modules(cfg, ui=None)
         return
 
-    # Initialize UI first if enabled to provide a user interface for monitoring the workflow progress
     from privacypark.ui.textual import TextualUI
 
-    # Single RuntimeMonitor shared with the generator ResourcePool
     runtime_monitor = RuntimeMonitor()
 
     async def callback() -> None:
@@ -141,6 +139,5 @@ async def run_workflow(
     finally:
         await ui.wait_for_callback()
 
-    # Surface a worker-thread failure so the process exits non-zero (already logged in the callback).
     if ui.callback_error is not None:
         raise ui.callback_error

@@ -27,7 +27,7 @@ from privacypark.modules.base.module import AbstractModule
 from privacypark.utils.decorators import checkpoint
 from privacypark.utils.pixi import pixi_command, validate_pixi_envs
 from privacypark.utils.resources import ResourcePool
-from privacypark.utils.stream_pipe import StreamPipe
+from privacypark.utils.stream_pipe import OutputReader
 
 
 if sys.version_info >= (3, 11):
@@ -79,11 +79,11 @@ class MissingDomainError(FileNotFoundError):
         super().__init__(msg)
 
 
-class GeneratorSubprocessError(RuntimeError):
-    """A generator worker exited unsuccessfully."""
+class GeneratorProcessError(RuntimeError):
+    """A generator process failed."""
 
-    def __init__(self, message: str, returncode: int) -> None:
-        self.returncode = returncode
+    def __init__(self, message: str, return_code: int) -> None:
+        self.return_code = return_code
         super().__init__(message)
 
 
@@ -192,14 +192,14 @@ class SingleRunGenerator:
             env.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
         return env
 
-    async def _launch(
+    async def _start_process(
         self,
         command: list[str],
         env: dict[str, str],
         gpu_id: int | None,
     ) -> asyncio.subprocess.Process:
         log.debug(
-            "[%s] Resources acquired (GPU=%s), launching subprocess: %s",
+            "[%s] Resources ready (GPU=%s), starting process: %s",
             self.generator_config.name,
             gpu_id,
             shlex.join(command),
@@ -210,26 +210,22 @@ class SingleRunGenerator:
             env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            # Own session/process group so terminate_process can kill the whole `pixi run` process tree
+            # Start a group so cancellation also stops pixi and its child process.
             start_new_session=True,
         )
-        self.resource_pool.monitor.mark_process_started(run_id=self.run_id, pid=process.pid)
+        self.resource_pool.monitor.mark_process_started(run_id=self.run_id, process_id=process.pid)
         return process
 
-    async def _drain(self, process: asyncio.subprocess.Process) -> tuple[int, list[str], list[str]]:
+    async def _wait_for_process(self, process: asyncio.subprocess.Process) -> tuple[int, list[str], list[str]]:
         log.debug(
-            "[%s] Subprocess started (pid=%s), waiting for completion",
+            "[%s] Process started (id=%s), waiting for completion",
             self.generator_config.name,
             process.pid,
         )
-        stdout_task = asyncio.create_task(
-            StreamPipe(self.run_id, "stdout", self.resource_pool.monitor).stream(process.stdout)
-        )
-        stderr_task = asyncio.create_task(
-            StreamPipe(self.run_id, "stderr", self.resource_pool.monitor).stream(process.stderr)
-        )
+        stdout_task = asyncio.create_task(OutputReader(self.run_id, "stdout").read(process.stdout))
+        stderr_task = asyncio.create_task(OutputReader(self.run_id, "stderr").read(process.stderr))
         try:
-            returncode = await process.wait()
+            return_code = await process.wait()
             stdout_lines, stderr_lines = await asyncio.gather(stdout_task, stderr_task)
         except BaseException:
             stdout_task.cancel()
@@ -238,21 +234,21 @@ class SingleRunGenerator:
                 await terminate_process(process)
             await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
             raise
-        return returncode, stdout_lines, stderr_lines
+        return return_code, stdout_lines, stderr_lines
 
-    async def _finish(
+    async def _load_result(
         self,
         output_path: Path,
-        returncode: int,
+        return_code: int,
         stdout_lines: list[str],
         stderr_lines: list[str],
     ) -> pd.DataFrame:
         stdout_text = "\n".join(filter(None, stdout_lines)).strip()
         stderr_text = "\n".join(filter(None, stderr_lines)).strip()
-        if returncode != 0:
-            error_output = stderr_text or stdout_text or f"exit code {returncode}"
-            log.error("Generator subprocess failed for %s: %s", self.generator_config.name, error_output)
-            raise GeneratorSubprocessError(error_output, returncode)
+        if return_code != 0:
+            error_output = stderr_text or stdout_text or f"exit code {return_code}"
+            log.error("Generator process failed for %s: %s", self.generator_config.name, error_output)
+            raise GeneratorProcessError(error_output, return_code)
 
         if stdout_text:
             log.debug("Generator %s stdout:\n%s", self.generator_config.name, stdout_text)
@@ -260,13 +256,13 @@ class SingleRunGenerator:
             log.debug("Generator %s stderr:\n%s", self.generator_config.name, stderr_text)
         return await asyncio.to_thread(pd.read_parquet, output_path)
 
-    async def run_generator_subprocess(
+    async def run_generator_process(
         self,
         data: pd.DataFrame,
         *,
         bounds: dict[str, dict[str, object]] | None = None,
     ) -> pd.DataFrame:
-        """Run one generator worker subprocess and return its encoded output."""
+        """Run one generator in a separate process."""
         with TemporaryDirectory(prefix="privacypark-generator-") as temp_dir:
             params_path, output_path, seed = await self._write_input(data, Path(temp_dir), bounds)
             log.info("[%s] Effective seed: %s", self.run_id, seed)
@@ -275,61 +271,55 @@ class SingleRunGenerator:
 
             name = self.generator_config.name
             run_id = self.run_id
-            gpus = float(self.provider_config.num_gpus)
-            cpus = float(self.provider_config.num_cpus)
-            requested_cpus = 0 if cpus <= 0 else max(1, round(cpus))
+            gpu_count = float(self.provider_config.num_gpus)
+            cpu_count = float(self.provider_config.num_cpus)
             self.resource_pool.monitor.register_process(
                 run_id=run_id,
-                module_name=self.module_name,
-                group_name=name or self.generator_config.model,
-                provider_model=self.generator_config.model,
-                rep=self.rep,
+                generator_name=name or self.generator_config.model,
+                repetition=self.rep,
                 sample_name=self.sample_df_path.stem,
-                requested_gpus=gpus,
-                requested_cpus=requested_cpus,
-                command=command,
             )
-            log.debug("[%s] Waiting for resources (gpus=%g, cpus=%g)", name, gpus, cpus)
+            log.debug("[%s] Waiting for resources (gpus=%g, cpus=%g)", name, gpu_count, cpu_count)
             try:
                 async with self.resource_pool.acquire(
-                    num_gpus=gpus,
-                    num_cpus=cpus,
-                    job_id=run_id,
+                    num_gpus=gpu_count,
+                    num_cpus=cpu_count,
+                    run_id=run_id,
                     gpu_optional=self.provider_config.gpu_optional,
                 ) as gpu_id:
                     if gpu_id is not None:
                         env["CUDA_VISIBLE_DEVICES"] = self.resource_pool.cuda_visible_device(gpu_id)
-                    process = await self._launch(command, env, gpu_id)
-                    returncode, stdout_lines, stderr_lines = await self._drain(process)
-                    log.debug("[%s] Subprocess finished (pid=%s, rc=%s)", name, process.pid, returncode)
+                    process = await self._start_process(command, env, gpu_id)
+                    return_code, stdout_lines, stderr_lines = await self._wait_for_process(process)
+                    log.debug("[%s] Process finished (id=%s, return code=%s)", name, process.pid, return_code)
 
-                result = await self._finish(output_path, returncode, stdout_lines, stderr_lines)
+                result = await self._load_result(output_path, return_code, stdout_lines, stderr_lines)
             except asyncio.CancelledError:
                 self.resource_pool.monitor.mark_process_failed(run_id=run_id, error="cancelled")
                 raise
-            except GeneratorSubprocessError as exc:
+            except GeneratorProcessError as exc:
                 self.resource_pool.monitor.mark_process_failed(
                     run_id=run_id,
                     error=str(exc),
-                    returncode=exc.returncode,
+                    return_code=exc.return_code,
                 )
                 raise
             except Exception as exc:
                 self.resource_pool.monitor.mark_process_failed(run_id=run_id, error=str(exc))
                 raise
 
-            self.resource_pool.monitor.mark_process_finished(run_id=run_id, returncode=returncode)
+            self.resource_pool.monitor.mark_process_finished(run_id=run_id, return_code=return_code)
             return result
 
     @checkpoint(relative_path="{self.sample_df_path.stem}.encoded.parquet")
     async def generate_encoded_data(self, data: pd.DataFrame, preprocessor: object) -> pd.DataFrame:
-        """Generate encoded synthetic data in a subprocess."""
+        """Generate encoded data in a separate process."""
         bounds = None
         if self.provider_config.actor_class_name == "DPartActor":
             bounds = get_bounds_from_preprocessor(data, preprocessor)
             log.info("Using DPart bounds: %s", bounds)
 
-        return await self.run_generator_subprocess(data, bounds=bounds)
+        return await self.run_generator_process(data, bounds=bounds)
 
     @checkpoint(relative_path="{self.sample_df_path.stem}.synthetic.csv", no_reload=True)
     async def run(self) -> pd.DataFrame:
