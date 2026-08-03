@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from sklearn.preprocessing import KBinsDiscretizer
+from sklearn.preprocessing import KBinsDiscretizer, OrdinalEncoder
 
 from privacypark.generators.preprocessing import get_bounds_from_preprocessor
 
@@ -55,8 +55,8 @@ class TestDPartActor(AbstractActorTest):
             output_indices_={"kbin": slice(0, 2)},
             get_feature_names_out=lambda: columns,
         )
-        bounds = get_bounds_from_preprocessor(data, processor)
         encoded = pd.DataFrame(transformer.transform(data), columns=columns)
+        bounds = get_bounds_from_preprocessor(encoded, processor)
         actor = self.create_actor("independent", fit_params={"epsilon": 1.0})
 
         actor.set_bounds(bounds)
@@ -66,3 +66,37 @@ class TestDPartActor(AbstractActorTest):
             "kbin__varied": {"min": 0.0, "max": 3.0},
             "kbin__binary": {"min": 0.0, "max": 1.0},
         }
+
+    def test_numeric_passthrough_categories_are_sorted_for_dpart(self):
+        column = "passthrough__category"
+        encoded = pd.DataFrame({column: pd.Series([1, 10, 2, 1], dtype="category")})
+        processor = SimpleNamespace(
+            transformers_=[("passthrough", "passthrough", ["category"])],
+            output_indices_={"passthrough": slice(0, 1)},
+            get_feature_names_out=lambda: np.array([column]),
+        )
+        bounds = get_bounds_from_preprocessor(encoded, processor)
+        actor = self.create_actor("independent", fit_params={"epsilon": 1.0})
+
+        actor.set_bounds(bounds)
+        model = actor.fit_model(encoded)
+
+        assert model.bounds == {column: {"categories": [1, 2, 10]}}
+
+    def test_single_ordinal_code_gets_a_nonempty_dpart_range(self):
+        raw = pd.DataFrame({"category": ["only"] * 4})
+        transformer = OrdinalEncoder().fit(raw)
+        column = "ordinal__category"
+        encoded = pd.DataFrame(transformer.transform(raw), columns=[column])
+        processor = SimpleNamespace(
+            transformers_=[("ordinal", transformer, ["category"])],
+            output_indices_={"ordinal": slice(0, 1)},
+            get_feature_names_out=lambda: np.array([column]),
+        )
+        bounds = get_bounds_from_preprocessor(encoded, processor)
+        actor = self.create_actor("independent", fit_params={"epsilon": 1.0})
+
+        actor.set_bounds(bounds)
+        model = actor.fit_model(encoded)
+
+        assert model.bounds == {column: {"min": 0.0, "max": 1e-8}}

@@ -196,7 +196,7 @@ async def test_run_restores_source_dtypes_in_saved_csv(tmp_path: Path, mocker) -
         output_path=tmp_path / "out",
         resource_pool=ResourcePool(num_gpus=0, num_cpus=1),
     )
-    mocker.patch.object(runner, "generate_encoded_data", return_value=pd.DataFrame())
+    mocker.patch.object(runner, "generate_from_encoded_data", return_value=pd.DataFrame())
     mocker.patch(
         "privacypark.generators.flow.inverse_transform_data",
         return_value=pd.DataFrame(
