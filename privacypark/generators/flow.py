@@ -25,7 +25,7 @@ from privacypark.generators.preprocessing import get_bounds_from_preprocessor, i
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.modules.base.module import AbstractModule
 from privacypark.utils.decorators import checkpoint
-from privacypark.utils.pixi import pixi_command, validate_pixi_envs
+from privacypark.utils.pixi import PROJECT_ROOT, pixi_command, validate_pixi_envs
 from privacypark.utils.resources import ResourcePool
 from privacypark.utils.stream_pipe import OutputReader
 
@@ -41,7 +41,6 @@ if TYPE_CHECKING:
 
 
 log = logging.getLogger(__name__)
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _restore_source_dtypes(data: pd.DataFrame, dtypes: pd.Series) -> tuple[pd.DataFrame, list[str]]:
@@ -187,6 +186,10 @@ class SingleRunGenerator:
     def _worker_environment(self, seed: int | None) -> dict[str, str]:
         env = os.environ.copy()
         env.update(self.provider_config.env_vars)
+        existing_python_path = env.get("PYTHONPATH")
+        env["PYTHONPATH"] = (
+            os.pathsep.join([str(PROJECT_ROOT), existing_python_path]) if existing_python_path else str(PROJECT_ROOT)
+        )
         if seed is not None:
             env.setdefault("PYTHONHASHSEED", str(seed))
             env.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
@@ -197,6 +200,8 @@ class SingleRunGenerator:
         command: list[str],
         env: dict[str, str],
         gpu_id: int | None,
+        *,
+        cwd: Path,
     ) -> asyncio.subprocess.Process:
         log.debug(
             "[%s] Resources ready (GPU=%s), starting process: %s",
@@ -206,7 +211,7 @@ class SingleRunGenerator:
         )
         process = await asyncio.create_subprocess_exec(
             *command,
-            cwd=PROJECT_ROOT,
+            cwd=cwd,
             env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -264,7 +269,8 @@ class SingleRunGenerator:
     ) -> pd.DataFrame:
         """Run one generator in a separate process."""
         with TemporaryDirectory(prefix="privacypark-generator-") as temp_dir:
-            params_path, output_path, seed = await self._write_input(data, Path(temp_dir), bounds)
+            scratch_dir = Path(temp_dir)
+            params_path, output_path, seed = await self._write_input(data, scratch_dir, bounds)
             log.info("[%s] Effective seed: %s", self.run_id, seed)
             command = self._build_worker_command(params_path=params_path)
             env = self._worker_environment(seed)
@@ -289,7 +295,7 @@ class SingleRunGenerator:
                 ) as gpu_id:
                     if gpu_id is not None:
                         env["CUDA_VISIBLE_DEVICES"] = self.resource_pool.cuda_visible_device(gpu_id)
-                    process = await self._start_process(command, env, gpu_id)
+                    process = await self._start_process(command, env, gpu_id, cwd=scratch_dir)
                     return_code, stdout_lines, stderr_lines = await self._wait_for_process(process)
                     log.debug("[%s] Process finished (id=%s, return code=%s)", name, process.pid, return_code)
 

@@ -12,7 +12,16 @@ def test_pixi_command_uses_current_python_without_environment() -> None:
 
 
 def test_pixi_command_wraps_environment_in_pixi_run() -> None:
-    assert pixi.pixi_command("env-sdv") == ["pixi", "run", "--frozen", "-e", "env-sdv", "python"]
+    assert pixi.pixi_command("env-sdv") == [
+        "pixi",
+        "run",
+        "--manifest-path",
+        str(pixi.MANIFEST_PATH),
+        "--frozen",
+        "-e",
+        "env-sdv",
+        "python",
+    ]
 
 
 def test_validate_pixi_envs_reports_missing(monkeypatch) -> None:
