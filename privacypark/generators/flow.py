@@ -312,14 +312,14 @@ class SingleRunGenerator:
             return result
 
     @checkpoint(relative_path="{self.sample_df_path.stem}.encoded.parquet")
-    async def generate_encoded_data(self, data: pd.DataFrame, preprocessor: object) -> pd.DataFrame:
-        """Generate encoded data in a separate process."""
+    async def generate_from_encoded_data(self, encoded_data: pd.DataFrame, preprocessor: object) -> pd.DataFrame:
+        """Run the generator on encoded data in a separate process."""
         bounds = None
         if self.provider_config.actor_class_name == "DPartActor":
-            bounds = get_bounds_from_preprocessor(data, preprocessor)
+            bounds = get_bounds_from_preprocessor(encoded_data, preprocessor)
             log.info("Using DPart bounds: %s", bounds)
 
-        return await self.run_generator_process(data, bounds=bounds)
+        return await self.run_generator_process(encoded_data, bounds=bounds)
 
     @checkpoint(relative_path="{self.sample_df_path.stem}.synthetic.csv", no_reload=True)
     async def run(self) -> pd.DataFrame:
@@ -328,16 +328,16 @@ class SingleRunGenerator:
         # Off-thread so many queued runs don't block the event loop (and cancellation) at startup
         sample_df = await asyncio.to_thread(pd.read_csv, self.sample_df_path)
 
-        data, preprocessor = await asyncio.to_thread(
+        encoded_data, preprocessor = await asyncio.to_thread(
             transform_data,
             sample_df,
             domain,
             self.provider_config.nominal_encoder,
             self.provider_config.continuous_encoder,
         )
-        encoded_data = await self.generate_encoded_data(data, preprocessor)
+        generated_data = await self.generate_from_encoded_data(encoded_data, preprocessor)
         result, failed_columns = _restore_source_dtypes(
-            inverse_transform_data(encoded_data, preprocessor), sample_df.dtypes
+            inverse_transform_data(generated_data, preprocessor), sample_df.dtypes
         )
         if failed_columns:
             log.warning(

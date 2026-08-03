@@ -1,6 +1,7 @@
 import json
 import logging
 
+from contextlib import nullcontext
 from typing import Any
 
 import cattrs
@@ -337,7 +338,7 @@ class TestDataTransformation:
         ).set_output(transform="pandas")
         transformed = processor.fit_transform(data)
 
-        bounds = get_bounds_from_preprocessor(data, processor)
+        bounds = get_bounds_from_preprocessor(transformed, processor)
         assert bounds["kbin__varied"]["max"] == 3.0
         assert bounds["kbin__binary"]["max"] == 1.0
 
@@ -362,9 +363,9 @@ class TestDataTransformation:
     def test_ordinal_bounds_span_category_codes(self) -> None:
         data = pd.DataFrame({"cat": ["a", "b", "c"]})
         config = DomainConfigFactory.create({"cat": "nominal"})
-        _, processor = transform_data(data, config, "OrdinalEncoder", "minmax")
+        transformed, processor = transform_data(data, config, "OrdinalEncoder", "minmax")
 
-        bounds = get_bounds_from_preprocessor(data, processor)
+        bounds = get_bounds_from_preprocessor(transformed, processor)
 
         assert list(bounds.values()) == [{"min": 0.0, "max": 2.0}]
 
@@ -373,10 +374,86 @@ class TestDataTransformation:
         bounds cannot cover; the bounds function must refuse rather than under-report."""
         data = pd.DataFrame({"cat": ["a", np.nan, "b"]})
         config = DomainConfigFactory.create({"cat": "nominal"})
-        _, processor = transform_data(data, config, "OrdinalEncoder", "minmax")
+        transformed, processor = transform_data(data, config, "OrdinalEncoder", "minmax")
 
         with pytest.raises(ValueError, match="impute or drop"):
+            get_bounds_from_preprocessor(transformed, processor)
+
+    def test_dpart_bounds_match_the_encoded_dataframe(self) -> None:
+        data = pd.DataFrame({"value": [10.0, 20.0, 30.0], "cat": ["b", "a", "c"]})
+        config = DomainConfigFactory.create({"value": "continuous", "cat": "nominal"})
+        transformed, processor = transform_data(data, config, "OrdinalEncoder", "minmax")
+
+        bounds = get_bounds_from_preprocessor(transformed, processor)
+
+        assert bounds == {
+            "minmax__value": {"min": 0.0, "max": 1.0},
+            "nominal_as_ordinal_auto__cat": {"min": 0.0, "max": 2.0},
+        }
+
+    def test_dpart_bounds_reject_raw_or_reordered_columns(self) -> None:
+        data = pd.DataFrame({"value": [10.0, 20.0], "cat": ["a", "b"]})
+        config = DomainConfigFactory.create({"value": "continuous", "cat": "nominal"})
+        transformed, processor = transform_data(data, config, "OrdinalEncoder", "minmax")
+
+        with pytest.raises(ValueError, match="do not match"):
             get_bounds_from_preprocessor(data, processor)
+        with pytest.raises(ValueError, match="do not match"):
+            get_bounds_from_preprocessor(transformed[transformed.columns[::-1]], processor)
+
+    def test_dpart_bounds_infer_passthrough_values_from_encoded_columns(self) -> None:
+        data = pd.DataFrame({"value": [5.0, 5.0], "flag": [True, False], "cat": ["b", "a"]})
+        config = DomainConfigFactory.create({"value": "continuous", "flag": "nominal", "cat": "nominal"})
+        transformed, processor = transform_data(data, config, "passthrough", "passthrough")
+
+        bounds = get_bounds_from_preprocessor(transformed, processor)
+
+        assert bounds == {
+            "passthrough_extra__value": {"min": 5.0, "max": 5.00000005},
+            "passthrough__flag": {"categories": [False, True]},
+            "passthrough__cat": {"categories": ["a", "b"]},
+        }
+
+    def test_dpart_bounds_use_the_minmax_transformers_feature_range(self) -> None:
+        data = pd.DataFrame({"value": [10.0, 20.0, 30.0]})
+        processor = ColumnTransformer(
+            [("scaled", MinMaxScaler(feature_range=(-2, 3)), ["value"])]
+        ).set_output(transform="pandas")
+        transformed = processor.fit_transform(data)
+
+        assert get_bounds_from_preprocessor(transformed, processor) == {
+            "scaled__value": {"min": -2.0, "max": 3.0}
+        }
+
+    @pytest.mark.parametrize(
+        ("feature_type", "nominal_encoder", "continuous_encoder"),
+        [("nominal", "OrdinalEncoder", "minmax"), ("continuous", "passthrough", "kbin")],
+    )
+    def test_dpart_bounds_expand_single_code_transformer_ranges(
+        self,
+        feature_type: str,
+        nominal_encoder: NominalEncoderType,
+        continuous_encoder: ContinuousEncoderType,
+    ) -> None:
+        data = pd.DataFrame({"value": [5.0, 5.0]})
+        config = DomainConfigFactory.create({"value": feature_type})
+
+        with pytest.warns(UserWarning, match="constant") if continuous_encoder == "kbin" else nullcontext():
+            transformed, processor = transform_data(data, config, nominal_encoder, continuous_encoder)
+
+        assert list(get_bounds_from_preprocessor(transformed, processor).values()) == [
+            {"min": 0.0, "max": 1e-8}
+        ]
+
+    @pytest.mark.parametrize("invalid", [np.nan, np.inf, -np.inf])
+    def test_dpart_bounds_reject_values_dpart_cannot_fit(self, invalid: float) -> None:
+        data = pd.DataFrame({"value": [0.0, 1.0]})
+        processor = ColumnTransformer([("scaled", MinMaxScaler(), ["value"])]).set_output(transform="pandas")
+        transformed = processor.fit_transform(data)
+        transformed.iloc[0, 0] = invalid
+
+        with pytest.raises(ValueError, match=r"missing values|non-finite values"):
+            get_bounds_from_preprocessor(transformed, processor)
 
     def test_one_hot_inverse_selects_one_category_per_feature(self) -> None:
         data = pd.DataFrame({"letter": ["a", "b", "c"], "size": ["x", "y", "x"]})

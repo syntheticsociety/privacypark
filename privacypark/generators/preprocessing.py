@@ -30,6 +30,8 @@ from privacypark.datatypes import ContinuousEncoderType, DomainConfig, FeatureTy
 
 log = logging.getLogger(__name__)
 
+DPartBound = dict[str, float | list]
+
 
 class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
     """Preserve constant source values that scikit-learn otherwise decodes as NaN."""
@@ -380,70 +382,136 @@ def identify_categorical(df: pd.DataFrame) -> list[str]:
     return categorical_cols
 
 
-def get_bounds_from_preprocessor(
-    data: pd.DataFrame, preprocessor: ColumnTransformer
-) -> dict[str, dict[str, float | list]]:
-    """Extract DP bounds for dpart from a fitted ColumnTransformer."""
-    bounds: dict[str, dict[str, float | list]] = {}
-    MIN_RANGE = 1e-8
+def _infer_dpart_bound(column: pd.Series) -> DPartBound:
+    """Infer a JSON-serializable DPart bound from one encoded column."""
+    if column.isna().any():
+        msg = f"Encoded column {column.name!r} contains missing values; impute or drop them before fitting DPart."
+        raise ValueError(msg)
 
-    for name, transformer, feature_names in preprocessor.transformers_:
-        if transformer == "drop" or not feature_names:
+    if pd.api.types.is_numeric_dtype(column) and not pd.api.types.is_bool_dtype(column):
+        if pd.api.types.is_complex_dtype(column):
+            msg = f"Encoded column {column.name!r} has a complex dtype, which DPart does not support."
+            raise TypeError(msg)
+
+        lower, upper = float(column.min()), float(column.max())
+        if not np.isfinite([lower, upper]).all():
+            msg = f"Encoded column {column.name!r} contains non-finite values, which DPart does not support."
+            raise ValueError(msg)
+        return {"min": lower, "max": upper}
+
+    categories = []
+    for value in column.unique():
+        category = value.item() if isinstance(value, np.generic) else value
+        if not isinstance(category, str | int | float | bool):
+            msg = (
+                f"Encoded categorical column {column.name!r} contains {type(category).__name__} values, "
+                "which cannot be passed to DPart through JSON."
+            )
+            raise TypeError(msg)
+        if isinstance(category, float) and not np.isfinite(category):
+            msg = f"Encoded column {column.name!r} contains non-finite values, which DPart does not support."
+            raise ValueError(msg)
+        categories.append(category)
+
+    all_strings = all(isinstance(value, str) for value in categories)
+    all_numbers = all(isinstance(value, int | float | bool) for value in categories)
+    if not all_strings and not all_numbers:
+        msg = f"Encoded categorical column {column.name!r} mixes strings and numbers, which DPart does not support."
+        raise TypeError(msg)
+    # sklearn requires numerical OrdinalEncoder categories in numerical order;
+    # sorting them by their string form makes values such as 10 precede 2.
+    return {"categories": sorted(categories)}
+
+
+def _prepare_dpart_range(column: pd.Series, bound: DPartBound) -> DPartBound:
+    """Validate a numeric bound against its data and make it safe for DPart."""
+    if not pd.api.types.is_numeric_dtype(column) or pd.api.types.is_complex_dtype(column):
+        msg = f"Encoded column {column.name!r} is not real-valued but has numeric DPart bounds."
+        raise TypeError(msg)
+
+    lower, upper = float(bound["min"]), float(bound["max"])
+    if not np.isfinite([lower, upper]).all() or lower > upper:
+        msg = f"Encoded column {column.name!r} has invalid DPart bounds [{lower}, {upper}]."
+        raise ValueError(msg)
+
+    values = column.to_numpy(dtype=float)
+    outside = (values < lower) | (values > upper)
+    if outside.any():
+        invalid_values = sorted(np.unique(values[outside]).tolist())
+        msg = (
+            f"Encoded column {column.name!r} contains values {invalid_values} outside its DPart bounds "
+            f"[{lower}, {upper}]; impute or drop missing and unknown values before fitting."
+        )
+        raise ValueError(msg)
+
+    if lower < upper:
+        return {"min": lower, "max": upper}
+
+    # DPart passes bounds to sklearn's MinMaxScaler, which requires a non-empty feature range. We scale
+    # the padding so it remains representable for both very small and very large constant values
+    padding = max(abs(lower), 1.0) * 1e-8
+    padded_upper = lower + padding
+    if np.isfinite(padded_upper) and padded_upper > lower:
+        return {"min": lower, "max": padded_upper}
+
+    padded_lower = lower - padding
+    if np.isfinite(padded_lower) and padded_lower < lower:
+        return {"min": padded_lower, "max": upper}
+
+    msg = f"Could not construct finite DPart bounds for constant column {column.name!r}."
+    raise ValueError(msg)
+
+
+def get_bounds_from_preprocessor(
+    encoded_data: pd.DataFrame, preprocessor: ColumnTransformer
+) -> dict[str, DPartBound]:
+    """Extract DPart bounds for the fitted preprocessor's encoded output. """
+    output_columns = list(preprocessor.get_feature_names_out())
+    if encoded_data.empty:
+        msg = "Encoded data is empty; DPart requires at least one row and one column."
+        raise ValueError(msg)
+    if encoded_data.columns.has_duplicates:
+        msg = "Encoded data has duplicate columns, which cannot be mapped to DPart bounds safely."
+        raise ValueError(msg)
+    if list(encoded_data.columns) != output_columns:
+        msg = (
+            "Encoded data columns do not match the fitted preprocessor output. "
+            f"Expected {output_columns}, got {list(encoded_data.columns)}."
+        )
+        raise ValueError(msg)
+
+    # We first infer bounds automatically from the encoded data alone
+    bounds = {column: _infer_dpart_bound(encoded_data[column]) for column in output_columns}
+
+    # We then refine the bounds based on the fitted preprocessor's transformers
+    for name, transformer, _ in preprocessor.transformers_:
+        if transformer == "drop":
             continue
 
-        # Get the output column names for this transformer
-        slice_obj = preprocessor.output_indices_[name]
-        output_cols = preprocessor.get_feature_names_out()[slice_obj]
+        output_cols = output_columns[preprocessor.output_indices_[name]]
+        if not output_cols:
+            continue
 
-        match transformer:
-            case "passthrough":  # Passthrough columns - infer bounds from data
-                for orig_col, out_col in zip(feature_names, output_cols, strict=False):
-                    col_data = data[orig_col].dropna()
-                    if pd.api.types.is_numeric_dtype(col_data):
-                        col_min, col_max = col_data.min(), col_data.max()
-                        col_range = max(col_max - col_min, MIN_RANGE)
-                        bounds[out_col] = {"min": float(col_min), "max": float(col_min + col_range)}
-                    else:
-                        bounds[out_col] = {"categories": sorted(col_data.astype(str).unique())}
+        if isinstance(transformer, MinMaxScaler):
+            ranges = [transformer.feature_range] * len(output_cols)
+        elif isinstance(transformer, KBinsDiscretizer):
+            ranges = [(0, n_bins - 1) for n_bins in transformer.n_bins_]
+        elif isinstance(transformer, OneHotEncoder):
+            ranges = [(0, 1)] * len(output_cols)
+        elif isinstance(transformer, OrdinalEncoder):
+            ranges = [(0, len(categories) - 1) for categories in transformer.categories_]
+        else:
+            continue
 
-            case MinMaxScaler():  # MinMax transformed columns are always [0, 1]
-                for col in output_cols:
-                    bounds[col] = {"min": 0.0, "max": 1.0}
+        bounds.update(
+            {
+                column: {"min": float(lower), "max": float(upper)}
+                for column, (lower, upper) in zip(output_cols, ranges, strict=True)
+            }
+        )
 
-            case KBinsDiscretizer():  # Discretized columns are ordinal integers [0, n_bins-1]
-                for col, n_bins in zip(output_cols, transformer.n_bins_, strict=True):
-                    bounds[col] = {"min": 0.0, "max": float(n_bins - 1)}
-
-            case OneHotEncoder():
-                # One-hot encoded columns are binary [0, 1]
-                for col in output_cols:
-                    bounds[col] = {"min": 0.0, "max": 1.0}
-
-            case OrdinalEncoder():
-                # Ordinal encoded columns are integers [0, n_categories-1]. Missing and unknown
-                # values encode to negative sentinels outside these bounds, so they must be
-                # imputed or dropped before fitting.
-                encoded = np.asarray(transformer.transform(data[list(feature_names)]))
-                if (encoded < 0).any():
-                    offending = [col for i, col in enumerate(feature_names) if (encoded[:, i] < 0).any()]
-                    msg = (
-                        f"Ordinal columns {offending} contain missing or unknown values that encode to "
-                        "negative sentinels; impute or drop them before fitting so the encoded data "
-                        "stays within the [0, n_categories - 1] bounds reported to dpart."
-                    )
-                    raise ValueError(msg)
-                for i, col in enumerate(output_cols):
-                    bounds[col] = {"min": 0.0, "max": float(len(transformer.categories_[i]) - 1)}
-
-            case _:
-                # Unknown transformer - try to infer from output data
-                log.warning("Unknown transformer type %s, inferring bounds from data", type(transformer))
-                transformed = np.asarray(preprocessor.transform(data))
-                output_data = transformed[:, slice_obj]
-
-                for i, col in enumerate(output_cols):
-                    col_min, col_max = np.nanmin(output_data[:, i]), np.nanmax(output_data[:, i])
-                    col_range = max(col_max - col_min, MIN_RANGE)
-                    bounds[col] = {"min": float(col_min), "max": float(col_min + col_range)}
+    for column, bound in bounds.items():
+        if "min" in bound:
+            bounds[column] = _prepare_dpart_range(encoded_data[column], bound)
 
     return bounds
