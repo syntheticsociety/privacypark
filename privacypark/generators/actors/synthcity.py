@@ -34,16 +34,15 @@ class SynthCityActor(AbstractActor[SynthCityModelProtocol]):
 
         return Plugins().get_type(model_name)
 
-    def get_model_instance(self, **kwargs: Any) -> SynthCityModelProtocol:
-        if self._model_name == "pategan" and self._model_params.get("delta") is not None:
+    def build_model(self, data: pd.DataFrame, **plugin_params: Any) -> SynthCityModelProtocol:
+        if self._model_name == "pategan" and plugin_params.get("delta") is not None:
             self._log_warning(
-                "PATEGAN ignores delta=%s and calculates it from the training data.", self._model_params["delta"]
+                "PATEGAN ignores delta=%s and calculates it from the training data.", plugin_params["delta"]
             )
-        return super().get_model_instance(**kwargs)
+        return super().build_model(data, **plugin_params)
 
-    def generate_data(self, model: SynthCityModelProtocol, count: int) -> pd.DataFrame:
-        self._log_debug("Generating %d samples with parameters %s", count, self._gen_params)
-        df = model.generate(count, **self._gen_params).dataframe()
+    def generate(self, model: SynthCityModelProtocol, count: int, **gen_params: Any) -> pd.DataFrame:
+        df = model.generate(count, **gen_params).dataframe()
 
         if df.shape[0] == 0:
             raise ValueError(f"Generated DataFrame is empty but expected {count} rows.")

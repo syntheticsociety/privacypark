@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from typing import Any
 
 import pandas as pd
 
@@ -19,8 +19,6 @@ from privacypark.generators.registry import register_provider
 )
 class SDVActor(AbstractActor[ModelProtocol]):
     """Run SDV single-table synthesizers."""
-
-    GEN_PARAMS: ClassVar[dict[str, Any]] = {"output_file_path": "disable"}
 
     def _get_model_cls(self, model_name: str) -> type[ModelProtocol]:
         import sdv.single_table
@@ -47,17 +45,21 @@ class SDVActor(AbstractActor[ModelProtocol]):
             columns[name] = {"sdtype": sdtype}
         return Metadata.load_from_dict({"columns": columns})
 
-    def fit_model(self, data: pd.DataFrame) -> ModelProtocol:
+    def prepare_data(self, data: pd.DataFrame) -> pd.DataFrame:
         data = data.infer_objects()
-
         for col in data.select_dtypes("bool"):
             data[col] = data[col].astype(int)  # type: ignore[assignment]
         for col in data.select_dtypes("category"):
             data[col] = data[col].astype(object)  # type: ignore[assignment]
+        return data
 
+    def build_model(self, data: pd.DataFrame, **model_params: Any) -> ModelProtocol:
         metadata = self.generate_metadata(data)
         metadata._updated = False  # noqa: SLF001
-        self._model_params["metadata"] = metadata
         self._log_debug("Setting metadata for SDV model: %s", metadata)
+        return super().build_model(data, metadata=metadata, **model_params)
 
-        return super().fit_model(data)
+    def generate(
+        self, model: ModelProtocol, count: int, *, output_file_path: str = "disable", **gen_params: Any
+    ) -> pd.DataFrame:
+        return model.sample(count, output_file_path=output_file_path, **gen_params)

@@ -55,27 +55,7 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
             download_all_models(cache_dir)
         return cache_dir
 
-    def get_model_instance(self, **kwargs: Any) -> TabPFNModelProtocol:
-        if self._model_params:
-            raise ValueError("TabPFN actor does not accept model parameters.")
-
-        self.download_models()
-
-        import torch
-
-        from tabpfn import TabPFNClassifier, TabPFNRegressor
-
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        self._log_info(f"Instantiating TabPFN with torch using {device}")
-
-        clf = TabPFNClassifier(device=device, ignore_pretraining_limits=False)
-        reg = TabPFNRegressor(device=device, ignore_pretraining_limits=False)
-        model_factory = cast("Callable[..., TabPFNModelProtocol]", self._get_model_cls(self._model_name))
-        return model_factory(tabpfn_clf=clf, tabpfn_reg=reg, **kwargs)
-
-    def fit_model(self, data: pd.DataFrame) -> TabPFNModelProtocol:
-        import torch
-
+    def prepare_data(self, data: pd.DataFrame) -> pd.DataFrame:
         if data.shape[0] > 100_000:
             self._log_info("Subsampling data from %i to 100,000 rows for TabPFN 2.5", data.shape[0])
             data = data.sample(n=100_000, replace=False)
@@ -91,9 +71,26 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
             self._log_warning(
                 f"Input data contains {_count_nan} Na and {_count_inf} Inf values. This may cause issues during generation."
             )
+        return data.infer_objects()
 
-        model = self.get_model_instance()
-        data = data.infer_objects()
+    def build_model(self, data: pd.DataFrame) -> TabPFNModelProtocol:  # noqa: ARG002 - declares no model_params
+        self.download_models()
+
+        import torch
+
+        from tabpfn import TabPFNClassifier, TabPFNRegressor
+
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        self._log_info(f"Instantiating TabPFN with torch using {device}")
+
+        clf = TabPFNClassifier(device=device, ignore_pretraining_limits=False)
+        reg = TabPFNRegressor(device=device, ignore_pretraining_limits=False)
+        model_factory = cast("Callable[..., TabPFNModelProtocol]", self._get_model_cls(self._model_name))
+        return model_factory(tabpfn_clf=clf, tabpfn_reg=reg)
+
+    def fit(self, model: TabPFNModelProtocol, data: pd.DataFrame) -> None:
+        import torch
+
         cat_cols = set(identify_categorical(data))
         con_cols = set(identify_continuous(data))
         remain_cols = set(data.columns) - cat_cols - con_cols
@@ -115,12 +112,10 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
         model.set_categorical_features(sorted(cast("int", data.columns.get_loc(col)) for col in cat_cols))
         model.fit(torch.tensor(data.to_numpy(), dtype=torch.float32))
         self._columns = data.columns
-        return model
 
-    def generate_data(self, model: TabPFNModelProtocol, count: int) -> pd.DataFrame:
-        t = self._gen_params.get("t", 1.0)
-        n_permutations = self._gen_params.get("n_permutations", 3)
-
+    def generate(
+        self, model: TabPFNModelProtocol, count: int, *, t: float = 1.0, n_permutations: int = 3
+    ) -> pd.DataFrame:
         self._log_info(f"Generating {count} samples with n_permutations={n_permutations} and temperature t={t}")
         synthetic_arr = model.generate_synthetic_data(n_samples=count, t=t, n_permutations=n_permutations).cpu().numpy()
 

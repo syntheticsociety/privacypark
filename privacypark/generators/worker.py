@@ -42,6 +42,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         model_params=params.get("model_params", {}),
         fit_params=params.get("fit_params", {}),
         gen_params=params.get("gen_params", {}),
+        seed=seed,
     )
 
     bounds = params.get("bounds")

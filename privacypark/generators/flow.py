@@ -132,7 +132,13 @@ class SingleRunGenerator:
         self.output_path.mkdir(parents=True, exist_ok=True)
         self.resource_pool = resource_pool
 
-        self.provider_config, _ = GeneratorRegistry.resolve_config(self.generator_config)
+        self.provider_config, model_name = GeneratorRegistry.resolve_config(self.generator_config)
+        self.provider_config.actor(
+            model_name,
+            self.generator_config.model_params,
+            self.generator_config.fit_params,
+            self.generator_config.gen_params,
+        )
 
     @property
     def run_id(self) -> str:

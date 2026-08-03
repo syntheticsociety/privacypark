@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import pandas as pd
 import pytest
 
+from privacypark.core.exceptions import UnknownParameterError
 from privacypark.generators.registry import GeneratorRegistry
 
 from .helpers import MockModel
@@ -47,7 +48,7 @@ def test_dp_parameters_are_forwarded(
 def test_ctabgan_sets_privacy_parameters(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
     actor = actor_class("ctabgan")("ctabganplusdp", fit_params={"eps": 2.0, "delta": 3e-6})
     model = MockModel()
-    mocker.patch.object(actor, "get_model_instance", return_value=model)
+    mocker.patch.object(actor, "build_model", return_value=model)
     module = sys.modules[actor.__class__.__module__]
     compute_sigma = mocker.patch.object(module, "compute_sigma", return_value=4.0)
 
@@ -61,11 +62,18 @@ def test_ctabgan_sets_privacy_parameters(sample_dataframe: pd.DataFrame, mocker:
 def test_ctabgan_uses_sigma_from_fit_params(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
     actor = actor_class("ctabgan")("ctabganplusdp", fit_params={"sigma": 4.0, "delta": 3e-6})
     model = MockModel()
-    mocker.patch.object(actor, "get_model_instance", return_value=model)
+    mocker.patch.object(actor, "build_model", return_value=model)
 
     actor.fit_model(sample_dataframe)
 
     assert (model.sigma, model.target_delta) == (4.0, 3e-6)
+
+
+def test_ctabgan_rejects_unknown_fit_params() -> None:
+    with pytest.raises(
+        UnknownParameterError, match=r"Unknown fit_params 'epss'.*delta, eps, infer_column_types, sigma"
+    ):
+        actor_class("ctabgan")("ctabganplusdp", fit_params={"epss": 2.0})
 
 
 @pytest.mark.parametrize("model_name", ["aim", "mst"])
@@ -79,7 +87,7 @@ def test_privatepgm_models_store_privacy_parameters(model_name: str) -> None:
 def test_rapsoftmax_uses_privacy_parameters(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
     actor = actor_class("rap")("rapsoftmax", fit_params={"epsilon": 2.0, "delta": 3e-6, "T": 7})
     model = actor.get_model_instance()
-    mocker.patch.object(actor, "get_model_instance", return_value=model)
+    mocker.patch.object(actor, "build_model", return_value=model)
     model.generator = Mock()
     answers = Mock()
     query_manager = Mock()
@@ -118,9 +126,8 @@ def test_sdv_actor_sets_column_types_without_guessing(mocker: Mock) -> None:
     metadata_class = Mock()
     metadata_class.load_from_dict.return_value = metadata
     mocker.patch.dict(sys.modules, {"sdv.metadata": Mock(Metadata=metadata_class)})
-    model = Mock(spec=MockModel)
     actor = actor_class("sdv")("mock_model")
-    mocker.patch.object(actor, "get_model_instance", return_value=model)
+    mocker.patch.object(actor, "_get_model_cls", return_value=Mock())
     data = pd.DataFrame(
         {
             "customer_id": ["A-1", "B-2", "C-3"],
@@ -143,13 +150,18 @@ def test_sdv_actor_sets_column_types_without_guessing(mocker: Mock) -> None:
     metadata_class.detect_from_dataframe.assert_not_called()
 
 
+BUILD_DEFAULTS = {"tablediffusion": {"epoch_target": 100, "mlflow_logging": False}}
+
+
 @pytest.mark.parametrize("provider", PROVIDERS)
 def test_actor_get_model_instance(provider: str, mocker: Mock) -> None:
-    cls = actor_class(provider)
-    actor = cls("mock_model", model_params={"extra_model": "val"})
+    actor = actor_class(provider)("mock_model", model_params={"extra_model": "val"})
     mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
+    if provider == "sdv":
+        mocker.patch.object(actor, "generate_metadata", return_value=Mock())
 
     model_instance = actor.get_model_instance()
 
     assert isinstance(model_instance, MockModel)
-    assert model_instance.init_kwargs == {"extra_model": "val", **cls.MODEL_PARAMS}
+    expected = {"extra_model": "val", **BUILD_DEFAULTS.get(provider, {})}
+    assert {key: model_instance.init_kwargs[key] for key in expected} == expected
