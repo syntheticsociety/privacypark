@@ -25,6 +25,7 @@ def actor_class(provider: str) -> type:
         ("synthcity", "dpgan", {"epsilon": 2.0, "delta": 3e-6}, {}),
         ("synthcity", "pategan", {"epsilon": 2.0, "delta": 3e-6}, {}),
         ("synthcity", "privbayes", {"epsilon": 2.0}, {}),
+        ("dpart", "privbayes", {"epsilon": 2.0}, {}),
         ("privatepgm", "aim", {"epsilon": 2.0, "delta": 3e-6}, {}),
         ("privatepgm", "mst", {"epsilon": 2.0, "delta": 3e-6}, {}),
         ("rap", "rapsoftmax", {}, {"epsilon": 2.0, "delta": 3e-6}),
@@ -59,14 +60,38 @@ def test_ctabgan_sets_privacy_parameters(sample_dataframe: pd.DataFrame, mocker:
     assert (model.sigma, model.target_delta) == (4.0, 3e-6)
 
 
-def test_ctabgan_uses_sigma_from_fit_params(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
+def test_ctabgan_requires_eps_when_private(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
     actor = actor_class("ctabgan")("ctabganplusdp", fit_params={"sigma": 4.0, "delta": 3e-6})
     model = MockModel()
     mocker.patch.object(actor, "build_model", return_value=model)
 
-    actor.fit_model(sample_dataframe)
+    with pytest.raises(ValueError, match=r"'eps'.*private=True"):
+        actor.fit_model(sample_dataframe)
 
-    assert (model.sigma, model.target_delta) == (4.0, 3e-6)
+
+def test_ctabgan_allows_non_private_fit_without_privacy_params(
+    sample_dataframe: pd.DataFrame, mocker: Mock
+) -> None:
+    actor = actor_class("ctabgan")("ctabganplusdp", model_params={"private": False})
+    mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
+
+    model = actor.fit_model(sample_dataframe)
+
+    assert model.init_kwargs == {"private": False}
+    assert model.fit_kwargs == {"categorical": [], "mixed": {}, "general": [], "non_categorical": []}
+
+
+@pytest.mark.parametrize("fit_params", [{"eps": 2.0}, {"sigma": 4.0}])
+def test_ctabgan_rejects_privacy_params_when_non_private(
+    fit_params: dict[str, float], sample_dataframe: pd.DataFrame, mocker: Mock
+) -> None:
+    actor = actor_class("ctabgan")(
+        "ctabganplusdp", model_params={"private": False}, fit_params=fit_params
+    )
+    mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
+
+    with pytest.raises(ValueError, match=r"'eps' and 'sigma'.*private=False"):
+        actor.fit_model(sample_dataframe)
 
 
 def test_ctabgan_rejects_unknown_fit_params() -> None:
@@ -74,6 +99,12 @@ def test_ctabgan_rejects_unknown_fit_params() -> None:
         UnknownParameterError, match=r"Unknown fit_params 'epss'.*delta, eps, infer_column_types, sigma"
     ):
         actor_class("ctabgan")("ctabganplusdp", fit_params={"epss": 2.0})
+
+
+def test_dpart_rejects_fit_params() -> None:
+    """DPart's engines take their options in the constructor, so they belong in model_params."""
+    with pytest.raises(UnknownParameterError, match=r"Unknown fit_params 'epsilon'.*accepts no parameters"):
+        actor_class("dpart")("privbayes", fit_params={"epsilon": 2.0})
 
 
 @pytest.mark.parametrize("model_name", ["aim", "mst"])
@@ -121,6 +152,31 @@ def test_tablediffusion_passes_privacy_parameters(
     assert model.fit_kwargs["epsilon"] == 3.0
 
 
+def test_tablediffusion_refuses_to_fit_without_a_configured_budget(
+    sample_dataframe: pd.DataFrame, mocker: Mock
+) -> None:
+    """An omitted epsilon_target must stop the run, not train a model with no DP."""
+    actor = actor_class("tablediffusion")("tablediffusion", model_params={"epoch_target": 2})
+    mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
+
+    with pytest.raises(ValueError, match="set 'epsilon_target' in model_params"):
+        actor.fit_model(sample_dataframe)
+
+
+def test_tablediffusion_accepts_an_explicitly_disabled_budget(
+    sample_dataframe: pd.DataFrame, mocker: Mock
+) -> None:
+    """`epsilon_target: null` is the documented opt-out for the non-private baselines."""
+    actor = actor_class("tablediffusion")(
+        "tablediffusion", model_params={"epoch_target": 2, "epsilon_target": None}
+    )
+    mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
+
+    model = actor.fit_model(sample_dataframe)
+
+    assert model.fit_kwargs["epsilon"] is None
+
+
 def test_sdv_actor_sets_column_types_without_guessing(mocker: Mock) -> None:
     metadata = Mock()
     metadata_class = Mock()
@@ -155,7 +211,8 @@ BUILD_DEFAULTS = {"tablediffusion": {"epoch_target": 100, "mlflow_logging": Fals
 
 @pytest.mark.parametrize("provider", PROVIDERS)
 def test_actor_get_model_instance(provider: str, mocker: Mock) -> None:
-    actor = actor_class(provider)("mock_model", model_params={"extra_model": "val"})
+    model_params = {"extra_model": "val"}
+    actor = actor_class(provider)("mock_model", model_params=model_params)
     mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
     if provider == "sdv":
         mocker.patch.object(actor, "generate_metadata", return_value=Mock())
@@ -163,5 +220,5 @@ def test_actor_get_model_instance(provider: str, mocker: Mock) -> None:
     model_instance = actor.get_model_instance()
 
     assert isinstance(model_instance, MockModel)
-    expected = {"extra_model": "val", **BUILD_DEFAULTS.get(provider, {})}
+    expected = {**model_params, **BUILD_DEFAULTS.get(provider, {})}
     assert {key: model_instance.init_kwargs[key] for key in expected} == expected

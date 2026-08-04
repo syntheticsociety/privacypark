@@ -10,6 +10,9 @@ from privacypark.generators.actors.base import AbstractActor
 from privacypark.generators.registry import register_provider
 
 
+PRIVACY_PARAMS = ("epsilon", "delta", "dp_epsilon", "dp_delta")
+
+
 class SynthCityDataProtocol(Protocol):
     def dataframe(self) -> pd.DataFrame: ...
 
@@ -28,6 +31,18 @@ class SynthCityModelProtocol(Protocol):
 )
 class SynthCityActor(AbstractActor[SynthCityModelProtocol]):
     """Run SynthCity plugins."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # Checked here so a misplaced budget fails when the actor is built, before a worker starts.
+        for section, params in (("fit_params", self._fit_params), ("gen_params", self._gen_params)):
+            if misplaced := sorted(set(params) & set(PRIVACY_PARAMS)):
+                names = ", ".join(repr(name) for name in misplaced)
+                raise ValueError(
+                    f"SynthCity ignores {names} passed in {section}: its plugins take the privacy "
+                    "budget in the model constructor. Move it to model_params (other providers, "
+                    "such as rap and ctabgan, do take theirs in fit_params)."
+                )
 
     def _get_model_cls(self, model_name: str) -> type[SynthCityModelProtocol]:
         from synthcity.plugins import Plugins

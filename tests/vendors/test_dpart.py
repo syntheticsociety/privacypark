@@ -30,16 +30,16 @@ class TestDPartActor(AbstractActorTest):
     )
     def actor(self, request):
         model_name, model_params = request.param
-        return self.create_actor(model_name, model_params)
+        return self.create_actor(model_name, model_params=model_params)
 
     @pytest.mark.parametrize(
         ("model_name", "dependency_epsilon", "column_epsilon"),
         [("privbayes", 0.5, 0.25), ("dpsynthpop", 0, 0.5), ("independent", 0, 0.5)],
     )
-    def test_models_use_epsilon_from_fit_params(
+    def test_models_use_epsilon_from_model_params(
         self, model_name, dependency_epsilon, column_epsilon, data_two_continuous
     ):
-        actor = self.create_actor(model_name, fit_params={"epsilon": 1.0})
+        actor = self.create_actor(model_name, model_params={"epsilon": 1.0})
 
         model = actor.fit_model(data_two_continuous)
 
@@ -57,7 +57,7 @@ class TestDPartActor(AbstractActorTest):
         )
         encoded = pd.DataFrame(transformer.transform(data), columns=columns)
         bounds = get_bounds_from_preprocessor(encoded, processor)
-        actor = self.create_actor("independent", fit_params={"epsilon": 1.0})
+        actor = self.create_actor("independent", model_params={"epsilon": 1.0})
 
         actor.set_bounds(bounds)
         model = actor.fit_model(encoded)
@@ -76,14 +76,15 @@ class TestDPartActor(AbstractActorTest):
             get_feature_names_out=lambda: np.array([column]),
         )
         bounds = get_bounds_from_preprocessor(encoded, processor)
-        actor = self.create_actor("independent", fit_params={"epsilon": 1.0})
+        actor = self.create_actor("independent", model_params={"epsilon": 1.0})
 
         actor.set_bounds(bounds)
         model = actor.fit_model(encoded)
 
         assert model.bounds == {column: {"categories": [1, 2, 10]}}
 
-    def test_single_ordinal_code_gets_a_nonempty_dpart_range(self):
+    def test_constant_column_is_one_category_and_still_samples(self):
+        """A numeric range makes DPart bin the column, then sample uniform(-inf, inf)."""
         raw = pd.DataFrame({"category": ["only"] * 4})
         transformer = OrdinalEncoder().fit(raw)
         column = "ordinal__category"
@@ -94,9 +95,11 @@ class TestDPartActor(AbstractActorTest):
             get_feature_names_out=lambda: np.array([column]),
         )
         bounds = get_bounds_from_preprocessor(encoded, processor)
-        actor = self.create_actor("independent", fit_params={"epsilon": 1.0})
+        actor = self.create_actor("independent", model_params={"epsilon": 1.0})
 
         actor.set_bounds(bounds)
         model = actor.fit_model(encoded)
+        sampled = actor.generate(model, 5)
 
-        assert model.bounds == {column: {"min": 0.0, "max": 1e-8}}
+        assert model.bounds == {column: {"categories": [0.0]}}
+        assert sampled[column].tolist() == [0.0] * 5

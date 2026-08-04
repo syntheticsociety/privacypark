@@ -16,6 +16,9 @@ from privacypark.generators.actors.base import AbstractActor
 from privacypark.generators.registry import register_provider
 
 
+_EPSILON_UNSET = object()
+
+
 class TableDiffusionModelProtocol(Protocol):
     def fit(self, data: pd.DataFrame | np.ndarray, **kwargs: Any) -> Any: ...
     def sample(self, *, n: int) -> pd.DataFrame | np.ndarray: ...
@@ -76,10 +79,17 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
     ) -> TableDiffusionModelProtocol:
         # Keep epoch and epsilon for the later fitting step
         self._epoch_target = epoch_target
-        self._epsilon_target = model_params.get("epsilon_target")
+        self._epsilon_target = model_params.get("epsilon_target", _EPSILON_UNSET)
         return super().build_model(data, epoch_target=epoch_target, mlflow_logging=mlflow_logging, **model_params)
 
     def fit(self, model: TableDiffusionModelProtocol, data: pd.DataFrame, *, verbose: bool = True) -> None:
+        if self._epsilon_target is _EPSILON_UNSET:
+            # Harden code so that the generator doesn't automatically run with no DP
+            raise ValueError(
+                "TableDiffusion consumes its privacy budget in fit(): set 'epsilon_target' in "
+                "model_params (use 'epsilon_target: null' for the non-private baselines)."
+            )
+
         fit_signature = inspect.signature(model.fit).parameters
         self._log_info(f"Training TableDiffusion with epsilon={self._epsilon_target}, epochs={self._epoch_target}")
 

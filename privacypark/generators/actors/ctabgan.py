@@ -40,6 +40,10 @@ class CTABGANActor(AbstractActor[CTABGANModelProtocol]):
     def prepare_data(self, data: pd.DataFrame) -> pd.DataFrame:
         return data.infer_objects()
 
+    def build_model(self, data: pd.DataFrame, *, private: bool = True, **model_params: Any) -> CTABGANModelProtocol:
+        self._private = private
+        return super().build_model(data, private=private, **model_params)
+
     def fit(
         self,
         model: CTABGANModelProtocol,
@@ -50,13 +54,16 @@ class CTABGANActor(AbstractActor[CTABGANModelProtocol]):
         delta: float = 1e-5,
         infer_column_types: bool = False,
     ) -> None:
-        model.target_delta = delta
-        if eps is not None:
+        if getattr(self, "_private", True):
+            if eps is None:
+                raise ValueError("'eps' must be provided in fit_params when CTAB-GAN+ DP uses private=True.")
+
+            model.target_delta = delta
             model.sigma = compute_sigma(model, data, eps, delta)
-        elif sigma is not None:
-            model.sigma = sigma
-        else:
-            raise ValueError("Either 'eps' or 'sigma' must be provided in fit_params.")
+        elif eps is not None or sigma is not None:
+            raise ValueError(
+                "'eps' and 'sigma' must not be provided in fit_params when CTAB-GAN+ DP uses private=False."
+            )
 
         if infer_column_types:
             model.fit(data, **ctabgan_utils.infer_column_types(data))
