@@ -2,6 +2,7 @@ import logging
 
 from pathlib import Path
 
+from privacypark import utils
 from privacypark.datatypes import WorkflowConfig
 from privacypark.generators.flow import GeneratorFlow
 from privacypark.modules.base.module import AbstractModule
@@ -23,6 +24,12 @@ class InsufficientRecordsError(ValueError):
             f"Impossible to sample {requested_count} record(s) from file {dataset_path} "
             f"which has only {available_count} record(s)."
         )
+        super().__init__(msg)
+
+
+class DuplicateDatasetStemError(ValueError):
+    def __init__(self, duplicates: list[str]) -> None:
+        msg = f"Multiple dataset files share the same filename stem: {duplicates}. Rename the files to unique names."
         super().__init__(msg)
 
 
@@ -50,6 +57,9 @@ class GenerationModule(AbstractModule):
         self.domain_paths = cfg.dataset.domain
         if len(self.dataset_paths) != len(self.domain_paths):
             raise DatasetDomainCountError(self.dataset_paths, self.domain_paths)
+        stems = [p.stem for p in self.dataset_paths]
+        if duplicates := sorted({stem for stem in stems if stems.count(stem) > 1}):
+            raise DuplicateDatasetStemError(duplicates)
         self.output_path = Path(cfg.modules.generation.output_path)
         self.sample_count = cfg.modules.generation.sample_count
         self.reps = cfg.modules.generation.reps
