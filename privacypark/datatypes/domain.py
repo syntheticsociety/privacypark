@@ -1,6 +1,8 @@
+import json
 import logging
 
 from enum import Enum
+from typing import Any
 
 import pandas as pd
 
@@ -28,6 +30,10 @@ class PreprocessingConfig:
     missing_ordinal_categories: Action = Action.ignore
     missing_ordinal_categories_in_data: Action = Action.error
     continuous_binning: int = 32
+
+
+def _no_categories_if_none(value):
+    return {} if value is None else value
 
 
 def validate_features_keys(instance: "DomainConfig", _, value) -> None:
@@ -68,8 +74,9 @@ class DomainConfig:
     """
 
     features: dict[str, FeatureType]
-    features_categories: dict[str, list[str]] | None = field(
+    features_categories: dict[str, list[Any]] | None = field(
         default=Factory(dict),
+        converter=_no_categories_if_none,
         validator=[validate_features_keys, validate_ordinal_categories],
     )
     preprocessing: PreprocessingConfig = Factory(PreprocessingConfig)
@@ -77,12 +84,22 @@ class DomainConfig:
     @classmethod
     def from_json_string(cls, string: str) -> "DomainConfig":
         """Load a DomainConfig from a JSON string."""
-        converter = make_converter()
-        return converter.loads(string, cls)
+        return cls.from_dict(json.loads(string))
 
     @classmethod
     def from_dict(cls, data: dict) -> "DomainConfig":
         """Load a DomainConfig from a dictionary."""
+        if not isinstance(data, dict):
+            msg = f"A domain configuration must be a JSON object with a 'features' key, got {type(data).__name__}."
+            raise TypeError(msg)
+        for key in ("features", "preprocessing"):
+            if key in data and data[key] is None:
+                msg = f"The '{key}' key of a domain configuration cannot be null; omit it or provide an object."
+                raise ValueError(msg)
+        if "features" not in data:
+            msg = "A domain configuration must define a 'features' object mapping column names to feature types."
+            raise ValueError(msg)
+
         converter = make_converter()
         return converter.structure(data, cls)
 
@@ -103,8 +120,9 @@ class DomainConfig:
 
         if self.features_categories:
             for col, categories in self.features_categories.items():
-                unique_values = df[col].unique()
-                if set(categories) != set(unique_values):
+                # We do not use .unique() here, it misses values that sklearn's encoders would treat as unknown
+                unique_values = set(df[col].dropna().tolist())
+                if set(categories) != unique_values:
                     msg = (
                         f"The ordinal categories for feature '{col}' in the domain configuration "
                         f"do not match the unique values in the DataFrame. "

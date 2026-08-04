@@ -5,7 +5,7 @@ import zlib
 import numpy as np
 
 
-RANDOM_SEED: int | None = 1234  # Global random seed for reproducibility
+RANDOM_SEED: int | None = None # Global random seed for reproducibility (None means "do not seed")
 
 
 STRICT_DETERMINISM: bool = False  # When True, seed_random also enables deterministic torch/cuDNN kernels
