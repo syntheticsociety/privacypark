@@ -17,13 +17,15 @@ from sklearn.preprocessing import KBinsDiscretizer, MinMaxScaler, OneHotEncoder,
 
 from privacypark.datatypes import DomainConfig, NominalEncoderType
 from privacypark.datatypes.encoders import ContinuousEncoderType
-from privacypark.generators.preprocessing import (
+from privacypark.generators.columns import (
     CATEGORICAL_PREFIXES,
     CONTINUOUS_PREFIXES,
     PREFIX_KINDS,
     Prefixes,
-    get_bounds_from_preprocessor,
     identify_column_types,
+)
+from privacypark.generators.preprocessing import (
+    get_bounds_from_preprocessor,
     inverse_transform_data,
     make_preprocessor_from_domain_config,
     transform_data,

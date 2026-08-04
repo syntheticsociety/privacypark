@@ -85,3 +85,30 @@ def test_importing_worker_does_not_import_orchestration() -> None:
     code = "import sys; import privacypark.generators.worker; assert 'privacypark.generators.flow' not in sys.modules"
 
     subprocess.run([sys.executable, "-c", code], check=True)  # noqa: S603  # trusted interpreter and source
+
+
+# The worker starts once per generation in a provider environment, where importing
+# scikit-learn costs about as much as everything else put together. It only needs
+# ensure_numpy_dtypes, so the encoders must stay out of its import graph.
+WORKER_FORBIDDEN_IMPORTS = ("sklearn", "scipy", "privacypark.generators.preprocessing")
+
+
+def test_importing_worker_does_not_import_encoders() -> None:
+    code = (
+        "import sys, privacypark.generators.worker\n"
+        f"forbidden = sorted(m for m in {WORKER_FORBIDDEN_IMPORTS!r} if m in sys.modules)\n"
+        "assert not forbidden, forbidden\n"
+    )
+
+    subprocess.run([sys.executable, "-c", code], check=True)  # noqa: S603  # trusted interpreter and source
+
+
+def test_column_helpers_stay_free_of_encoders() -> None:
+    """Actors import privacypark.generators.columns directly; it must not drag scikit-learn in."""
+    code = (
+        "import sys, privacypark.generators.columns\n"
+        "forbidden = sorted(m for m in ('sklearn', 'scipy') if m in sys.modules)\n"
+        "assert not forbidden, forbidden\n"
+    )
+
+    subprocess.run([sys.executable, "-c", code], check=True)  # noqa: S603  # trusted interpreter and source

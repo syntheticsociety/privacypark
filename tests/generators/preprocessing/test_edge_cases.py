@@ -9,8 +9,8 @@ import pytest
 from pytest_mock import MockerFixture
 from sklearn.exceptions import NotFittedError
 
+from privacypark.generators.columns import ensure_numpy_dtypes
 from privacypark.generators.preprocessing import (
-    ensure_numpy_dtypes,
     make_preprocessor_from_domain_config,
     transform_data,
 )

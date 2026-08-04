@@ -1,22 +1,8 @@
+"""Prepare data for generators and invert generated data back to its original form."""
+
 from __future__ import annotations
 
 import logging
-import sys
-
-from typing import Literal
-
-
-if sys.version_info >= (3, 11):
-    from enum import StrEnum
-else:  # Python 3.10
-    from enum import Enum
-
-    class StrEnum(str, Enum):
-        """Small Python 3.10-compatible fallback for enum.StrEnum."""
-
-        def __str__(self) -> str:
-            return str(self.value)
-
 
 import numpy as np
 import pandas as pd
@@ -26,112 +12,81 @@ from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import FunctionTransformer, KBinsDiscretizer, MinMaxScaler, OneHotEncoder, OrdinalEncoder
 
 from privacypark.datatypes import ContinuousEncoderType, DomainConfig, FeatureType, NominalEncoderType
+from privacypark.generators.columns import Prefixes
 
 
 log = logging.getLogger(__name__)
 
-DPartBound = dict[str, float | list]
+type DPartBound = dict[str, float | list]
 
 
 class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
-    """Preserve constant source values that scikit-learn otherwise decodes as NaN."""
+    """A binning encoder (KBinsDiscretizer) that can restore constant and missing values."""
+
+    @staticmethod
+    def _fill_nan(X, mask, fill_values):
+        # Keep the input type unchanged. If fitting receives a DataFrame and a
+        # later conversion receives an array, scikit-learn warns about column names.
+        if isinstance(X, pd.DataFrame):
+            return pd.DataFrame(np.where(mask, fill_values, X), index=X.index, columns=X.columns)
+        return np.where(mask, fill_values, X)
 
     def fit(self, X, y=None, **fit_params):
-        values = np.asarray(X)
+        values = np.asarray(X, dtype=float)
+        mask = np.isnan(values)
+        if mask.all(axis=0).any():
+            all_nan = [index for index in range(values.shape[1]) if mask[:, index].all()]
+            raise ValueError(f"Cannot fit KBinsDiscretizer: column(s) at position(s) {all_nan} contain only NaN.")
+        # Subtracting values near opposite float64 limits can produce infinity.
+        # In that case scikit-learn cannot calculate usable bin edges.
+        with np.errstate(over="ignore", invalid="ignore"):
+            spans = np.nanmax(values, axis=0) - np.nanmin(values, axis=0)
+        if not np.isfinite(spans).all():
+            overflowing = [index for index, span in enumerate(spans) if not np.isfinite(span)]
+            raise ValueError(
+                f"Cannot fit KBinsDiscretizer: column(s) at position(s) {overflowing} have a value "
+                f"range that overflows float64 (or contain infinities); rescale the data first."
+            )
+        if mask.any():
+            # These bin edges depend only on the smallest and largest values.
+            # Filling a gap with the smallest value therefore does not change them.
+            X = self._fill_nan(X, mask, np.nanmin(values, axis=0))
         fitted = super().fit(X, y, **fit_params)
         self.constant_values_ = {
-            index: values[0, index] for index, bin_count in enumerate(self.n_bins_) if bin_count == 1
+            index: values[~mask[:, index], index][0]
+            for index, bin_count in enumerate(self.n_bins_)
+            if bin_count == 1
         }
         return fitted
 
+    def transform(self, X):
+        mask = np.isnan(np.asarray(X, dtype=float))
+        if not mask.any():
+            return super().transform(X)
+        # A constant column has the edges [-inf, inf], so any finite replacement
+        # falls in its only bin. The original gaps are restored below.
+        fill_values = np.array([edges[0] if np.isfinite(edges[0]) else 0.0 for edges in self.bin_edges_])
+        result = super().transform(self._fill_nan(X, mask, fill_values))
+        result[mask] = np.nan
+        return result
+
     def inverse_transform(self, Xt):
+        values_t = np.asarray(Xt, dtype=float)
+        mask = np.isnan(values_t)
+        if mask.any():
+            Xt = np.where(mask, 0, values_t)
         with np.errstate(invalid="ignore"):
             values = super().inverse_transform(Xt)
         for index, constant in self.constant_values_.items():
             values[:, index] = constant
+        values[mask] = np.nan
         return values
-
-
-def ensure_numpy_dtypes(df: pd.DataFrame, *, encode_categorical: bool = False) -> pd.DataFrame:
-    """Convert pandas extension dtypes to numpy-compatible types.
-
-    pandas 2.x uses nullable Arrow dtypes (Float64Dtype, Int64Dtype, etc.)
-    by default when reading parquet files. Some libraries use numpy's
-    np.issubdtype() which cannot handle these ExtensionDtype objects.
-
-    String and category columns are preserved as object dtype by default so
-    passthrough encoders keep their labels. Set encode_categorical=True for
-    providers that require numeric categorical codes.
-
-    Args:
-        df: DataFrame potentially with extension or object dtypes
-        encode_categorical: Convert string/category/object columns to categorical integer codes
-
-    Returns:
-        DataFrame with numpy-compatible dtypes
-    """
-    df = df.copy()
-    for col in df.columns:
-        series = df[col]
-        dtype = series.dtype
-        is_categorical = isinstance(dtype, pd.CategoricalDtype)
-        is_string = pd.api.types.is_string_dtype(dtype)
-        if is_categorical or is_string:
-            if encode_categorical:
-                df[col] = pd.Categorical(series).codes
-            else:
-                df[col] = series.astype(object)
-        elif pd.api.types.is_extension_array_dtype(dtype):
-            # Convert pandas extension dtypes (Float64Dtype, Int64Dtype, etc.) to numpy dtypes
-            df[col] = series.astype(dtype.numpy_dtype)
-    return df
-
-
-class Prefixes(StrEnum):
-    MINMAX = "minmax"
-    KBIN = "kbin"
-    ONEHOT = "nominal_onehot"
-    ORDINAL = "ordinal"
-    NOMINAL_AS_ORDINAL = "nominal_as_ordinal"
-    PASSTHROUGH = "passthrough"
-    PASSTHROUGH_EXTRA = "passthrough_extra"
-
-
-ColumnKind = Literal["continuous", "categorical", "passthrough"]
-
-PREFIX_KINDS: dict[Prefixes, ColumnKind] = {
-    Prefixes.MINMAX: "continuous",
-    Prefixes.KBIN: "continuous",
-    Prefixes.ONEHOT: "categorical",
-    Prefixes.ORDINAL: "categorical",
-    Prefixes.NOMINAL_AS_ORDINAL: "categorical",
-    Prefixes.PASSTHROUGH: "passthrough",
-    Prefixes.PASSTHROUGH_EXTRA: "passthrough",
-}
-
-CONTINUOUS_PREFIXES = tuple(prefix.value for prefix, kind in PREFIX_KINDS.items() if kind == "continuous")
-CATEGORICAL_PREFIXES = tuple(prefix.value for prefix, kind in PREFIX_KINDS.items() if kind == "categorical")
-PASSTHROUGH_PREFIXES = tuple(prefix.value for prefix, kind in PREFIX_KINDS.items() if kind == "passthrough")
 
 
 def make_preprocessor_from_domain_config(
     domain_conf: DomainConfig, nominal_encoder: NominalEncoderType, continuous_encoder: ContinuousEncoderType
 ) -> ColumnTransformer:
-    """Creates a column transformer preprocessor based on the provided domain configuration.
-
-    Args:
-        domain_conf (DomainConfig): The domain configuration object that specifies the features and their types.
-        nominal_encoder: Specifies how to encode nominal features. Must be one of
-                         'passthrough', 'OneHotEncoder', or 'OrdinalEncoder'.
-        continuous_encoder: Specifies how to encode continuous features. Must be one of
-                            'minmax' or 'kbin', where 'kbin' uses KBinsDiscretizer to discretize the data.
-
-    Returns:
-        ColumnTransformer: Preprocessor that applies:
-            - MinMaxScaler or KBinsDiscretizer to continuous columns
-            - OrdinalEncoder to ordinal columns (manual and auto)
-            - OneHotEncoder OrdinalEncoder or PassThrough to nominal columns
-    """
+    """Build the ColumnTransformer that prepares a dataset using a given domain configuration."""
     transformers = []
 
     def add_ordinal_transformers(name: str, columns: list[str], categories: dict[str, list[str]] | None = None) -> None:
@@ -142,8 +97,8 @@ def make_preprocessor_from_domain_config(
             ("auto", [col for col in columns if col not in manual], "auto"),
         ):
             if cols:
-                # We encode unknown categories to -1 and missing values to -2. Both decode
-                # back to NaN in inverse_transform_columns
+                # Unknown categories encode to -1, missing values to -2; both
+                # decode back to NaN in inverse_transform_columns
                 encoder = OrdinalEncoder(
                     categories=values,
                     dtype=int,
@@ -153,14 +108,10 @@ def make_preprocessor_from_domain_config(
                 )
                 transformers.append((f"{name}_{suffix}", encoder, cols))
 
-    continuous_cols, ordinal_cols, nominal_cols = [], [], []
-    for col, feat in domain_conf.features.items():
-        if feat == FeatureType.continuous:
-            continuous_cols.append(col)
-        elif feat == FeatureType.ordinal:
-            ordinal_cols.append(col)
-        elif feat == FeatureType.nominal:
-            nominal_cols.append(col)
+    features = domain_conf.features.items()
+    continuous_cols = [col for col, feat in features if feat == FeatureType.continuous]
+    ordinal_cols = [col for col, feat in features if feat == FeatureType.ordinal]
+    nominal_cols = [col for col, feat in features if feat == FeatureType.nominal]
 
     if continuous_cols:
         if continuous_encoder == "minmax":
@@ -173,8 +124,8 @@ def make_preprocessor_from_domain_config(
                         n_bins=domain_conf.preprocessing.continuous_binning,
                         encode="ordinal",
                         strategy="uniform",
-                        # No subsampling: sklearn defaults to drawing 200k rows from the *global*
-                        # numpy RNG, making bin edges nondeterministic on large datasets
+                        # sklearn's default subsampling draws from the global numpy
+                        # RNG, making bin edges nondeterministic on large datasets
                         subsample=None,
                     ),
                     continuous_cols,
@@ -204,49 +155,81 @@ def make_preprocessor_from_domain_config(
     return preprocessor
 
 
+def _is_scalar_na(value: object) -> bool:
+    """Return whether one value is missing, including ``NaN``, ``None``, and ``pd.NA``."""
+    result = pd.isna(value)
+    return bool(result) if isinstance(result, bool | np.bool_) else False
+
+
+def _check_uniform_categorical_values(df: pd.DataFrame, columns: list[str]) -> None:
+    """Reject a category column that contains both text and another value type.
+
+    scikit-learn accepts categories that are all text or all numbers. Its error
+    for mixed values does not identify the column, so this check reports a more
+    useful error. Converting every value to text would be unsafe because the
+    number ``1`` and the text ``"1"`` would become the same category.
+    """
+    for col in columns:
+        series = df[col]
+        if series.dtype != object:
+            continue
+        types = {type(value).__name__ for value in series if not _is_scalar_na(value)}
+        if len(types) > 1 and "str" in types:
+            msg = (
+                f"Categorical column {col!r} mixes strings with other types ({sorted(types)}). "
+                "scikit-learn's encoders require uniformly string or uniformly numeric values; "
+                "cast the column to a single type before encoding."
+            )
+            raise ValueError(msg)
+
+
 def transform_data(
     df: pd.DataFrame,
     domain_conf: DomainConfig,
     nominal_encoder: NominalEncoderType,
     continuous_encoder: ContinuousEncoderType,
 ) -> tuple[pd.DataFrame, ColumnTransformer]:
-    if df.shape[0] == 0:
-        msg = "The provided DataFrame is empty and cannot be transformed by ColumnTransformer."
-        raise ValueError(msg)
+    """Prepare a DataFrame as configured and return it with the fitted converter."""
+    if df.shape[0] == 0 or df.shape[1] == 0:
+        raise ValueError("The DataFrame has no rows or no columns; ColumnTransformer cannot transform it.")
 
-    # Validate the dataset against the domain configuration
     domain_conf.validate_dataset(df)
+
+    encoded_categoricals = [
+        col
+        for col, feat in domain_conf.features.items()
+        if feat == FeatureType.ordinal or (feat == FeatureType.nominal and nominal_encoder != "passthrough")
+    ]
+    _check_uniform_categorical_values(df, encoded_categoricals)
 
     processor = make_preprocessor_from_domain_config(domain_conf, nominal_encoder, continuous_encoder)
 
-    # Handle OneHotEncoder edge case: adjust drop strategy for single-category columns
     if nominal_encoder == "OneHotEncoder":
-        nominal_cols = [col for col, feat in domain_conf.features.items() if feat == "nominal"]
-        for _, transformer, cols in processor.transformers:
-            if isinstance(transformer, OneHotEncoder) and cols == nominal_cols:
-                if any(len(df[col].unique()) <= 1 for col in nominal_cols):
+        nominal_cols = [col for col, feat in domain_conf.features.items() if feat == FeatureType.nominal]
+        if any(df[col].nunique(dropna=False) <= 1 for col in nominal_cols):
+            for _, transformer, _ in processor.transformers:
+                if isinstance(transformer, OneHotEncoder):
+                    # Dropping the first label would remove a one-label column
+                    # completely, leaving no output from which to restore it.
                     transformer.drop = None
-                break
 
     preprocessed_df: pd.DataFrame = processor.fit_transform(df)  # type: ignore[assignment]
+
+    for _name, transformer, cols in processor.transformers_:
+        if isinstance(transformer, MinMaxScaler) and not np.isfinite(transformer.data_range_).all():
+            # An all-missing or overflowing range collapses the scale to zero. Restoring
+            # that column would then produce only missing values.
+            bad = [col for col, rng in zip(cols, transformer.data_range_, strict=True) if not np.isfinite(rng)]
+            raise ValueError(
+                f"Continuous column(s) {bad} have a non-finite value range (all-NaN, infinite values, "
+                f"or a span overflowing float64); minmax scaling would corrupt them."
+            )
+
     return preprocessed_df, processor
 
 
 def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> pd.DataFrame:
-    """
-    Inverse transformations applied by a scikit-learn ColumnTransformer to recover the original data.
-
-    This function iterates over the transformation steps in reverse order to
-    ensure that the inversion accurately reconstructs the original dataset.
-
-    Parameters:
-        data (pandas.DataFrame): The transformed DataFrame. It must be a pandas DataFrame.
-        processor (ColumnTransformer): A fitted scikit-learn ColumnTransformer that was used to transform the data.
-
-    Returns:
-        pandas.DataFrame: A DataFrame with the transformations inverted, maintaining the column order
-                          as specified by processor.feature_names_in_.
-    """
+    """Restore prepared data to the original columns and column order."""
     expected_columns = list(processor.get_feature_names_out())
     if list(data.columns) != expected_columns:
         msg = (
@@ -255,59 +238,72 @@ def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> 
         )
         raise ValueError(msg)
 
-    inv_data = data.copy()
-
-    log.debug("Transforming dataframe from %s to %s", processor.feature_names_in_, processor.get_feature_names_out())
-    log.debug("Using %s (len: %d) transformers", processor.transformers_, len(processor.transformers_))
-
-    output_indices = processor.output_indices_
-    for t_name, t, t_cols in processor.transformers_[::-1]:
+    pieces = []
+    for name, t, t_cols in processor.transformers_:
         if len(t_cols) == 0 or t == "drop":
             continue
+        slice_data = data.iloc[:, processor.output_indices_[name]].to_numpy().copy()
+        pieces.append(inverse_transform_columns(data, t, t_cols, slice_data))
 
-        slice_ = output_indices[t_name]
-        t_indices = list(range(slice_.start, slice_.stop, 1 if slice_.step is None else slice_.step))
-        slice_data = data.iloc[:, t_indices].to_numpy().copy()
+    return pd.concat(pieces, axis=1)[processor.feature_names_in_]
 
-        inv_cols = inverse_transform_columns(data, t, t_cols, t_indices, slice_data)
 
-        if set(inv_cols.columns).issubset(inv_data.columns):
-            inv_data[inv_cols.columns] = inv_cols
-        else:
-            inv_data = pd.concat([inv_data, inv_cols], axis=1)
+def _fits_integer_dtype(values: pd.Series, dtype: np.dtype) -> bool:
+    """Return whether every value in a pandas Series can be safely casted to a given integer type."""
+    numeric = values.to_numpy(dtype=float)
+    info = np.iinfo(dtype)
+    in_range = (numeric >= float(info.min)) & (numeric < float(info.max) + 1.0)
+    return bool(np.all(in_range & (numeric == np.round(numeric))))
 
-    return inv_data[processor.feature_names_in_]
+
+def _restore_category_dtypes(inv_cols: pd.DataFrame, t_cols: list, categories: list[np.ndarray]) -> None:
+    """Change restored category columns back to their original data types.
+
+    scikit-learn may give several restored columns a generic type. For example, a group containing ``int64`` and
+    ``float64`` columns becomes ``float64``. If values no longer fit their original type, keep the shared type rather
+    than failing or changing the values.
+    """
+    for col, cats in zip(t_cols, categories, strict=True):
+        dtype = cats.dtype
+        if dtype.kind in "iub" and inv_cols[col].isna().any():
+            continue  # Standard NumPy integer and Boolean types cannot hold missing values
+        if (
+            dtype.kind in "iu"
+            and pd.api.types.is_float_dtype(inv_cols[col])
+            and not _fits_integer_dtype(inv_cols[col], dtype)
+        ):
+            log.warning("Could not restore dtype %s for column %s: the decoded values do not fit it.", dtype, col)
+            continue
+        try:
+            inv_cols[col] = inv_cols[col].astype(dtype)
+        except (OverflowError, TypeError, ValueError):
+            log.warning("Could not restore dtype %s for column %s.", dtype, col)
 
 
 def inverse_transform_columns(
-    data: pd.DataFrame, t: str | BaseEstimator, t_cols: list, t_indices: list, slice_data: np.ndarray
+    data: pd.DataFrame, t: str | BaseEstimator, t_cols: list, slice_data: np.ndarray
 ) -> pd.DataFrame:
-    inv_cols = None
+    """Restore the columns produced by one fitted converter."""
     if t == "passthrough":
-        inv_cols = pd.DataFrame(data.iloc[:, t_indices].values, columns=t_cols, index=data.index)
+        values = slice_data
     elif isinstance(t, KBinsDiscretizer):
-        slice_data = np.clip(np.round(slice_data), 0, t.n_bins_ - 1).astype(int)
-        inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
+        # Keep bin numbers as floats because missing floats cannot safely become
+        # integers. The binning converter accepts them and restores the gaps.
+        values = t.inverse_transform(np.clip(np.round(slice_data), 0, t.n_bins_ - 1))
     elif isinstance(t, MinMaxScaler):
-        slice_data = np.clip(slice_data, *t.feature_range)
-        inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
+        values = t.inverse_transform(np.clip(slice_data, *t.feature_range))
     elif isinstance(t, OrdinalEncoder):
-        slice_data = np.round(slice_data).astype(int)
-        # Negative codes act as sentinels (unknown -> -1, missing -> -2). An unknown value decodes
-        # to NaN, and a missing value only does so for columns that contained NaN during fit
-        sentinels = slice_data < 0
-        for j, cats in enumerate(t.categories_):
-            slice_data[:, j] = np.clip(slice_data[:, j], 0, len(cats) - 1)
-        slice_data[sentinels] = t.unknown_value if t.handle_unknown == "use_encoded_value" else t.encoded_missing_value
-        inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
-
-        for i, col in enumerate(t_cols):
-            dtype = t.categories_[i].dtype
-            if dtype.kind in "iub" and inv_cols[col].isna().any():
-                continue  # integer/bool category dtypes cannot represent NaN
-            inv_cols[col] = inv_cols[col].astype(dtype)
+        # Negative numbers mark unknown (-1) or missing (-2) labels. Remember their positions before limiting other
+        # numbers to the valid range, then use a number that scikit-learn changes back to a missing value.
+        codes = np.where(np.isnan(slice_data), -2, np.round(slice_data)).astype(int)
+        sentinels = codes < 0
+        codes = np.clip(codes, 0, [len(cats) - 1 for cats in t.categories_])
+        codes[sentinels] = t.unknown_value if t.handle_unknown == "use_encoded_value" else t.encoded_missing_value
+        values = t.inverse_transform(codes)
     elif isinstance(t, OneHotEncoder):
         slice_data = np.clip(slice_data, 0, 1)
+        # Choose only the largest one-hot value for each original column. If the
+        # first label was dropped, all zeroes correctly mean that first label.
         start = 0
         for i, cats in enumerate(t.categories_):
             dropped = t.drop_idx_ is not None and t.drop_idx_[i] is not None
@@ -315,75 +311,24 @@ def inverse_transform_columns(
             block = slice_data[:, start:stop]
             if block.shape[1]:
                 strongest = np.argmax(block, axis=1)
-                select = np.ones(len(block), dtype=bool) if not dropped else block.max(axis=1) > 0
+                select = block.max(axis=1) > 0 if dropped else np.ones(len(block), dtype=bool)
                 block[:] = 0
                 block[np.arange(len(block))[select], strongest[select]] = 1
             start = stop
-        inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
-
-        for i, col in enumerate(t_cols):
-            dtype = t.categories_[i].dtype
-            if dtype.kind in "iub" and inv_cols[col].isna().any():
-                continue  # integer/bool category dtypes cannot represent NaN
-            inv_cols[col] = inv_cols[col].astype(dtype)
+        values = t.inverse_transform(slice_data)
     elif isinstance(t, FunctionTransformer):
-        inv_cols = pd.DataFrame(t.inverse_transform(slice_data), columns=t_cols, index=data.index)
+        values = t.inverse_transform(slice_data)
     else:
-        msg = f"Unsupported transformer type: {type(t)}"
-        raise ValueError(msg)
+        raise ValueError(f"Unsupported transformer type: {type(t)}")
+
+    inv_cols = pd.DataFrame(values, columns=t_cols, index=data.index)
+    if isinstance(t, OrdinalEncoder | OneHotEncoder):
+        _restore_category_dtypes(inv_cols, t_cols, t.categories_)
     return inv_cols
 
 
-def identify_column_types(df: pd.DataFrame) -> tuple[list[str], list[str]]:
-    """Identify continuous and categorical columns in a DataFrame.
-
-    Args:
-        df: DataFrame to analyze
-
-    Returns:
-        Tuple containing (continuous_columns, categorical_columns)
-    """
-    continuous_cols = []
-    categorical_cols = []
-
-    for col in df.columns:
-        kind = next((kind for prefix, kind in PREFIX_KINDS.items() if col.startswith(prefix.value)), None)
-        if kind == "continuous":
-            continuous_cols.append(col)
-            continue
-        if kind == "categorical":
-            categorical_cols.append(col)
-            continue
-
-        if kind is None:
-            log.warning("Column %s does not start with any known prefix. It may not be processed correctly.", col)
-
-        # Use dtype as fallback
-        if pd.api.types.is_float_dtype(df[col]):
-            continuous_cols.append(col)
-        elif pd.api.types.is_bool_dtype(df[col]):
-            # Explicitly handle boolean columns as categorical
-            categorical_cols.append(col)
-        elif df[col].dtype.kind in "iOSU":  # integer, object, string, or Unicode
-            categorical_cols.append(col)
-
-    return continuous_cols, categorical_cols
-
-
-def identify_continuous(df: pd.DataFrame) -> list[str]:
-    """Identify columns that were likely processed as continuous features."""
-    continuous_cols, _ = identify_column_types(df)
-    return continuous_cols
-
-
-def identify_categorical(df: pd.DataFrame) -> list[str]:
-    """Identify columns that were likely processed as categorical features (nominal or ordinal)."""
-    _, categorical_cols = identify_column_types(df)
-    return categorical_cols
-
-
 def _infer_dpart_bound(column: pd.Series) -> DPartBound:
-    """Infer a JSON-serializable DPart bound from one encoded column."""
+    """Infer a JSON-serializable DPart bound from one prepared column's allowed values."""
     if column.isna().any():
         msg = f"Encoded column {column.name!r} contains missing values; impute or drop them before fitting DPart."
         raise ValueError(msg)
@@ -392,7 +337,6 @@ def _infer_dpart_bound(column: pd.Series) -> DPartBound:
         if pd.api.types.is_complex_dtype(column):
             msg = f"Encoded column {column.name!r} has a complex dtype, which DPart does not support."
             raise TypeError(msg)
-
         lower, upper = float(column.min()), float(column.max())
         if not np.isfinite([lower, upper]).all():
             msg = f"Encoded column {column.name!r} contains non-finite values, which DPart does not support."
@@ -418,9 +362,7 @@ def _infer_dpart_bound(column: pd.Series) -> DPartBound:
     if not all_strings and not all_numbers:
         msg = f"Encoded categorical column {column.name!r} mixes strings and numbers, which DPart does not support."
         raise TypeError(msg)
-    # sklearn requires numerical OrdinalEncoder categories in numerical order;
-    # sorting them by their string form makes values such as 10 precede 2.
-    return {"categories": sorted(categories)}
+    return {"categories": sorted(categories)}  # ordered for scikit-learn
 
 
 def _prepare_dpart_range(column: pd.Series, bound: DPartBound) -> DPartBound:
@@ -435,7 +377,10 @@ def _prepare_dpart_range(column: pd.Series, bound: DPartBound) -> DPartBound:
         raise ValueError(msg)
 
     values = column.to_numpy(dtype=float)
-    outside = (values < lower) | (values > upper)
+    # Rounding can put a converted value just beyond the stated range. For
+    # example, MinMaxScaler can return 1.0000000000000002 instead of 1.
+    tolerance = max(abs(lower), abs(upper), upper - lower, 1.0) * 1e-9
+    outside = (values < lower - tolerance) | (values > upper + tolerance)
     if outside.any():
         invalid_values = sorted(np.unique(values[outside]).tolist())
         msg = (
@@ -447,8 +392,8 @@ def _prepare_dpart_range(column: pd.Series, bound: DPartBound) -> DPartBound:
     if lower < upper:
         return {"min": lower, "max": upper}
 
-    # DPart passes bounds to sklearn's MinMaxScaler, which requires a non-empty feature range. We scale
-    # the padding so it remains representable for both very small and very large constant values
+    # DPart feeds these bounds to MinMaxScaler, which rejects an empty range.
+    # Pad proportionally so the padding survives float64 for tiny and huge values
     padding = max(abs(lower), 1.0) * 1e-8
     padded_upper = lower + padding
     if np.isfinite(padded_upper) and padded_upper > lower:
@@ -465,7 +410,12 @@ def _prepare_dpart_range(column: pd.Series, bound: DPartBound) -> DPartBound:
 def get_bounds_from_preprocessor(
     encoded_data: pd.DataFrame, preprocessor: ColumnTransformer
 ) -> dict[str, DPartBound]:
-    """Extract DPart bounds for the fitted preprocessor's encoded output. """
+    """Return bounds for DPart, one per encoded output column.
+
+    A numeric column gets ``{"min", "max"}``, while a passthrough category column gets
+    ``{"categories"}``. A fitted converter's known range takes priority over the values present
+    in the sample, because a small sample may not contain every allowed value.
+    """
     output_columns = list(preprocessor.get_feature_names_out())
     if encoded_data.empty:
         msg = "Encoded data is empty; DPart requires at least one row and one column."
@@ -480,14 +430,9 @@ def get_bounds_from_preprocessor(
         )
         raise ValueError(msg)
 
-    # We first infer bounds automatically from the encoded data alone
     bounds = {column: _infer_dpart_bound(encoded_data[column]) for column in output_columns}
 
-    # We then refine the bounds based on the fitted preprocessor's transformers
     for name, transformer, _ in preprocessor.transformers_:
-        if transformer == "drop":
-            continue
-
         output_cols = output_columns[preprocessor.output_indices_[name]]
         if not output_cols:
             continue

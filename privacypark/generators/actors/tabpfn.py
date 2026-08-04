@@ -12,7 +12,7 @@ import pandas as pd
 from filelock import FileLock
 
 from privacypark.generators.actors.base import AbstractActor
-from privacypark.generators.preprocessing import identify_categorical, identify_continuous
+from privacypark.generators.columns import identify_categorical, identify_continuous
 from privacypark.generators.registry import register_provider
 
 
