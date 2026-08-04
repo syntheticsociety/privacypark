@@ -185,6 +185,30 @@ def _check_uniform_categorical_values(df: pd.DataFrame, columns: list[str]) -> N
             raise ValueError(msg)
 
 
+def _check_numeric_continuous_values(df: pd.DataFrame, columns: list[str]) -> None:
+    """Reject a continuous column holding values that cannot be read as numbers.
+
+    scikit-learn raises "could not convert string to float: 'n/a'" without naming the
+    column, so a single stray value in a wide dataset means hunting through every
+    continuous column. Only report values that genuinely fail to convert: a column of
+    numeric text converts fine and must keep working.
+    """
+    for col in columns:
+        series = df[col]
+        if pd.api.types.is_numeric_dtype(series):
+            continue
+        unconvertible = pd.to_numeric(series, errors="coerce").isna() & series.notna()
+        if unconvertible.any():
+            offending = sorted({repr(value) for value in series[unconvertible]})
+            msg = (
+                f"Continuous column {col!r} contains {int(unconvertible.sum())} value(s) that are not "
+                f"numbers: {', '.join(offending[:5])}"
+                f"{', ...' if len(offending) > 5 else ''}. Clean the column, or declare it as a nominal "
+                "or ordinal feature in the domain configuration."
+            )
+            raise ValueError(msg)
+
+
 def transform_data(
     df: pd.DataFrame,
     domain_conf: DomainConfig,
@@ -203,6 +227,9 @@ def transform_data(
         if feat == FeatureType.ordinal or (feat == FeatureType.nominal and nominal_encoder != "passthrough")
     ]
     _check_uniform_categorical_values(df, encoded_categoricals)
+    _check_numeric_continuous_values(
+        df, [col for col, feat in domain_conf.features.items() if feat == FeatureType.continuous]
+    )
 
     processor = make_preprocessor_from_domain_config(domain_conf, nominal_encoder, continuous_encoder)
 
@@ -239,6 +266,12 @@ def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> 
             f"transform would mis-decode. Expected {expected_columns}, got {list(data.columns)}."
         )
         raise ValueError(msg)
+
+    if data.empty:
+        # scikit-learn's encoders reject a zero-row array, and there is nothing to decode
+        # anyway: no rows in the encoded columns means no rows in the original ones. This
+        # happens with synth_count: 0, which the workflow schema allows.
+        return pd.DataFrame(columns=list(processor.feature_names_in_), index=data.index)
 
     pieces = []
     for name, t, t_cols in processor.transformers_:
@@ -409,6 +442,22 @@ def _prepare_dpart_range(column: pd.Series, bound: DPartBound) -> DPartBound:
     raise ValueError(msg)
 
 
+def _as_python_scalar(value: object) -> object:
+    """Return a value NumPy types cannot smuggle past JSON serialization."""
+    return value.item() if isinstance(value, np.generic) else value
+
+
+def _is_constant(column: pd.Series) -> bool:
+    """Return whether every value in a column is the same.
+
+    Deliberately not ``nunique``: this runs once per encoded column and only needs to know
+    whether a second distinct value exists. Missing values cannot reach here because
+    ``_infer_dpart_bound`` rejects them first.
+    """
+    values = column.to_numpy()
+    return bool(values.size) and bool((values == values[0]).all())
+
+
 def get_bounds_from_preprocessor(
     encoded_data: pd.DataFrame, preprocessor: ColumnTransformer
 ) -> dict[str, DPartBound]:
@@ -417,6 +466,12 @@ def get_bounds_from_preprocessor(
     A numeric column gets ``{"min", "max"}``, while a passthrough category column gets
     ``{"categories"}``. A fitted converter's known range takes priority over the values present
     in the sample, because a small sample may not contain every allowed value.
+
+    A column holding a single repeated value is always described as one category. DPart bins
+    numeric columns with scikit-learn's KBinsDiscretizer, which reports the edges
+    ``[-inf, inf]`` for a constant column; sampling then draws ``np.random.uniform(-inf, inf)``
+    and fails with "Range exceeds valid bounds". One category carries the same information and
+    round-trips through DPart's OrdinalEncoder instead.
     """
     output_columns = list(preprocessor.get_feature_names_out())
     if encoded_data.empty:
@@ -460,5 +515,9 @@ def get_bounds_from_preprocessor(
     for column, bound in bounds.items():
         if "min" in bound:
             bounds[column] = _prepare_dpart_range(encoded_data[column], bound)
+
+    for column in output_columns:
+        if _is_constant(encoded_data[column]):
+            bounds[column] = {"categories": [_as_python_scalar(encoded_data[column].iloc[0])]}
 
     return bounds
