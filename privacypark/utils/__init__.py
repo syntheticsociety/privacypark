@@ -23,12 +23,17 @@ __all__ = [
 ]
 
 
+# pandas discards whitespace-only lines by default, so a record whose only column holds
+# " " (or a tab) would disappear from the sample without any warning
+READ_CSV_OPTIONS = {"skip_blank_lines": False}
+
+
 def load_df(df: (pd.DataFrame | str | Path)) -> pd.DataFrame:
     """Load a DataFrame from a file or return it if it's already a DataFrame."""
     if isinstance(df, str | Path):
         import pandas as pd
 
-        return pd.read_csv(df)
+        return pd.read_csv(df, **READ_CSV_OPTIONS)
     return df
 
 
