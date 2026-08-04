@@ -117,7 +117,7 @@ class CheckpointManager:
 
         match fmt:
             case "csv":
-                return pd.read_csv(file_path)
+                return pd.read_csv(file_path, skip_blank_lines=False)
             case "json":
                 return json.loads(file_path.read_text())
             case "parquet":

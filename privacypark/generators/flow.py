@@ -24,6 +24,7 @@ from privacypark.datatypes import DomainConfig, Generator, WorkflowConfig
 from privacypark.generators.preprocessing import get_bounds_from_preprocessor, inverse_transform_data, transform_data
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.modules.base.module import AbstractModule
+from privacypark.utils import READ_CSV_OPTIONS
 from privacypark.utils.decorators import checkpoint
 from privacypark.utils.pixi import PROJECT_ROOT, pixi_command, validate_pixi_envs
 from privacypark.utils.resources import ResourcePool
@@ -31,9 +32,9 @@ from privacypark.utils.stream_pipe import OutputReader
 
 
 if sys.version_info >= (3, 11):
-    from builtins import ExceptionGroup
+    from builtins import BaseExceptionGroup, ExceptionGroup  # noqa: F401
 else:
-    from exceptiongroup import ExceptionGroup
+    from exceptiongroup import BaseExceptionGroup, ExceptionGroup  # noqa: F401
 
 
 if TYPE_CHECKING:
@@ -59,7 +60,7 @@ def _restore_source_dtypes(data: pd.DataFrame, dtypes: pd.Series) -> tuple[pd.Da
             needs_rounding = pd.api.types.is_integer_dtype(dtype) or pd.api.types.is_bool_dtype(dtype)
             values = data[column].round() if needs_rounding else data[column]
             data[column] = values.astype(dtype)
-        except (TypeError, ValueError):  # noqa: PERF203
+        except (OverflowError, TypeError, ValueError):  # noqa: PERF203
             log.warning("Could not restore the original data type for column %s", column)
             failed_columns.append(column)
     return data, failed_columns
@@ -338,7 +339,7 @@ class SingleRunGenerator:
         """Run the complete synthetic data generation pipeline."""
         domain = DomainConfig.from_json_string(self.domain_path.read_text())
         # Off-thread so many queued runs don't block the event loop (and cancellation) at startup
-        sample_df = await asyncio.to_thread(pd.read_csv, self.sample_df_path)
+        sample_df = await asyncio.to_thread(pd.read_csv, self.sample_df_path, **READ_CSV_OPTIONS)
 
         encoded_data, preprocessor = await asyncio.to_thread(
             transform_data,
@@ -427,7 +428,8 @@ class GeneratorFlow(AbstractModule):
         ]
         # Isolate generators: a failure in one must not cancel the others
         results = await asyncio.gather(*tasks, return_exceptions=True)
-        failures = [result for result in results if isinstance(result, Exception)]
+        # We catch BaseException to also include asyncio.CancelledError:
+        failures = [result for result in results if isinstance(result, BaseException)]
         if failures:
             msg = f"{len(failures)}/{len(tasks)} generator(s) failed"
-            raise ExceptionGroup(msg, failures)
+            raise BaseExceptionGroup(msg, failures)
