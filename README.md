@@ -243,8 +243,8 @@ PrivacyPark follows a subprocess-based architecture:
   `nvidia-cuda-toolkit` installed and try running the following commands to compile PyKeOps kernels for all your CUDA
   devices:
   ```bash
-  pixi synthcity-compile-pykeops
-  pixi synthcity-test-pykeops
+  pixi run -e env-synthcity synthcity-compile-pykeops
+  pixi run -e env-synthcity synthcity-test-pykeops
   ```
 
 - **TabPFN:** To run TabPFN, you first need to get access to the model through HuggingFace, as per the original
@@ -260,7 +260,7 @@ PrivacyPark follows a subprocess-based architecture:
 
   4. (Optional) Download the TabPFN models for offline use:
       ```bash
-      pixi run download-tabpfn-models
+      pixi run download-models
       ```
 
   5. You should now be able to run TabPFN!

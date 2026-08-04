@@ -87,6 +87,21 @@ class GeneratorProcessError(RuntimeError):
         super().__init__(message)
 
 
+def _signal_reason(signal_number: int) -> str:
+    """Describe why a worker process was killed, given the signal that ended it."""
+    try:
+        name = signal.Signals(signal_number).name
+    except ValueError:
+        name = f"signal {signal_number}"
+    if signal_number == signal.SIGKILL:
+        return (
+            f"The generator process was killed by {name}. PrivacyPark itself only sends SIGKILL while shutting"
+            "down a cancelled run. This could be due to the generator process running out of memory:"
+            "consider reducing the number of generators running at once (settings.num_cpus)."
+        )
+    return f"The generator process was killed by {name}."
+
+
 def _signal_process_group(process: asyncio.subprocess.Process, sig: signal.Signals) -> None:
     try:
         os.killpg(process.pid, sig)
@@ -259,6 +274,8 @@ class SingleRunGenerator:
         stderr_text = "\n".join(filter(None, stderr_lines)).strip()
         if return_code != 0:
             error_output = stderr_text or stdout_text or f"exit code {return_code}"
+            if return_code < 0:
+                error_output = f"{_signal_reason(-return_code)}\nLast output from the worker:\n{error_output}"
             log.error("Generator process failed for %s: %s", self.generator_config.name, error_output)
             raise GeneratorProcessError(error_output, return_code)
 

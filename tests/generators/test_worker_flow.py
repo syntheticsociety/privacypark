@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import signal
 
 from pathlib import Path
 
@@ -109,6 +110,24 @@ async def test_generator_process_reports_failure(tmp_path: Path) -> None:
     (record,) = monitor.snapshot().processes
     assert record.status == "failed"
     assert record.return_code == exc_info.value.return_code
+
+
+@pytest.mark.asyncio
+async def test_killed_worker_is_reported_as_killed(tmp_path: Path) -> None:
+    """A worker killed by a signal prints no traceback, so name the signal instead.
+
+    Without this, the OOM killer's victims are reported through whatever noise the
+    library happened to write to stderr while importing -- usually an unrelated warning.
+    """
+    runner = _runner(tmp_path)
+
+    with pytest.raises(GeneratorProcessError) as exc_info:
+        await runner._load_result(tmp_path / "missing.parquet", -signal.SIGKILL, [], ["harmless import warning"])
+
+    assert "SIGKILL" in str(exc_info.value)
+    assert "out-of-memory" in str(exc_info.value)
+    assert "harmless import warning" in str(exc_info.value)
+    assert exc_info.value.return_code == -signal.SIGKILL
 
 
 @pytest.mark.asyncio
