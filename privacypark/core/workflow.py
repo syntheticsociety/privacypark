@@ -91,10 +91,11 @@ def _setup_logging_common(log_dir: Path, console_handler: logging.Handler) -> No
         logging.getLogger(logger_name).setLevel(logging.WARNING)
 
 
-def setup_logging(log_dir: Path, *, textual: bool = False, textual_verbose: int = 0) -> None:
+def setup_logging(log_dir: Path, *, textual: bool = False, verbose: int = 0) -> None:
     """Configure logging with file and console handlers."""
+    # The log file always records DEBUG; --verbose only controls the console
+    log_level = {0: logging.WARNING, 1: logging.INFO}.get(verbose, logging.DEBUG)
     if textual:
-        log_level = {0: logging.WARNING, 1: logging.INFO}.get(textual_verbose, logging.DEBUG)
         console_handler = RichHandler(
             level=log_level,
             rich_tracebacks=False,
@@ -104,7 +105,7 @@ def setup_logging(log_dir: Path, *, textual: bool = False, textual_verbose: int 
         )
         console_handler.setFormatter(logging.Formatter("%(message)s", datefmt="[%X]"))
     else:
-        console_handler = RichHandler()
+        console_handler = RichHandler(level=log_level)
 
     _setup_logging_common(log_dir, console_handler)
 
@@ -120,7 +121,7 @@ async def run_workflow(
     log_dir = Path(cfg.settings.log_dir).resolve() if cfg.settings.log_dir else (config_path.parent / "logs").resolve()
 
     if no_rich_ui:
-        setup_logging(log_dir)
+        setup_logging(log_dir, verbose=verbose)
         await run_modules(cfg, ui=None)
         return
 
@@ -133,7 +134,7 @@ async def run_workflow(
         await run_modules(cfg, ui)
 
     ui = TextualUI(callback, monitor=runtime_monitor)
-    setup_logging(log_dir, textual=True, textual_verbose=verbose)
+    setup_logging(log_dir, textual=True, verbose=verbose)
     try:
         await ui.run_async()
     finally:
