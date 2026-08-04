@@ -5,6 +5,7 @@ import contextlib
 import logging
 import os
 import re
+import sys
 import threading
 
 from typing import ClassVar
@@ -116,6 +117,26 @@ class TextualUI(App):
         loop.run_until_complete(loop.shutdown_asyncgens())
         loop.close()
 
+    def _is_interactive(self) -> bool:
+        """Check whether someone is at the keyboard to read the final screen and quit. """
+        if self.is_headless:
+            return True
+        stream = sys.stdin
+        try:
+            return stream is not None and stream.isatty()
+        except (AttributeError, ValueError):
+            return False
+
+    def _exit_when_unattended(self) -> None:
+        """Close the UI once the work is done if nobody can press 'q'."""
+        if self._is_interactive():
+            return
+        loop = self.running_loop
+        if loop is not None and not loop.is_closed():
+            log.info("Workflow finished and no terminal is attached; closing the interface")
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(self.exit)
+
     def call_callback_once(self):
         if self.callback_started:
             return
@@ -136,6 +157,7 @@ class TextualUI(App):
                 self.callback_error = exc
             finally:
                 self._cleanup_event_loop(loop)
+                self._exit_when_unattended()
 
         self.callback_thread = threading.Thread(target=run_callback)
         self.callback_thread.start()
