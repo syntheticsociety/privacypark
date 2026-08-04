@@ -3,6 +3,7 @@ import itertools
 import numpy as np
 import pandas as pd
 
+
 def reset_jax_to_cpu():
     import os
     os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
@@ -13,8 +14,24 @@ def reset_jax_to_cpu():
     jax.config.update("jax_platform_name", "cpu")
 
 
+def _validate_codes(data: pd.DataFrame) -> None:
+    """Check that every value is a finite, non-negative integer code."""
+    for col in data.columns:
+        values = np.asarray(data[col], dtype=float)
+        if not np.isfinite(values).all():
+            raise ValueError(f"Column {col!r} contains NaN or infinite values; impute or drop them before fitting.")
+        if (values < 0).any():
+            invalid = sorted(np.unique(values[values < 0]).tolist())
+            raise ValueError(
+                f"Column {col!r} contains negative codes {invalid}; private-PGM needs non-negative "
+                "integer codes (-1 encodes an unknown category and -2 a missing value)."
+            )
+        if not np.array_equal(values, np.floor(values)):
+            raise ValueError(f"Column {col!r} is not integer-coded; discretise it before fitting private-PGM.")
+
+
 class MSTModel:
-    def __init__(self, epsilon=1.0, delta=1e-9, force_cpu: bool = False):
+    def __init__(self, epsilon, delta=1e-9, force_cpu: bool = False):
         self.epsilon = epsilon
         self.delta = delta
         self.model = None
@@ -28,8 +45,9 @@ class MSTModel:
         from privacypark.vendors.privatepgm.cdp2adp import cdp_rho
         from privacypark.vendors.privatepgm.mst import compress_domain, measure, select
 
-        # Use max+1 for domain size to handle non-contiguous bin indices from KBinsDiscretizer
-        dataset = Dataset(data, Domain.fromdict({col: int(data[col].max()) + 1 for col in data.columns}))
+        _validate_codes(data)
+        domain = Domain.fromdict({col: int(data[col].max()) + 1 for col in data.columns})
+        dataset = Dataset(data, domain)
 
         rho = cdp_rho(self.epsilon, self.delta)
         sigma = np.sqrt(3 / (2 * rho))
@@ -49,7 +67,7 @@ class MSTModel:
 
 
 class AIMModel:
-    def __init__(self, epsilon=1.0, delta=1e-9, force_cpu: bool = False):
+    def __init__(self, epsilon, delta=1e-9, force_cpu: bool = False):
         self.epsilon = epsilon
         self.delta = delta
 
@@ -67,27 +85,9 @@ class AIMModel:
         from mbi import Dataset, Domain  # noqa: I001
         from privacypark.vendors.privatepgm.aim import AIM
 
-        # Validate input data for NaN/Inf values
-        if data.isna().any().any():
-            nan_cols = data.columns[data.isna().any()].tolist()
-            raise ValueError(
-                f"Input data contains NaN values in columns: {nan_cols}. "
-                f"Please handle missing values before fitting the model."
-            )
-
-        # Check for infinite values in numeric columns
-        numeric_cols = data.select_dtypes(include=["number"]).columns
-        if len(numeric_cols) > 0:
-            inf_mask = data[numeric_cols].apply(lambda x: np.isinf(x).any())
-            if inf_mask.any():
-                inf_cols = numeric_cols[inf_mask].tolist()
-                raise ValueError(
-                    f"Input data contains infinite values in columns: {inf_cols}. "
-                    f"Please handle infinite values before fitting the model."
-                )
-
-        # Use max+1 for domain size to handle non-contiguous bin indices from KBinsDiscretizer
-        data = Dataset(data, Domain.fromdict({col: int(data[col].max()) + 1 for col in data.columns}))
+        _validate_codes(data)
+        domain = Domain.fromdict({col: int(data[col].max()) + 1 for col in data.columns})
+        data = Dataset(data, domain)
 
         workload = list(itertools.combinations(data.domain, kways))
         workload = [cl for cl in workload if data.domain.size(cl) <= max_cells]

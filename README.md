@@ -183,7 +183,7 @@ generators:
 | synthcity | (any other model) | synthcity:<model> | - |
 | PrivatePGM | AIM | privatepgm:aim | epsilon, delta (model_params) |
 | PrivatePGM | MST | privatepgm:mst | epsilon, delta (model_params) |
-| dpart | Independent | dpart:independent | - |
+| dpart | Independent | dpart:independent | epsilon (model_params) |
 | dpart | PrivBayes | dpart:privbayes | epsilon (model_params) |
 | dpart | DPSynthpop | dpart:dpsynthpop | epsilon (model_params) |
 | CTAB-GAN | CTAB-GAN+ DP | ctabgan:ctabganplusdp | eps, delta (fit_params) |

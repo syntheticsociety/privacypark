@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 
+from typing import TypeAlias
+
 import numpy as np
 import pandas as pd
 
@@ -17,7 +19,7 @@ from privacypark.generators.columns import Prefixes
 
 log = logging.getLogger(__name__)
 
-type DPartBound = dict[str, float | list]
+DPartBound: TypeAlias = dict[str, float | list]
 
 
 class _ReversibleKBinsDiscretizer(KBinsDiscretizer):

@@ -1,12 +1,15 @@
 """CTAB-GAN helper logic extracted from the actor implementation."""
 
 import logging
+import math
 
 import numpy as np
 import pandas as pd
 
 
 log = logging.getLogger(__name__)
+
+_EPS_RTOL = 1e-3
 
 
 def compute_sigma(
@@ -22,15 +25,14 @@ def compute_sigma(
     from privacypark.vendors.ctab_gan_plus_dp.rdp_accountant import compute_rdp, get_privacy_spent
 
     lmbds = [2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096]
-    q = model.micro_batch_size / data.shape[0]
+    q = model.batch_size / data.shape[0]
     if q <= 0 or q >= 1:
-        model.micro_batch_size = max(1, int(0.1 * data.shape[0]))
-        log.warning(
-            "Sampling rate q must be between 0 and 1, got %f. Using q=0.1 with micro_batch_size=%d instead.",
-            q,
-            model.micro_batch_size,
+        msg = (
+            f"Cannot account for a sampling rate of q={q:f}: the RDP accountant requires "
+            f"0 < batch_size/n_rows < 1, but batch_size={model.batch_size} for {data.shape[0]} "
+            "row(s). Lower 'batch_size' (and 'micro_batch_size') in model_params for this dataset."
         )
-        q = model.micro_batch_size / data.shape[0]
+        raise ValueError(msg)
 
     steps_per_epoch = max(1, data.shape[0] // model.batch_size)
     steps = model.epochs * steps_per_epoch
@@ -57,8 +59,17 @@ def compute_sigma(
         target_eps,
         target_delta,
     )
-    if abs(obtained_eps - target_eps) > tol:
-        log.warning("Optimization may not have converged: eps=%s, target_eps=%s.", obtained_eps, target_eps)
+    if obtained_eps > target_eps * (1 + _EPS_RTOL):
+        floor = math.log(1 / target_delta) / (max(lmbds) - 1)
+        msg = (
+            f"No noise scale reaches eps={target_eps}: the best sigma found ({sigma:g}) spends "
+            f"eps={obtained_eps:g} at delta={target_delta}. The RDP accountant cannot report less "
+            f"than about {floor:g} for this delta, so raise 'eps', raise 'delta', or set 'sigma' "
+            "directly in fit_params."
+        )
+        raise ValueError(msg)
+    if obtained_eps < target_eps * (1 - _EPS_RTOL):
+        log.warning("Sigma search undershot the budget: eps=%s, target_eps=%s.", obtained_eps, target_eps)
     return sigma
 
 
