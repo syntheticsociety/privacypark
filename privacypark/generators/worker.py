@@ -11,7 +11,7 @@ from pathlib import Path
 import pandas as pd
 
 from privacypark import utils
-from privacypark.generators.preprocessing import ensure_numpy_dtypes
+from privacypark.generators.columns import ensure_numpy_dtypes
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.utils.random import seed_random
 
