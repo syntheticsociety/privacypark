@@ -323,6 +323,43 @@ class TestDataTransformation:
             with pytest.raises(ValueError, match="do not match the fitted encoder output"):
                 inverse_transform_data(partial_df, processor)
 
+    def test_non_numeric_continuous_values_name_their_column(self) -> None:
+        """scikit-learn reports only the offending value, which is useless on a wide dataset."""
+        test_data = pd.DataFrame({"cont": [1.0, 2.0, 3.0], "amount": ["1.5", "twelve", "3"]})
+        config = DomainConfigFactory.create({"cont": "continuous", "amount": "continuous"})
+
+        with pytest.raises(ValueError, match=r"Continuous column 'amount'.*'twelve'"):
+            transform_data(test_data, config, "OrdinalEncoder", "minmax")
+
+    def test_numeric_text_continuous_columns_still_encode(self) -> None:
+        """The check must only reject values that genuinely fail to convert."""
+        test_data = pd.DataFrame({"amount": ["1.5", "2", "3"]})
+        config = DomainConfigFactory.create({"amount": "continuous"})
+
+        encoded, _ = transform_data(test_data, config, "OrdinalEncoder", "minmax")
+
+        assert encoded.shape == (3, 1)
+
+    def test_missing_values_are_not_mistaken_for_non_numeric(self) -> None:
+        """NaN is handled downstream and must not be reported as a non-numeric value."""
+        test_data = pd.DataFrame({"amount": [1.5, np.nan, 3.0]})
+        config = DomainConfigFactory.create({"amount": "continuous"})
+
+        encoded, _ = transform_data(test_data, config, "OrdinalEncoder", "minmax")
+
+        assert encoded.shape == (3, 1)
+
+    def test_no_generated_rows_inverse_transforms_to_no_rows(self) -> None:
+        """synth_count: 0 is a valid workflow setting, so decoding zero rows must not fail."""
+        test_data = pd.DataFrame({"cont": [1.0, 2.0, 3.0], "cat": ["a", "b", "c"]})
+        config = DomainConfigFactory.create({"cont": "continuous", "cat": "nominal"})
+        transformed_df, processor = transform_data(test_data, config, "OrdinalEncoder", "minmax")
+
+        restored = inverse_transform_data(transformed_df.iloc[:0], processor)
+
+        assert restored.empty
+        assert list(restored.columns) == list(test_data.columns)
+
     def test_reordered_encoded_columns_are_rejected(self) -> None:
         """Columns present but reordered would silently mis-decode."""
         test_data = pd.DataFrame({"cont": [1.0, 2.0, 3.0], "cat": ["a", "b", "c"]})
@@ -411,7 +448,7 @@ class TestDataTransformation:
         bounds = get_bounds_from_preprocessor(transformed, processor)
 
         assert bounds == {
-            "passthrough_extra__value": {"min": 5.0, "max": 5.00000005},
+            "passthrough_extra__value": {"categories": [5.0]},
             "passthrough__flag": {"categories": [False, True]},
             "passthrough__cat": {"categories": ["a", "b"]},
         }
@@ -428,24 +465,27 @@ class TestDataTransformation:
         }
 
     @pytest.mark.parametrize(
-        ("feature_type", "nominal_encoder", "continuous_encoder"),
-        [("nominal", "OrdinalEncoder", "minmax"), ("continuous", "passthrough", "kbin")],
+        ("feature_type", "nominal_encoder", "continuous_encoder", "expected"),
+        [
+            ("nominal", "OrdinalEncoder", "minmax", {"categories": [0]}),
+            ("continuous", "passthrough", "kbin", {"categories": [0.0]}),
+        ],
     )
-    def test_dpart_bounds_expand_single_code_transformer_ranges(
+    def test_dpart_bounds_describe_a_constant_column_as_one_category(
         self,
         feature_type: str,
         nominal_encoder: NominalEncoderType,
         continuous_encoder: ContinuousEncoderType,
+        expected: dict,
     ) -> None:
+        """A numeric range would make DPart bin the column and sample uniform(-inf, inf)."""
         data = pd.DataFrame({"value": [5.0, 5.0]})
         config = DomainConfigFactory.create({"value": feature_type})
 
         with pytest.warns(UserWarning, match="constant") if continuous_encoder == "kbin" else nullcontext():
             transformed, processor = transform_data(data, config, nominal_encoder, continuous_encoder)
 
-        assert list(get_bounds_from_preprocessor(transformed, processor).values()) == [
-            {"min": 0.0, "max": 1e-8}
-        ]
+        assert list(get_bounds_from_preprocessor(transformed, processor).values()) == [expected]
 
     @pytest.mark.parametrize("invalid", [np.nan, np.inf, -np.inf])
     def test_dpart_bounds_reject_values_dpart_cannot_fit(self, invalid: float) -> None:
