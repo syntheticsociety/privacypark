@@ -2,46 +2,38 @@
 
 import asyncio
 import os
+import sys
 
 from pathlib import Path
+from typing import Annotated
 
-import click
+import tyro
 
 from omegaconf import OmegaConf
+from tyro.conf import UseCounterAction, arg
 
 from privacypark.core.workflow import run_workflow
 from privacypark.datatypes.workflow import structure_workflow_config
 
 
-@click.command()
-@click.option(
-    "-c",
-    "--config",
-    type=click.Path(exists=True, path_type=Path),
-    required=True,
-    help="Workflow configuration file",
-)
-@click.option(
-    "-v",
-    "--verbose",
-    count=True,
-    help="Increase verbosity: -v for INFO, -vv for DEBUG. Default: WARNING",
-)
-@click.option(
-    "-nr",
-    "--no-rich-ui",
-    is_flag=True,
-    help="Disable interactive UI",
-)
-@click.option("-nt", "--no-tqdm", is_flag=True, help="Disable TQDM progress bar")
 def main(
-    *,
     config: Path,
-    verbose: int,
-    no_rich_ui: bool,
-    no_tqdm: bool,
+    /,
+    verbose: Annotated[int, arg(aliases=["-v"]), UseCounterAction] = 0,
+    rich_ui: bool = True,
+    tqdm: bool = True,
 ) -> None:
-    """Run a PrivacyPark workflow defined in a YAML configuration file."""
+    """Run the workflow defined in a configuration file.
+
+    Args:
+        config: Path to the workflow configuration file.
+        verbose: Verbosity level (-v for INFO, -vv for DEBUG).
+        rich_ui: Displays an interactive UI.
+        tqdm: Enables TQDM progress bars.
+    """
+    if not config.exists():
+        sys.exit(f"error: workflow configuration file does not exist: {config}")
+
     # Add custom resolver for config parent folder path
     OmegaConf.register_new_resolver("workdir", lambda: config.parent, replace=True)
 
@@ -56,19 +48,12 @@ def main(
     os.environ["TQDM_MININTERVAL"] = "5"
     os.environ["TQDM_DELAY"] = "2"
     os.environ["TQDM_DYNAMIC_NCOLS"] = "1"
-    if no_tqdm:
+    if not tqdm:
         # Disable TQDM progress bar
         os.environ["TQDM_DISABLE"] = "1"
 
-    asyncio.run(
-        run_workflow(
-            cfg,
-            config_path=config,
-            no_rich_ui=no_rich_ui,
-            verbose=verbose,
-        )
-    )
+    asyncio.run(run_workflow(cfg, config_path=config, no_rich_ui=not rich_ui, verbose=verbose))
 
 
 if __name__ == "__main__":
-    main()
+    tyro.cli(main)

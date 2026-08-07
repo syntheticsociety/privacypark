@@ -43,7 +43,7 @@ test-vendors = {depends-on = [
 
 [tool.pixi.dependencies]
 omegaconf = "*"
-click = "*"
+tyro = "*"
 numpy = "*"
 scipy = "*"
 pandas = "*"
