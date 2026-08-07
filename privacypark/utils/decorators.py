@@ -1,9 +1,6 @@
 import functools
 import inspect
-import itertools
-import json
 import logging
-import pickle
 import string
 
 from collections.abc import Awaitable, Callable
@@ -13,6 +10,7 @@ from typing import Any, ClassVar, ParamSpec, TypedDict, TypeVar
 import pandas as pd
 
 from privacypark import utils  # TODO: Find a better way to import RANDOM_SEED
+from privacypark.utils.dataframes import load_df
 from privacypark.utils.random import seed_random
 
 
@@ -67,24 +65,17 @@ def _format_path_with_params(func, obj, args, kwargs, path_template):
     """Format a path template with function parameters."""
     # Bind arguments to parameter names to make them available for path formatting
     sig = inspect.signature(func)
-    # Handle instance methods (with self) and regular functions differently
-    bound_args = sig.bind(*args, **kwargs) if obj is None else sig.bind(obj, *args, **kwargs)
+    bound_args = sig.bind(obj, *args, **kwargs)
     bound_args.apply_defaults()
 
-    # Extract the parameters as a dictionary for string formatting
-    # Skip the first param (self) for instance methods since it's not needed for the template
-    params = {}
-    for k, v in bound_args.arguments.items():
-        if obj is not None and k == next(iter(sig.parameters.keys())):
-            # Skip 'self' for instance methods
-            continue
-        params[k] = v
+    # Extract the parameters as a dictionary for string formatting, skipping the first
+    # param (self) since the instance is exposed under its own "self" key instead
+    self_param = next(iter(sig.parameters.keys()))
+    params = {k: v for k, v in bound_args.arguments.items() if k != self_param}
+    params["self"] = obj
 
     # Format the path template with actual parameter values
     try:
-        # If this is an instance method, include the object in params for formatting
-        if obj is not None:
-            params["self"] = obj
         return string.Formatter().vformat(path_template, (), params)
     except KeyError as e:
         error_message = f"Missing parameter in path template: {e}"
@@ -92,203 +83,109 @@ def _format_path_with_params(func, obj, args, kwargs, path_template):
 
 
 class CheckpointManager:
-    """Handles checkpoint serialization and deserialization."""
+    """Serializes and deserializes checkpointed DataFrames."""
 
     _EXTENSION_FORMATS: ClassVar[dict[str, str]] = {
         ".csv": "csv",
-        ".json": "json",
         ".parquet": "parquet",
-        ".pq": "parquet",
-        ".pkl": "pickle",
-        ".pickle": "pickle",
     }
 
     @staticmethod
-    def detect_format(file_path: Path, file_format: str | None = None) -> str:
-        """Determine the format based on extension or specified format. Defaults to pickle."""
-        if file_format is not None:
-            return file_format
-        return CheckpointManager._EXTENSION_FORMATS.get(file_path.suffix.lower(), "pickle")
+    def detect_format(file_path: Path) -> str:
+        """Determine the format from the file extension."""
+        fmt = CheckpointManager._EXTENSION_FORMATS.get(file_path.suffix.lower())
+        if fmt is None:
+            supported = ", ".join(sorted(CheckpointManager._EXTENSION_FORMATS))
+            raise ValueError(f"Unsupported checkpoint extension {file_path.suffix!r} (expected one of {supported})")
+        return fmt
 
     @staticmethod
-    def load(file_path: Path, file_format: str | None = None) -> Any:
-        """Load data from a checkpoint file."""
-        fmt = CheckpointManager.detect_format(file_path, file_format)
-
-        match fmt:
-            case "csv":
-                return pd.read_csv(file_path, skip_blank_lines=False)
-            case "json":
-                return json.loads(file_path.read_text())
-            case "parquet":
-                return pd.read_parquet(file_path)
-            case "pickle":
-                return pickle.loads(file_path.read_bytes())  # noqa: S301
-            case _:
-                raise ValueError(f"Unsupported format: {fmt}")
+    def load(file_path: Path) -> pd.DataFrame:
+        """Load a DataFrame from a checkpoint file."""
+        if CheckpointManager.detect_format(file_path) == "csv":
+            return load_df(file_path)
+        return pd.read_parquet(file_path)
 
     @staticmethod
-    def save(data: Any, file_path: Path, file_format: str | None = None) -> None:
-        """Save data to a checkpoint file."""
-        fmt = CheckpointManager.detect_format(file_path, file_format)
-
-        match fmt:
-            case "csv":
-                data.to_csv(file_path, index=False)
-            case "json":
-                file_path.write_text(json.dumps(data, indent=2))
-            case "parquet":
-                data.to_parquet(file_path, index=False)
-            case "pickle":
-                file_path.write_bytes(pickle.dumps(data))
-            case _:
-                raise ValueError(f"Unsupported format: {fmt}")
+    def save(data: pd.DataFrame, file_path: Path) -> None:
+        """Save a DataFrame to a checkpoint file."""
+        if CheckpointManager.detect_format(file_path) == "csv":
+            data.to_csv(file_path, index=False)
+        else:
+            data.to_parquet(file_path, index=False)
 
 
 def checkpoint(
-    fn: Callable[P, T] | Callable[P, Awaitable[T]] | None = None,
-    *,
-    relative_path: Path | str | None = None,
-    absolute_path: Path | str | None = None,
-    file_format: str | None = None,
-    no_reload: bool = False,
-) -> Any:
+    *, relative_path: Path | str, no_reload: bool = False
+) -> Callable[[Callable[P, T] | Callable[P, Awaitable[T]]], Callable[..., Any]]:
     """This decorator prevents redundant function execution by checking for and creating checkpoint files.
     It can also persist and reload function results.
 
     Args:
-        fn: The function to decorate
         relative_path: Path template for checkpoints, relative to self.output_path
-        absolute_path: Absolute path template for checkpoints
-        file_format: Override serialization format ("pickle", "json", "csv", or "parquet")
         no_reload: If True, doesn't reload data even if checkpoint exists (returns None)
 
     TODO: replace no_reload with no_return or similar
 
     Returns:
-        Decorated function
+        Decorator for the method to checkpoint
     """
-    # Handle both decorator styles: @checkpoint and @checkpoint()
-    if fn is None:
-        return lambda x: checkpoint(
-            x,
-            relative_path=relative_path,
-            absolute_path=absolute_path,
-            file_format=file_format,
-            no_reload=no_reload,
-        )
 
-    is_coroutine = inspect.iscoroutinefunction(fn)
+    def decorate(fn: Callable[P, T] | Callable[P, Awaitable[T]]) -> Callable[..., Any]:
+        if next(iter(inspect.signature(fn).parameters), None) not in ("self", "cls"):
+            raise ValueError(f"@checkpoint is only supported for instance methods, but {fn.__name__} is a function")
 
-    # Ensure proper path configuration
-    if relative_path and absolute_path:
-        raise ValueError("Only one of path, relative_path, or absolute_path can be provided")
-
-    def get_checkpoint_path(args, kwargs) -> Path:
-        # Determine if this is an instance method or a regular function
-        is_instance_method = inspect.ismethod(fn) or (
-            inspect.signature(fn).parameters and next(iter(inspect.signature(fn).parameters.keys())) in ["self", "cls"]
-        )
-
-        if relative_path and not is_instance_method:
-            raise ValueError("relative_path is only supported for instance methods")
-
-        if is_instance_method:
-            # For instance methods
+        def get_checkpoint_path(args, kwargs) -> Path:
             if not args:
                 raise TypeError(f"{fn.__name__}() missing 1 required positional argument: 'self'")
+
             obj = args[0]
-            func_args = args[1:]
-        else:
-            # For regular functions
-            obj = None
-            func_args = args
-
-        # Handle different path types
-        if relative_path:
-            relative_path_str = _format_path_with_params(fn, obj, func_args, kwargs, relative_path)
-            if obj is None or not hasattr(obj, "output_path"):
+            if not hasattr(obj, "output_path"):
                 raise ValueError(f"output_path attribute not found in the instance {obj}")
-            return Path(obj.output_path) / relative_path_str
+            return Path(obj.output_path) / _format_path_with_params(fn, obj, args[1:], kwargs, relative_path)
 
-        if absolute_path:
-            abs_path_str = _format_path_with_params(fn, obj, func_args, kwargs, absolute_path)
-            return Path(abs_path_str)
+        async def async_wrapper(*args, **kwargs):
+            checkpoint_path = get_checkpoint_path(args, kwargs)
 
-        raise ValueError("Neither relative_path nor absolute_path provided")
+            # Return early if checkpoint exists and we're not forcing
+            if checkpoint_path.exists():
+                if no_reload or checkpoint_path.suffix == ".chk":
+                    return None
+                return CheckpointManager.load(checkpoint_path)
 
-    async def async_wrapper(*args, **kwargs):
-        checkpoint_path = get_checkpoint_path(args, kwargs)
+            # Otherwise run the function (guarded by the iscoroutinefunction check below)
+            result = await fn(*args, **kwargs)  # type: ignore[misc]
 
-        # Return early if checkpoint exists and we're not forcing
-        if checkpoint_path.exists():
-            if no_reload or checkpoint_path.suffix == ".chk":
+            # Save checkpoint or result
+            checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+            if checkpoint_path.suffix == ".chk":
+                checkpoint_path.touch()
                 return None
-            return CheckpointManager.load(checkpoint_path, file_format)
+            CheckpointManager.save(result, checkpoint_path)
+            return None if no_reload else result
 
-        # Otherwise run the function (guarded by is_coroutine check at return site)
-        result = await fn(*args, **kwargs)  # type: ignore[misc]
+        def sync_wrapper(*args, **kwargs):
+            # Get checkpoint path
+            checkpoint_path = get_checkpoint_path(args, kwargs)
 
-        # Save checkpoint or result
-        checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-        if checkpoint_path.suffix == ".chk":
-            checkpoint_path.touch()
-            return None
-        CheckpointManager.save(result, checkpoint_path, file_format)
-        return None if no_reload else result
+            # Return early if checkpoint exists
+            if checkpoint_path.exists():
+                if no_reload or checkpoint_path.suffix == ".chk":
+                    return None
+                return CheckpointManager.load(checkpoint_path)
 
-    def sync_wrapper(*args, **kwargs):
-        # Get checkpoint path
-        checkpoint_path = get_checkpoint_path(args, kwargs)
+            # Otherwise run the function
+            result = fn(*args, **kwargs)
 
-        # Return early if checkpoint exists
-        if checkpoint_path.exists():
-            if no_reload or checkpoint_path.suffix == ".chk":
+            # Save checkpoint or result
+            checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+            if checkpoint_path.suffix == ".chk":
+                checkpoint_path.touch()
                 return None
-            return CheckpointManager.load(checkpoint_path, file_format)
 
-        # Otherwise run the function
-        result = fn(*args, **kwargs)
+            CheckpointManager.save(result, checkpoint_path)
+            return None if no_reload else result
 
-        # Save checkpoint or result
-        checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-        if checkpoint_path.suffix == ".chk":
-            checkpoint_path.touch()
-            return None
+        return async_wrapper if inspect.iscoroutinefunction(fn) else sync_wrapper
 
-        CheckpointManager.save(result, checkpoint_path, file_format)
-        return None if no_reload else result
-
-    return async_wrapper if is_coroutine else sync_wrapper
-
-
-@checkpoint(absolute_path="{output_path}.chk")
-def collect_all(result_path: Path, output_path: Path, keys: dict) -> None:
-    """
-    Collect all results into a single CSV file.
-
-    Args:
-        result (str): The path pattern for the individual result files.
-        output (str): The path for the aggregated output CSV file.
-        keys (dict): A dictionary specifying the keys and their corresponding values.
-
-    Example:
-        collect_all("results/{generator}.json", "results.csv", keys={"generator": ["generator1", "generator2"]})
-    """
-    results = []
-
-    # Generate all combinations of the keys' values
-    all_keys_names = list(keys.keys())
-    for j, combination in enumerate(itertools.product(*keys.values())):
-        # Create a mapping of keys to the current combination of values
-        mapping = dict(zip(all_keys_names, combination, strict=False))
-
-        result_path_complete = Path(str(result_path).format(**mapping))
-        with result_path_complete.open() as f:
-            result = json.load(f)
-
-        df_result = pd.DataFrame(result, index=[j])
-        df_result[all_keys_names] = combination  # Add the keys as extra columns
-        results.append(df_result)
-
-    pd.concat(results, ignore_index=True).to_csv(output_path, index=False)
+    return decorate
