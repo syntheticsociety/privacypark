@@ -6,7 +6,9 @@ import argparse
 import json
 
 from collections.abc import Sequence
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -14,6 +16,29 @@ from privacypark import utils
 from privacypark.generators.columns import ensure_numpy_dtypes
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.utils.random import seed_random
+
+
+@dataclass(frozen=True)
+class WorkerParams:
+    """Everything the orchestrator hands to a generator worker process."""
+
+    model: str
+    input: str
+    output: str
+    seed: int | None = None
+    strict: bool = False
+    count: int | None = None
+    model_params: dict[str, Any] = field(default_factory=dict)
+    fit_params: dict[str, Any] = field(default_factory=dict)
+    gen_params: dict[str, Any] = field(default_factory=dict)
+    bounds: dict[str, dict[str, Any]] | None = None
+
+    def to_json(self) -> str:
+        return json.dumps(asdict(self))
+
+    @classmethod
+    def from_json(cls, text: str) -> WorkerParams:
+        return cls(**json.loads(text))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -24,40 +49,35 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
-    params = json.loads(args.params_file.read_text(encoding="utf-8"))
+    params = WorkerParams.from_json(args.params_file.read_text(encoding="utf-8"))
 
-    provider_config, model_name = GeneratorRegistry.resolve_provider(params["model"])
+    provider_config, model_name = GeneratorRegistry.resolve_provider(params.model)
     actor_class = provider_config.actor
 
-    seed = params.get("seed")
-    strict = params.get("strict", False)
-    utils.random.RANDOM_SEED = seed
-    utils.random.STRICT_DETERMINISM = strict
-    seed_random(seed, strict=strict)
+    # Set the random seed for reproducibility
+    utils.random.RANDOM_SEED = params.seed
+    utils.random.STRICT_DETERMINISM = params.strict
+    seed_random(params.seed, strict=params.strict)
 
-    input_df = pd.read_parquet(params["input"])
+    input_df = pd.read_parquet(params.input)
     input_df = ensure_numpy_dtypes(input_df, encode_categorical=provider_config.encode_categorical)
     actor = actor_class(
         model_name,
-        model_params=params.get("model_params", {}),
-        fit_params=params.get("fit_params", {}),
-        gen_params=params.get("gen_params", {}),
-        seed=seed,
+        model_params=params.model_params,
+        fit_params=params.fit_params,
+        gen_params=params.gen_params,
+        seed=params.seed,
     )
 
-    bounds = params.get("bounds")
-    if bounds:
+    # If DP bounds are provided, ensure the actor supports them and set them
+    if params.bounds:
         if not hasattr(actor, "set_bounds"):
             msg = f"{actor_class.__name__} does not support bounds, but bounds were provided"
             raise TypeError(msg)
-        actor.set_bounds(bounds)
+        actor.set_bounds(params.bounds)
 
-    synth_df = actor.fit_and_generate(
-        input_df,
-        count=params.get("count"),
-        _random_seed=seed,
-    )
-    synth_df.to_parquet(params["output"], index=False)
+    synth_df = actor.fit_and_generate(input_df, count=params.count, _random_seed=params.seed)
+    synth_df.to_parquet(params.output, index=False)
 
 
 if __name__ == "__main__":
