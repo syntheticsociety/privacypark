@@ -18,12 +18,14 @@ class TestCTABGANActor(AbstractActorTest):
 
     provider = "ctabgan"
 
+    # `batch_size` must be below 200: the RDP accountant needs a sampling rate q = batch_size/n_rows between 0 and 1
+    # and don't use eps=0.0: compute_sigma raises "No noise scale reaches eps=0.0" otherwise
     @pytest.fixture(
         params=[
-            ("ctabganplusdp", {"epochs": 5}, {"eps": 0.0, "infer_column_types": True}),
-            ("ctabganplusdp", {"epochs": 5}, {"eps": 1000.0, "infer_column_types": True}),
-            ("ctabganplusdp", {"epochs": 5}, {"eps": 0.0, "infer_column_types": False}),
-            ("ctabganplusdp", {"epochs": 5}, {"eps": 1000.0, "infer_column_types": False}),
+            ("ctabganplusdp", {"epochs": 5, "batch_size": 50}, {"eps": 1.0, "infer_column_types": True}),
+            ("ctabganplusdp", {"epochs": 5, "batch_size": 50}, {"eps": 1000.0, "infer_column_types": True}),
+            ("ctabganplusdp", {"epochs": 5, "batch_size": 50}, {"eps": 1.0, "infer_column_types": False}),
+            ("ctabganplusdp", {"epochs": 5, "batch_size": 50}, {"eps": 1000.0, "infer_column_types": False}),
         ]
     )
     def actor(self, request):
