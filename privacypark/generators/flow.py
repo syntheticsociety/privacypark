@@ -95,9 +95,9 @@ def _signal_reason(signal_number: int) -> str:
         name = f"signal {signal_number}"
     if signal_number == signal.SIGKILL:
         return (
-            f"The generator process was killed by {name}. PrivacyPark itself only sends SIGKILL while shutting"
-            "down a cancelled run. This could be due to the generator process running out of memory:"
-            "consider reducing the number of generators running at once (settings.num_cpus)."
+            f"The generator process was killed by {name}. PrivacyPark itself only sends SIGKILL while shutting "
+            "down a cancelled run, so this is most likely an out-of-memory kill: consider reducing the number "
+            "of generators running at once (settings.num_cpus)."
         )
     return f"The generator process was killed by {name}."
 
