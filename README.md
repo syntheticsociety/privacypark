@@ -65,7 +65,7 @@ example-workflow/
 ### Running a Workflow
 
 ```bash
-pixi run privacypark -c example-workflow/workflow.yaml
+pixi run privacypark example-workflow/workflow.yaml
 ```
 
 CUDA is not enabled or detected by default. The command above runs privacypark in the `default` environment
@@ -73,7 +73,7 @@ with CPU only. On a machine with CUDA GPUs, run privacypark in the `default-gpu`
 all models can use CUDA if they need:
 
 ```bash
-pixi run -e default-gpu privacypark -c example-workflow/workflow.yaml
+pixi run -e default-gpu privacypark example-workflow/workflow.yaml
 ```
 
 ## Configuration
@@ -279,7 +279,7 @@ Before submitting, please ensure that tests are running, and add new tests to ca
 
 ```bash
 pixi run test-cpu
-pixi run test-vendors
+pixi run test-vendors  # runs only dpart and synthcity tests on CPU
 ```
 
 ## License
