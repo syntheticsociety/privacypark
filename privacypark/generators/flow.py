@@ -24,7 +24,7 @@ from privacypark.generators.preprocessing import get_bounds_from_preprocessor, i
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.generators.worker import WorkerParams
 from privacypark.modules.base.module import AbstractModule
-from privacypark.utils import READ_CSV_OPTIONS
+from privacypark.utils import load_df
 from privacypark.utils.decorators import checkpoint
 from privacypark.utils.pixi import PROJECT_ROOT, pixi_command, validate_pixi_envs
 from privacypark.utils.resources import ResourcePool
@@ -356,7 +356,7 @@ class SingleRunGenerator:
         """Run the complete synthetic data generation pipeline."""
         domain = DomainConfig.from_json_string(self.domain_path.read_text())
         # Off-thread so many queued runs don't block the event loop (and cancellation) at startup
-        sample_df = await asyncio.to_thread(pd.read_csv, self.sample_df_path, **READ_CSV_OPTIONS)
+        sample_df = await asyncio.to_thread(load_df, self.sample_df_path)
 
         encoded_data, preprocessor = await asyncio.to_thread(
             transform_data,
