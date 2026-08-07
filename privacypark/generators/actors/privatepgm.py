@@ -5,6 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+import numpy as np
+import pandas as pd
+
 from privacypark.generators.actors.base import AbstractActor, ModelProtocol
 from privacypark.generators.registry import register_provider
 
@@ -26,3 +29,18 @@ class PrivatePGMActor(AbstractActor[ModelProtocol]):
         from privacypark.vendors.privatepgm import AIMModel, MSTModel
 
         return {"aim": AIMModel, "mst": MSTModel}
+
+    def prepare_data(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Ensure the data has integer dtype for mbi.
+
+        Continuous features from the kbin encoder (``continuous_binning``, 32 bins by default), get
+        encoded as integers 0..n_bins-1, but with float64 dtypes. mbi's Dataset inspects dtypes and
+        rejects non-integer dtypes ("Expected integer data, got float64").
+        """
+        values = data.select_dtypes("number")
+        if values.shape[1] != data.shape[1]:
+            return data
+        array = values.to_numpy(dtype=float)
+        if not np.isfinite(array).all() or (array % 1 != 0).any():
+            return data
+        return data.astype(np.int64)

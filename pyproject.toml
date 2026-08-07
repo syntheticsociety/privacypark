@@ -32,6 +32,13 @@ platforms = [
 privacypark = {cmd = ["python", "-m", "privacypark"]}
 download-models = {depends-on = [{task = "download-tabpfn-models", environment = "env-tabpfn"}]}
 test-cpu = {depends-on = [{task = "pytest", environment = "env-tests"}]}
+# Only two environments that run on CPU, without CUDA:
+test-vendors = {depends-on = [
+    {task = "pytest-file", environment = "env-tests-dpart", args = ["tests/vendors/test_dpart.py"]},
+    {task = "pytest-file", environment = "env-tests-synthcity", args = ["tests/vendors/test_synthcity.py"]},
+]}
+
+[tool.pixi.target.linux-64-cuda.tasks]
 test-vendors = {depends-on = [
     {task = "pytest-file", environment = "env-tests-dpart", args = ["tests/vendors/test_dpart.py"]},
     {task = "pytest-file", environment = "env-tests-synthcity", args = ["tests/vendors/test_synthcity.py"]},

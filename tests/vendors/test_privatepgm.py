@@ -56,3 +56,28 @@ class TestPrivatePGMActor(AbstractActorTest):
         """Test generation with custom row counts using categorical data."""
         generated_data = self._get_generated_data(actor, data_two_categorical, count=count)
         self.assert_valid_generation(generated_data, count, data_two_categorical.columns.tolist())
+
+
+@pytest.mark.parametrize("model_name", ["mst", "aim"])
+def test_float_coded_bins_are_accepted(model_name: str) -> None:
+    """The kbin encoder outputs float64, but mbi needs integer data. Test that PrivatePGMActor can handle float64 columns.
+    """
+    import numpy as np
+    import pandas as pd
+
+    from privacypark.generators.registry import GeneratorRegistry
+
+    rng = np.random.default_rng(0)
+    # Exactly what "kbin" hands over: integral values carried in a float64 column.
+    data = pd.DataFrame(
+        {"a": rng.integers(0, 8, 200).astype(np.float64), "b": rng.integers(0, 5, 200).astype(np.float64)}
+    )
+    assert set(data.dtypes.astype(str)) == {"float64"}
+
+    config, model = GeneratorRegistry.resolve_provider(f"privatepgm:{model_name}")
+    actor = config.actor(model, model_params={"epsilon": 10.0, "delta": 1e-9})
+
+    generated = actor.fit_and_generate(data, count=30)
+
+    assert len(generated) == 30
+    assert generated.columns.tolist() == ["a", "b"]
