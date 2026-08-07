@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import logging
 import os
 import shlex
@@ -23,6 +22,7 @@ from privacypark import utils
 from privacypark.datatypes import DomainConfig, Generator, WorkflowConfig
 from privacypark.generators.preprocessing import get_bounds_from_preprocessor, inverse_transform_data, transform_data
 from privacypark.generators.registry import GeneratorRegistry
+from privacypark.generators.worker import WorkerParams
 from privacypark.modules.base.module import AbstractModule
 from privacypark.utils import READ_CSV_OPTIONS
 from privacypark.utils.decorators import checkpoint
@@ -190,19 +190,19 @@ class SingleRunGenerator:
         await asyncio.to_thread(data.to_parquet, input_path, index=False)
 
         seed = self.effective_seed
-        params = {
-            "model": self.generator_config.model,
-            "input": str(input_path),
-            "output": str(output_path),
-            "seed": seed,
-            "strict": utils.random.STRICT_DETERMINISM,
-            "count": self.synth_count,
-            "model_params": self.generator_config.model_params,
-            "fit_params": self.generator_config.fit_params,
-            "gen_params": self.generator_config.gen_params,
-            "bounds": bounds,
-        }
-        await asyncio.to_thread(params_path.write_text, json.dumps(params), encoding="utf-8")
+        params = WorkerParams(
+            model=self.generator_config.model,
+            input=str(input_path),
+            output=str(output_path),
+            seed=seed,
+            strict=utils.random.STRICT_DETERMINISM,
+            count=self.synth_count,
+            model_params=self.generator_config.model_params,
+            fit_params=self.generator_config.fit_params,
+            gen_params=self.generator_config.gen_params,
+            bounds=bounds,
+        )
+        await asyncio.to_thread(params_path.write_text, params.to_json(), encoding="utf-8")
         return params_path, output_path, seed
 
     def _worker_environment(self, seed: int | None) -> dict[str, str]:
