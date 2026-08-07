@@ -5,7 +5,7 @@ import string
 
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any, ClassVar, ParamSpec, TypedDict, TypeVar
+from typing import Any, ClassVar, ParamSpec, TypeVar
 
 import pandas as pd
 
@@ -19,11 +19,6 @@ log = logging.getLogger(__name__)
 
 T = TypeVar("T")
 P = ParamSpec("P")
-
-
-class DeterministicParams(TypedDict):
-    _random_seed: int | None
-    _random_seed_offset: int | None
 
 
 def deterministic(fn: Callable[P, T]) -> Callable[..., T]:
@@ -144,6 +139,7 @@ def checkpoint(
                 raise ValueError(f"output_path attribute not found in the instance {obj}")
             return Path(obj.output_path) / _format_path_with_params(fn, obj, args[1:], kwargs, relative_path)
 
+        @functools.wraps(fn)
         async def async_wrapper(*args, **kwargs):
             checkpoint_path = get_checkpoint_path(args, kwargs)
 
@@ -164,6 +160,7 @@ def checkpoint(
             CheckpointManager.save(result, checkpoint_path)
             return None if no_reload else result
 
+        @functools.wraps(fn)
         def sync_wrapper(*args, **kwargs):
             # Get checkpoint path
             checkpoint_path = get_checkpoint_path(args, kwargs)
