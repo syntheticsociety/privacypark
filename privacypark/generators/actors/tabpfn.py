@@ -111,6 +111,8 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
         model.set_categorical_features(sorted(cast("int", data.columns.get_loc(col)) for col in cat_cols))
         model.fit(torch.tensor(data.to_numpy(), dtype=torch.float32))
         self._columns = data.columns
+        self._dtypes = data.dtypes
+        self._codes = {col: (data[col].min(), data[col].max()) for col in cat_cols}
 
     def generate(
         self, model: TabPFNModelProtocol, count: int, *, t: float = 1.0, n_permutations: int = 3
@@ -129,4 +131,11 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
                 neginf=float(np.finfo(np.float32).min / 10),
             )
 
-        return pd.DataFrame(synthetic_arr, columns=self._columns)
+        synthetic = pd.DataFrame(synthetic_arr, columns=self._columns)
+
+        # TabPFN works with float32 throughout, and ordinal codes can come back as floating point
+        # numbers outside the range the encoder used (e.g. -0.06, or 12.9 for a 5-category column).
+        # Round and clip them back so the the inverse transform maps them back correctly.
+        for column, (low, high) in self._codes.items():
+            synthetic[column] = synthetic[column].round().clip(low, high)
+        return synthetic.astype(self._dtypes)

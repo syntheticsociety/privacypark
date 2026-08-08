@@ -29,22 +29,18 @@ jobs:
         include:
           - provider: dpart
             environment: env-tests-dpart
-            file: tests/vendors/test_dpart.py
+          - provider: sdv
+            environment: env-tests-sdv
           - provider: synthcity
             environment: env-tests-synthcity
-            file: tests/vendors/test_synthcity.py
           - provider: ctabgan
             environment: env-tests-ctabgan-cpu
-            file: tests/vendors/test_ctab.py
           - provider: privatepgm
             environment: env-tests-privatepgm-cpu
-            file: tests/vendors/test_privatepgm.py
           - provider: tablediffusion
             environment: env-tests-tablediffusion-cpu
-            file: tests/vendors/test_tablediffusion.py
           - provider: tabpfn
             environment: env-tests-tabpfn-cpu
-            file: tests/vendors/test_tabpfn.py
 
     steps:
       - name: Checkout repository
@@ -58,5 +54,12 @@ jobs:
           frozen: true
           environments: ${{ matrix.environment }}
 
+      - name: Cache TabPFN models
+        if: matrix.provider == 'tabpfn'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/tabpfn
+          key: tabpfn-models-${{ matrix.environment }}
+
       - name: Run ${{ matrix.provider }} tests
-        run: pixi run -e ${{ matrix.environment }} pytest-file ${{ matrix.file }}
+        run: pixi run -e ${{ matrix.environment }} pytest-dir tests/vendors

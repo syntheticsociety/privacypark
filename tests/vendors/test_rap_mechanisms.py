@@ -5,6 +5,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+
+
+pytest.importorskip("torch", reason="RAP needs pytorch; run `pixi run -e env-tests pytest`")
+
 import torch
 
 from privacypark.vendors.rap import RAPSoftmaxModel
@@ -53,6 +57,4 @@ def test_fitting_stops_once_every_query_is_measured(tmp_path: Path) -> None:
 def test_fitting_refuses_a_budget_with_nothing_to_spend_per_round() -> None:
     """A delta of 1 leaves zero budget per round, which is random selection rather than privacy."""
     with pytest.raises(ValueError, match="no per-round privacy budget"):
-        RAPSoftmaxModel().fit(
-            _two_binary_columns(), epsilon=1.0, delta=1.0, T=5, domain={"a": 2, "b": 2}, device="cpu"
-        )
+        RAPSoftmaxModel().fit(_two_binary_columns(), epsilon=1.0, delta=1.0, T=5, domain={"a": 2, "b": 2}, device="cpu")
