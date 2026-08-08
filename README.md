@@ -207,6 +207,7 @@ For each repetition, `modules.generation` creates:
 
 ```text
 generation/
+  workflow.manifest.json
   rep=0/
     df.sample.csv
     df.sample.csv.json
@@ -215,7 +216,7 @@ generation/
       df.sample.synthetic.csv
 ```
 
-Sample files are symlinked to the source dataset when `sample_count` is `null`; otherwise a CSV sample is written.
+Sample files are symlinked to the source dataset when `sample_count` is `null`; otherwise a CSV sample is written. A small manifest file will be created in the output directory to record the configuration used for the run, to detect when the config has changed and prevent mixing results from different configurations.
 
 ## Architecture
 

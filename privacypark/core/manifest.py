@@ -1,0 +1,79 @@
+"""Record the configuration a run started from, so privacypark can refuse to resume a run that changed it."""
+
+from __future__ import annotations
+
+import json
+
+from pathlib import Path
+from typing import Any
+
+from privacypark.core.exceptions import CheckpointConfigMismatchError, UnrecordedCheckpointsError
+from privacypark.datatypes import WorkflowConfig
+from privacypark.datatypes.converters import converter
+
+
+MANIFEST_NAME = "workflow.manifest.json"
+_IGNORED_SETTINGS = frozenset({"num_cpus", "num_gpus", "log_dir", "modules"})
+
+
+def fingerprint(cfg: WorkflowConfig) -> dict[str, Any]:
+    """Return a small representation of the configuration that affects checkpoints."""
+    config = converter.unstructure(cfg)
+    config["settings"] = {key: value for key, value in config["settings"].items() if key not in _IGNORED_SETTINGS}
+    return config
+
+
+def manifest_paths(cfg: WorkflowConfig) -> list[Path]:
+    """Return the manifest file for each configured module that writes checkpoints."""
+    modules = converter.unstructure(cfg)["modules"]
+    return [Path(module["output_path"]) / MANIFEST_NAME for module in modules.values() if module]
+
+
+def _differences(recorded: Any, current: Any, path: str = "") -> list[str]:
+    """List every setting that differs, as "some.key: old -> new"."""
+    if isinstance(recorded, dict) and isinstance(current, dict):
+        differences = []
+        for key in sorted(set(recorded) | set(current)):
+            where = f"{path}.{key}" if path else str(key)
+            if key not in recorded:
+                differences.append(f"{where}: added ({current[key]!r})")
+            elif key not in current:
+                differences.append(f"{where}: removed (was {recorded[key]!r})")
+            else:
+                differences.extend(_differences(recorded[key], current[key], where))
+        return differences
+    if recorded != current:
+        return [f"{path or 'configuration'}: {recorded!r} -> {current!r}"]
+    return []
+
+
+def _recorded(manifest_path: Path) -> Any:
+    """Return the configuration recorded in the manifest, or None when there is nothing to compare against."""
+    try:
+        return json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def check_workflow_manifest(cfg: WorkflowConfig) -> None:
+    """Record the configuration next to the checkpoints, or refuse to run when it no longer matches.
+
+    Raises:
+        CheckpointConfigMismatchError: the recorded configuration differs from this one.
+        UnrecordedCheckpointsError: results already exist but no manifest says what produced them.
+    """
+    current = fingerprint(cfg)
+
+    for manifest_path in manifest_paths(cfg):
+        recorded = _recorded(manifest_path)
+        if recorded is not None:
+            if differences := _differences(recorded, current):
+                raise CheckpointConfigMismatchError(manifest_path, differences)
+            continue
+
+        output_path = manifest_path.parent
+        if output_path.exists() and any(entry.name != MANIFEST_NAME for entry in output_path.iterdir()):
+            raise UnrecordedCheckpointsError(manifest_path)
+
+        output_path.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(json.dumps(current, indent=2, sort_keys=True), encoding="utf-8")

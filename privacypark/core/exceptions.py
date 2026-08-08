@@ -2,6 +2,8 @@
 
 import sys
 
+from pathlib import Path
+
 
 if sys.version_info >= (3, 11):
     from builtins import BaseExceptionGroup, ExceptionGroup  # noqa: F401
@@ -34,6 +36,30 @@ class UnknownParameterError(PrivacyParkError):
         unknown_msg = ", ".join(repr(name) for name in unknown)
         accepted_msg = f"accepts: {', '.join(accepted)}" if accepted else "accepts no parameters"
         super().__init__(f"Unknown {section} {unknown_msg}: {hook_name} {accepted_msg}.")
+
+
+_RESUME_ADVICE = "Continuing would mix results from two configurations. Delete the output directory or restore the previous configuration."
+
+
+class CheckpointConfigMismatchError(PrivacyParkError, ValueError):
+    """Error when a run would reuse results written from a different configuration."""
+
+    def __init__(self, manifest_path: Path, differences: list[str]) -> None:
+        changes = "\n".join(f"  - {difference}" for difference in differences)
+        super().__init__(
+            f"The workflow configuration changed since the results in {manifest_path.parent} were started:\n"
+            f"{changes}\n{_RESUME_ADVICE} The previous configuration is recorded in {manifest_path.name}."
+        )
+
+
+class UnrecordedCheckpointsError(PrivacyParkError, ValueError):
+    """Error when results exist but no manifest records the configuration that produced them."""
+
+    def __init__(self, manifest_path: Path) -> None:
+        super().__init__(
+            f"{manifest_path.parent} already holds results, but no {manifest_path.name} records the "
+            f"configuration that produced them. {_RESUME_ADVICE}"
+        )
 
 
 class ProviderNotFoundError(PrivacyParkError):
