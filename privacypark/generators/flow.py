@@ -26,7 +26,7 @@ from privacypark.generators.worker import WorkerParams
 from privacypark.modules.base.module import AbstractModule
 from privacypark.utils import load_df
 from privacypark.utils.decorators import checkpoint
-from privacypark.utils.pixi import PROJECT_ROOT, pixi_command, validate_pixi_envs
+from privacypark.utils.pixi import pixi_command, validate_pixi_envs
 from privacypark.utils.resources import ResourcePool
 from privacypark.utils.stream_pipe import OutputReader
 
@@ -202,10 +202,6 @@ class SingleRunGenerator:
     def _worker_environment(self, seed: int | None) -> dict[str, str]:
         env = os.environ.copy()
         env.update(self.provider_config.env_vars)
-        existing_python_path = env.get("PYTHONPATH")
-        env["PYTHONPATH"] = (
-            os.pathsep.join([str(PROJECT_ROOT), existing_python_path]) if existing_python_path else str(PROJECT_ROOT)
-        )
         if seed is not None:
             env.setdefault("PYTHONHASHSEED", str(seed))
             env.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
