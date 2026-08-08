@@ -394,7 +394,8 @@ class GeneratorFlow(AbstractModule):
         self.resource_pool = ResourcePool(num_gpus=num_gpus, num_cpus=num_cpus, monitor=monitor)
 
     async def run_each(self, generator_config: Generator) -> None:
-        futures = []
+        # Check every sample before starting any of them, to catch missing domain files
+        samples = []
         for rep in range(self.reps):
             rep_folder = self.output_path / f"rep={rep}"
             all_sample_paths = sorted(rep_folder.glob("*.sample.csv"))
@@ -407,28 +408,32 @@ class GeneratorFlow(AbstractModule):
             )
 
             for sample_df_path in all_sample_paths:
-                # The domain is keyed by the same stem as the sample (see create_samples).
                 domain_path = sample_df_path.with_name(sample_df_path.name + ".json")
                 if not domain_path.exists():
                     raise MissingDomainError(sample_df_path, domain_path)
-                single_run = SingleRunGenerator(
-                    module_name=self.name,
-                    sample_df_path=sample_df_path,
-                    domain_path=domain_path,
-                    generator_config=generator_config,
-                    rep=rep,
-                    synth_count=self.synth_count,
-                    output_path=rep_folder / f"model={generator_config.name}",
-                    resource_pool=self.resource_pool,
-                )
-                futures.append(single_run.run())
+                samples.append((rep, rep_folder, sample_df_path, domain_path))
+
+        futures = [
+            SingleRunGenerator(
+                module_name=self.name,
+                sample_df_path=sample_df_path,
+                domain_path=domain_path,
+                generator_config=generator_config,
+                rep=rep,
+                synth_count=self.synth_count,
+                output_path=rep_folder / f"model={generator_config.name}",
+                resource_pool=self.resource_pool,
+            ).run()
+            for rep, rep_folder, sample_df_path, domain_path in samples
+        ]
 
         log.debug("[%s] Queued %d generator task(s)", generator_config.name, len(futures))
         await self._collect_futures_with_progress(futures, generator_config.name)
 
     async def run(self) -> None:
-        validate_pixi_envs(
-            GeneratorRegistry.iter_pixi_envs(self.cfg.generators.values(), has_gpus=self.resource_pool.has_gpus)
+        await asyncio.to_thread(
+            validate_pixi_envs,
+            GeneratorRegistry.iter_pixi_envs(self.cfg.generators.values(), has_gpus=self.resource_pool.has_gpus),
         )
         tasks = [
             self.run_each(evolve(generator, name=generator_name))

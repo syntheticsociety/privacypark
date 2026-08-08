@@ -45,7 +45,7 @@ async def run_modules(cfg: WorkflowConfig, ui: TextualUI | None = None) -> None:
 
         try:
             await mod.run(cfg, ui)
-        except Exception:
+        except BaseException:  # BaseException to also catch cancelled run
             log.exception("Module %s failed", modpath)
             if ui:
                 try:
