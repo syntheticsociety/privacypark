@@ -16,10 +16,11 @@ class MockUI:
         self.status_updates: list[tuple[str, str]] = []
         self.task_updates: list[tuple[str, str, TaskProgress]] = []
         self.callback_error: BaseException | None = None
+        # Mirror TextualUI: no loop until one is actually running
         try:
-            self.running_loop = asyncio.get_running_loop()
+            self.running_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
         except RuntimeError:
-            self.running_loop = asyncio.new_event_loop()
+            self.running_loop = None
 
     async def update_status(self, module_name: str, status: str) -> None:
         self.status_updates.append((module_name, status))
