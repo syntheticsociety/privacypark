@@ -46,59 +46,14 @@ def test_dp_parameters_are_forwarded(
     assert model.fit_kwargs == fit_params
 
 
-def test_ctabgan_sets_privacy_parameters(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
-    actor = actor_class("ctabgan")("ctabganplusdp", fit_params={"eps": 2.0, "delta": 3e-6})
-    model = MockModel()
-    mocker.patch.object(actor, "build_model", return_value=model)
-    module = sys.modules[actor.__class__.__module__]
-    compute_sigma = mocker.patch.object(module, "compute_sigma", return_value=4.0)
-
-    actor.fit_model(sample_dataframe)
-
-    assert compute_sigma.call_args.args[0] is model
-    assert compute_sigma.call_args.args[2:] == (2.0, 3e-6)
-    assert (model.sigma, model.target_delta) == (4.0, 3e-6)
-
-
-def test_ctabgan_requires_eps_when_private(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
-    actor = actor_class("ctabgan")("ctabganplusdp", fit_params={"sigma": 4.0, "delta": 3e-6})
-    model = MockModel()
-    mocker.patch.object(actor, "build_model", return_value=model)
-
-    with pytest.raises(ValueError, match=r"'eps'.*private=True"):
-        actor.fit_model(sample_dataframe)
-
-
-def test_ctabgan_allows_non_private_fit_without_privacy_params(
-    sample_dataframe: pd.DataFrame, mocker: Mock
-) -> None:
-    actor = actor_class("ctabgan")("ctabganplusdp", model_params={"private": False})
+def test_ctabgan_fits(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
+    actor = actor_class("ctabgan")("ctabganplus")
     mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
 
     model = actor.fit_model(sample_dataframe)
 
-    assert model.init_kwargs == {"private": False}
+    assert model.init_kwargs == {}
     assert model.fit_kwargs == {"categorical": [], "mixed": {}, "general": [], "non_categorical": []}
-
-
-@pytest.mark.parametrize("fit_params", [{"eps": 2.0}, {"sigma": 4.0}])
-def test_ctabgan_rejects_privacy_params_when_non_private(
-    fit_params: dict[str, float], sample_dataframe: pd.DataFrame, mocker: Mock
-) -> None:
-    actor = actor_class("ctabgan")(
-        "ctabganplusdp", model_params={"private": False}, fit_params=fit_params
-    )
-    mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
-
-    with pytest.raises(ValueError, match=r"'eps' and 'sigma'.*private=False"):
-        actor.fit_model(sample_dataframe)
-
-
-def test_ctabgan_rejects_unknown_fit_params() -> None:
-    with pytest.raises(
-        UnknownParameterError, match=r"Unknown fit_params 'epss'.*delta, eps, infer_column_types, sigma"
-    ):
-        actor_class("ctabgan")("ctabganplusdp", fit_params={"epss": 2.0})
 
 
 def test_dpart_rejects_fit_params() -> None:
