@@ -1,5 +1,13 @@
 """Custom exceptions for privacypark"""
 
+import sys
+
+
+if sys.version_info >= (3, 11):
+    from builtins import BaseExceptionGroup, ExceptionGroup  # noqa: F401
+else:
+    from exceptiongroup import BaseExceptionGroup, ExceptionGroup  # noqa: F401
+
 
 class PrivacyParkError(Exception):
     """Base class for all privacypark exceptions."""

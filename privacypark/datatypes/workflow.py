@@ -6,7 +6,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from attrs import Factory, define, field
+from attrs import Factory, define, field, fields
 from attrs.validators import ge, lt, optional
 
 from .converters import structure
@@ -57,15 +57,34 @@ class Settings:
     log_dir: str | None = None
 
 
+def _validate_unique_stems(_instance, _attribute, value: list[Path]) -> None:
+    """Validate that no two files share the same filename stem."""
+    stems = [path.stem for path in value]
+    if duplicates := sorted({stem for stem in stems if stems.count(stem) > 1}):
+        raise ValueError(f"multiple dataset files share the same filename stem: {duplicates}; rename them")
+
+
+def _validate_domain_pairing(instance: Dataset, _attribute, value: list[Path]) -> None:
+    """Validate that each dataset has exactly one domain file, paired by sorted order."""
+    if len(value) != len(instance.filename):
+        datasets = ", ".join(path.name for path in instance.filename) or "(none)"
+        domains = ", ".join(path.name for path in value) or "(none)"
+        raise ValueError(
+            f"'dataset.filename' matched {len(instance.filename)} file(s) but 'dataset.domain' matched "
+            f"{len(value)}; each dataset needs exactly one domain. "
+            f"filenames: [{datasets}]; domains: [{domains}]"
+        )
+
+
 @define
 class Dataset:
-    filename: list[Path] = field(factory=list, converter=_expand_glob)
-    domain: list[Path] = field(factory=list, converter=_expand_glob)
+    filename: list[Path] = field(factory=list, converter=_expand_glob, validator=_validate_unique_stems)
+    domain: list[Path] = field(factory=list, converter=_expand_glob, validator=_validate_domain_pairing)
 
 
 def _validate_model_format(_instance, _attribute, value: str) -> None:
     if value.count(":") != 1:
-        raise ValueError("model must be in the format 'module:Class'")
+        raise ValueError(f"model must be in the format 'provider:model', but received: {value!r}")
 
 
 @define
@@ -90,12 +109,25 @@ class Modules:
     generation: GenerationModule | None = None
 
 
+def _validate_modules_configured(instance: WorkflowConfig, _attribute, value: Modules) -> None:
+    """Validate that every module listed in settings.modules has a corresponding configuration block."""
+    known = {attribute.name for attribute in fields(Modules)}
+    missing = sorted(
+        short
+        for name in instance.settings.modules
+        if (short := name.removeprefix("modules.")) in known and getattr(value, short) is None
+    )
+    if missing:
+        names = ", ".join(repr(name) for name in missing)
+        raise ValueError(f"settings.modules runs {names}, but the matching 'modules' block is missing")
+
+
 @define
 class WorkflowConfig:
     settings: Settings = Factory(Settings)
     dataset: Dataset = Factory(Dataset)
     generators: dict[str, Generator] = Factory(dict)
-    modules: Modules = Factory(Modules)
+    modules: Modules = field(default=Factory(Modules), validator=_validate_modules_configured)
 
 
 def structure_workflow_config(data: Any) -> WorkflowConfig:

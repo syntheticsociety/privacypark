@@ -2,7 +2,7 @@ import logging
 
 from pathlib import Path
 
-from privacypark import utils
+from privacypark.core.exceptions import PrivacyParkError
 from privacypark.datatypes import WorkflowConfig
 from privacypark.generators.flow import GeneratorFlow
 from privacypark.modules.base.module import AbstractModule
@@ -13,12 +13,9 @@ from privacypark.utils.decorators import checkpoint
 log = logging.getLogger(__name__)
 
 
-class MissingConfigError(ValueError):
-    def __init__(self) -> None:
-        super().__init__("Generation config is missing.")
+class InsufficientRecordsError(PrivacyParkError, ValueError):
+    """Raised when a dataset has fewer rows than the configured sample_count."""
 
-
-class InsufficientRecordsError(ValueError):
     def __init__(self, dataset_path: Path, available_count: int, requested_count: int) -> None:
         msg = (
             f"Impossible to sample {requested_count} record(s) from file {dataset_path} "
@@ -27,39 +24,12 @@ class InsufficientRecordsError(ValueError):
         super().__init__(msg)
 
 
-class DuplicateDatasetStemError(ValueError):
-    def __init__(self, duplicates: list[str]) -> None:
-        msg = f"Multiple dataset files share the same filename stem: {duplicates}. Rename the files to unique names."
-        super().__init__(msg)
-
-
-class DatasetDomainCountError(ValueError):
-    def __init__(self, dataset_paths: list[Path], domain_paths: list[Path]) -> None:
-        datasets = ", ".join(p.name for p in dataset_paths) or "(none)"
-        domains = ", ".join(p.name for p in domain_paths) or "(none)"
-        msg = (
-            f"'dataset.filename' matched {len(dataset_paths)} file(s) but 'dataset.domain' matched "
-            f"{len(domain_paths)}; each dataset needs exactly one domain (paired by sorted order).\n"
-            f"  filenames: [{datasets}]\n"
-            f"  domains:   [{domains}]"
-        )
-        super().__init__(msg)
-
-
 class GenerationModule(AbstractModule):
     def __init__(self, cfg: WorkflowConfig, ui) -> None:
         super().__init__(__name__, cfg, ui)
 
-        if cfg.modules.generation is None:
-            raise MissingConfigError
-
         self.dataset_paths = cfg.dataset.filename
         self.domain_paths = cfg.dataset.domain
-        if len(self.dataset_paths) != len(self.domain_paths):
-            raise DatasetDomainCountError(self.dataset_paths, self.domain_paths)
-        stems = [p.stem for p in self.dataset_paths]
-        if duplicates := sorted({stem for stem in stems if stems.count(stem) > 1}):
-            raise DuplicateDatasetStemError(duplicates)
         self.output_path = Path(cfg.modules.generation.output_path)
         self.sample_count = cfg.modules.generation.sample_count
         self.reps = cfg.modules.generation.reps

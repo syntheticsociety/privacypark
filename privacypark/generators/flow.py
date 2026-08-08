@@ -8,7 +8,6 @@ import logging
 import os
 import shlex
 import signal
-import sys
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,6 +18,7 @@ import pandas as pd
 from attrs import evolve
 
 from privacypark import utils
+from privacypark.core.exceptions import BaseExceptionGroup, PrivacyParkError
 from privacypark.datatypes import DomainConfig, Generator, WorkflowConfig
 from privacypark.generators.preprocessing import get_bounds_from_preprocessor, inverse_transform_data, transform_data
 from privacypark.generators.registry import GeneratorRegistry
@@ -29,12 +29,6 @@ from privacypark.utils.decorators import checkpoint
 from privacypark.utils.pixi import PROJECT_ROOT, pixi_command, validate_pixi_envs
 from privacypark.utils.resources import ResourcePool
 from privacypark.utils.stream_pipe import OutputReader
-
-
-if sys.version_info >= (3, 11):
-    from builtins import BaseExceptionGroup, ExceptionGroup  # noqa: F401
-else:
-    from exceptiongroup import BaseExceptionGroup, ExceptionGroup  # noqa: F401
 
 
 if TYPE_CHECKING:
@@ -66,7 +60,7 @@ def _restore_source_dtypes(data: pd.DataFrame, dtypes: pd.Series) -> tuple[pd.Da
     return data, failed_columns
 
 
-class MissingDomainError(FileNotFoundError):
+class MissingDomainError(PrivacyParkError, FileNotFoundError):
     """Raised when a sample file has no matching domain alongside it."""
 
     def __init__(self, sample_path: Path, domain_path: Path) -> None:
@@ -79,7 +73,7 @@ class MissingDomainError(FileNotFoundError):
         super().__init__(msg)
 
 
-class GeneratorProcessError(RuntimeError):
+class GeneratorProcessError(PrivacyParkError, RuntimeError):
     """A generator process failed."""
 
     def __init__(self, message: str, return_code: int) -> None:
