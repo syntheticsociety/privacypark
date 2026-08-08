@@ -18,6 +18,7 @@ def _runner(
     *,
     generator: Generator | None = None,
     monitor: RuntimeMonitor | None = None,
+    timeout: int | None = None,
 ) -> SingleRunGenerator:
     return SingleRunGenerator(
         module_name="module.generation",
@@ -28,6 +29,7 @@ def _runner(
         synth_count=1,
         output_path=tmp_path / "out",
         resource_pool=ResourcePool(num_gpus=0, num_cpus=1, monitor=monitor),
+        timeout=timeout,
     )
 
 
@@ -136,5 +138,22 @@ async def test_drain_cancellation_terminates_child(tmp_path: Path) -> None:
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+
+    assert process.returncode is not None
+
+
+@pytest.mark.asyncio
+async def test_worker_that_never_finishes_is_stopped(tmp_path: Path) -> None:
+    runner = _runner(tmp_path, timeout=1)
+    process = await asyncio.create_subprocess_exec(
+        "sleep",
+        "30",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
+    )
+
+    with pytest.raises(GeneratorProcessError, match="did not finish within 1s"):
+        await runner._run_until_timeout(process)
 
     assert process.returncode is not None

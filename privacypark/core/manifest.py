@@ -13,7 +13,7 @@ from privacypark.datatypes.converters import converter
 
 
 MANIFEST_NAME = "workflow.manifest.json"
-_IGNORED_SETTINGS = frozenset({"num_cpus", "num_gpus", "log_dir", "modules"})
+_IGNORED_SETTINGS = frozenset({"num_cpus", "num_gpus", "log_dir", "modules", "timeout"})
 
 
 def fingerprint(cfg: WorkflowConfig) -> dict[str, Any]:

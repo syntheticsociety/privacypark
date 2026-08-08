@@ -90,6 +90,7 @@ settings:
   num_cpus: null  # null auto-detects the available CPUs
   num_gpus: null  # null auto-detects CUDA GPUs; use 0 to disable GPU scheduling
   seed: 12345678
+  timeout: 3600  # seconds a generator may run once started (use null to wait forever)
   modules:
     - modules.generation
 ```
@@ -98,6 +99,7 @@ settings:
 - `num_gpus`: CUDA GPUs available to generator workers. Setting it to `null` uses all GPUs; set to `0` to disable GPU
   scheduling, or an integer to override the detected count.
 - `seed`: Random seed for reproducibility
+- `timeout`: Maximum duration (in seconds) a single generator may run for. Defaults to one hour. Set it to `null` to let generators run for as long as needed.
 - `modules`: List of modules to run. The code currently supports `modules.generation`.
 
 ### Dataset

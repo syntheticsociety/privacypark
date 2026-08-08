@@ -21,6 +21,17 @@ def test_in_range_seed_is_accepted(seed: int | None) -> None:
     assert cfg.settings.seed == seed
 
 
+def test_timeout_defaults_to_an_hour_and_can_be_switched_off() -> None:
+    assert structure_workflow_config({}).settings.timeout == 3600
+    assert structure_workflow_config({"settings": {"timeout": None}}).settings.timeout is None
+
+
+@pytest.mark.parametrize("timeout", [0, -1])
+def test_timeout_that_can_never_pass_is_rejected(timeout: int) -> None:
+    with pytest.raises(ValueError, match=r"'timeout' must be .*@ \$\.settings"):
+        structure_workflow_config({"settings": {"timeout": timeout}})
+
+
 def test_module_without_its_config_block_is_rejected() -> None:
     """Test that listing a module in settings.modules without configuring it fails."""
     with pytest.raises(ValueError, match=r"settings\.modules runs 'generation'.*block is missing"):
