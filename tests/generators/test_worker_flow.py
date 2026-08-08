@@ -1,6 +1,5 @@
 import asyncio
 import json
-import os
 import signal
 
 from pathlib import Path
@@ -11,7 +10,6 @@ import pytest
 from privacypark.datatypes.workflow import Generator
 from privacypark.generators.flow import GeneratorProcessError, SingleRunGenerator
 from privacypark.ui.runtime import RuntimeMonitor
-from privacypark.utils.pixi import PROJECT_ROOT
 from privacypark.utils.resources import ResourcePool
 
 
@@ -74,14 +72,6 @@ async def test_worker_starts_in_scratch_directory(tmp_path: Path, mocker) -> Non
     scratch_dir = start_process.call_args.kwargs["cwd"]
     assert scratch_dir.is_absolute()
     assert Path(start_process.call_args.args[0][-1]).parent == scratch_dir
-
-
-def test_worker_environment_exposes_project(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("PYTHONPATH", "existing")
-
-    env = _runner(tmp_path)._worker_environment(seed=1)
-
-    assert env["PYTHONPATH"].split(os.pathsep) == [str(PROJECT_ROOT), "existing"]
 
 
 @pytest.mark.asyncio

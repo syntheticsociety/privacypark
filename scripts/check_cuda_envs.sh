@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # check_cuda_envs.sh: Check CUDA and GPU package support in all pixi environments
 
-set -euo pipefail
+set -uo pipefail
 
-# Get environment names from pixi
-mapfile -t ENVIRONMENTS < <(pixi workspace environment list | awk '/^- /{print $2}' | cut -d: -f1)
+mapfile -t ENVIRONMENTS < <(ls -1 "$(dirname "$0")/../.pixi/envs" 2>/dev/null)
+if [ ${#ENVIRONMENTS[@]} -eq 0 ]; then
+    echo "No installed environments found under .pixi/envs; run 'pixi install -e <env>' first."
+    exit 0
+fi
 
 # Check if any GPU environments were found
 echo "===== System CUDA Check ====="
@@ -20,7 +23,6 @@ fi
 for env in "${ENVIRONMENTS[@]}"; do
     printf "\n===== Environment: %s =====\n" "$env"
 
-    # Use pixi run to execute in env
     pixi run --frozen -e "$env" python -c '
 import importlib.util
 import importlib.metadata
@@ -72,6 +74,6 @@ for pkg in gpu_packages:
         package_results.append(f"{GREY}{pkg} (n/a){RESET}")
 
 print("Additional GPU packages:", ", ".join(package_results))
-'
+' || echo "Could not inspect this environment (not installed, or not available on this platform)."
 
 done
