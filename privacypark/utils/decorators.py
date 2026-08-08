@@ -11,7 +11,6 @@ from typing import Any, ClassVar, ParamSpec, TypeVar
 import pandas as pd
 
 from privacypark.utils import random as pp_random
-from privacypark.utils.dataframes import load_df
 from privacypark.utils.random import seed_random
 
 
@@ -100,7 +99,7 @@ class CheckpointManager:
         """Load a DataFrame from a checkpoint file."""
         fmt = CheckpointManager.detect_format(file_path)
         try:
-            return load_df(file_path) if fmt == "csv" else pd.read_parquet(file_path)
+            return pd.read_csv(file_path) if fmt == "csv" else pd.read_parquet(file_path)
         except (OSError, ValueError) as exc:
             if not file_path.exists():
                 raise

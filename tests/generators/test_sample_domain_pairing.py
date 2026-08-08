@@ -21,6 +21,7 @@ from privacypark.generators.flow import (
 )
 from privacypark.generators.preprocessing import inverse_transform_data, transform_data
 from privacypark.modules.generation import GenerationModule as GenerationModuleRunner
+from privacypark.modules.generation import SingleColumnDatasetError
 from privacypark.ui.runtime import RuntimeMonitor
 from privacypark.utils.resources import ResourcePool
 
@@ -29,7 +30,7 @@ def _make_dataset(tmp_path: Path) -> tuple[Dataset, Path]:
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     for stem in ("alpha", "beta"):
-        (data_dir / f"{stem}.csv").write_text("x\n1\n")
+        (data_dir / f"{stem}.csv").write_text("x,y\n1,2\n")
         (data_dir / f"{stem}.json").write_text("{}")
     return Dataset(filename=str(data_dir / "*.csv"), domain=str(data_dir / "*.json")), data_dir
 
@@ -69,6 +70,24 @@ async def test_create_samples_is_idempotent_after_partial_failure(tmp_path: Path
     await module.create_samples(repetition=0)  # must not raise
 
     assert (tmp_path / "out" / "rep=0" / "alpha.sample.csv.json").is_symlink()
+
+
+@pytest.mark.asyncio
+async def test_single_column_dataset_is_rejected_before_any_work(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "alpha.csv").write_text("x\n1\n")
+    (data_dir / "alpha.json").write_text("{}")
+    out = tmp_path / "out"
+    cfg = WorkflowConfig(
+        dataset=Dataset(filename=str(data_dir / "*.csv"), domain=str(data_dir / "*.json")),
+        modules=Modules(generation=GenerationModule(output_path=str(out), reps=1)),
+    )
+
+    with pytest.raises(SingleColumnDatasetError, match="needs at least two"):
+        await GenerationModuleRunner(cfg, ui=None).run()
+
+    assert not out.exists()
 
 
 def test_dataset_domain_count_mismatch_is_rejected(tmp_path: Path) -> None:
