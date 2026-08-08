@@ -2,6 +2,10 @@
 
 import pytest
 
+
+# importing the RAP package pulls in torch, which we don't need for such a small test
+pytest.importorskip("torch", reason="RAP needs pytorch; run `pixi run -e env-tests pytest`")
+
 from privacypark.vendors.privatepgm.cdp2adp import cdp_delta, cdp_eps, cdp_rho
 from privacypark.vendors.rap.utils.cdp2adp import get_per_round_budget_zCDP
 

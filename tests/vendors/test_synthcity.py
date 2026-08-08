@@ -2,12 +2,7 @@ import logging
 
 import pytest
 
-from privacypark.generators.actors.synthcity import SynthCityActor
-
-
-pytest.importorskip(
-    "synthcity", reason="synthcity not installed; run via `pixi run test-vendors` (env-tests-synthcity)"
-)
+from .helpers import make_actor
 
 
 @pytest.mark.parametrize(
@@ -19,8 +14,8 @@ pytest.importorskip(
         ("privbayes", {"epsilon": 2.0}, None, {"epsilon": 2.0}),
     ],
 )
-def test_models_store_privacy_parameters(model_name, model_params, target, expected, caplog) -> None:
-    actor = SynthCityActor(model_name, model_params=model_params)
+def test_models_store_privacy_parameters(model_name, model_params, target, expected, caplog):
+    actor = make_actor("synthcity", model_name, model_params)
 
     with caplog.at_level(logging.WARNING):
         model = actor.get_model_instance()

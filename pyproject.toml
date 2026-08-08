@@ -33,22 +33,24 @@ privacypark = {cmd = ["python", "-m", "privacypark"]}
 download-models = {depends-on = [{task = "download-tabpfn-models", environment = "env-tabpfn-cpu"}]}
 test-cpu = {depends-on = [{task = "pytest", environment = "env-tests"}]}
 test-vendors = {depends-on = [
-    {task = "pytest-file", environment = "env-tests-dpart", args = ["tests/vendors/test_dpart.py"]},
-    {task = "pytest-file", environment = "env-tests-synthcity", args = ["tests/vendors/test_synthcity.py"]},
-    {task = "pytest-file", environment = "env-tests-ctabgan-cpu", args = ["tests/vendors/test_ctab.py"]},
-    {task = "pytest-file", environment = "env-tests-privatepgm-cpu", args = ["tests/vendors/test_privatepgm.py"]},
-    {task = "pytest-file", environment = "env-tests-tablediffusion-cpu", args = ["tests/vendors/test_tablediffusion.py"]},
-    {task = "pytest-file", environment = "env-tests-tabpfn-cpu", args = ["tests/vendors/test_tabpfn.py"]},
+    {task = "pytest-dir", environment = "env-tests-dpart", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-sdv", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-synthcity", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-ctabgan-cpu", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-privatepgm-cpu", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-tablediffusion-cpu", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-tabpfn-cpu", args = ["tests/vendors"]},
 ]}
 
 [tool.pixi.target.linux-64-cuda.tasks]
 test-vendors = {depends-on = [
-    {task = "pytest-file", environment = "env-tests-dpart", args = ["tests/vendors/test_dpart.py"]},
-    {task = "pytest-file", environment = "env-tests-synthcity", args = ["tests/vendors/test_synthcity.py"]},
-    {task = "pytest-file", environment = "env-tests-ctabgan", args = ["tests/vendors/test_ctab.py"]},
-    {task = "pytest-file", environment = "env-tests-privatepgm", args = ["tests/vendors/test_privatepgm.py"]},
-    {task = "pytest-file", environment = "env-tests-tablediffusion", args = ["tests/vendors/test_tablediffusion.py"]},
-    {task = "pytest-file", environment = "env-tests-tabpfn", args = ["tests/vendors/test_tabpfn.py"]},
+    {task = "pytest-dir", environment = "env-tests-dpart", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-sdv", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-synthcity", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-ctabgan", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-privatepgm", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-tablediffusion", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-tabpfn", args = ["tests/vendors"]},
 ]}
 
 [tool.pixi.dependencies]
@@ -69,13 +71,14 @@ env-tests = {features = ["portable", "tests", "cpu", "min-reqs", "py314"], solve
 default-gpu = {features = ["cuda", "gpu", "min-reqs", "py314"], solve-group = "default-gpu"}
 env-tests-gpu = {features = ["cuda", "tests", "gpu", "min-reqs", "py314"], solve-group = "default-gpu"}
 env-dpart = {features = ["portable", "dpart", "min-reqs", "py310"], no-default-feature = true, solve-group = "dpart"}
-env-sdv = {features = ["portable", "sdv", "min-reqs", "py314"], no-default-feature = true}
+env-sdv = {features = ["portable", "sdv", "min-reqs", "py314"], no-default-feature = true, solve-group = "sdv"}
 env-synthcity = {features = ["portable", "synthcity", "min-reqs", "py310"], no-default-feature = true, solve-group = "synthcity"}
 env-ctabgan = {features = ["cuda", "ctabgan", "ctabgan-gpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "ctabgan"}
 env-tabpfn = {features = ["cuda", "gpu", "tabpfn", "min-reqs", "py310"], no-default-feature = true, solve-group = "tabpfn"}
 env-privatepgm = {features = ["cuda", "privatepgm", "privatepgm-gpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "privatepgm"}
 env-tablediffusion = {features = ["cuda", "tablediffusion", "tablediffusion-gpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "tablediffusion"}
 env-tests-dpart = {features = ["portable", "dpart", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "dpart"}
+env-tests-sdv = {features = ["portable", "sdv", "min-reqs", "py314", "tests"], no-default-feature = true, solve-group = "sdv"}
 env-tests-synthcity = {features = ["portable", "synthcity", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "synthcity"}
 env-tests-ctabgan = {features = ["cuda", "ctabgan", "ctabgan-gpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "ctabgan"}
 env-tests-privatepgm = {features = ["cuda", "privatepgm", "privatepgm-gpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "privatepgm"}
@@ -127,7 +130,8 @@ pytest-asyncio = "*"
 
 [tool.pixi.feature.tests.tasks]
 pytest = {cmd= ["python", "-m", "pytest"]}
-pytest-file = {cmd = "python -m pytest {{ file }}", args = ["file"]}
+# -rfE: every vendor environment skips the other providers
+pytest-dir = {cmd = "python -m pytest {{ path }} -rfE", args = ["path"]}
 
 [tool.pixi.feature.ctabgan.dependencies]
 numpy = ">=1.26.1,<2.0"
