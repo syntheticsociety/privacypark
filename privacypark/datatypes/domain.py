@@ -7,7 +7,8 @@ from typing import Any
 import pandas as pd
 
 from attrs import Factory, define, field
-from cattrs.preconf.json import make_converter
+
+from .converters import structure
 
 
 log = logging.getLogger(__name__)
@@ -100,8 +101,7 @@ class DomainConfig:
             msg = "A domain configuration must define a 'features' object mapping column names to feature types."
             raise ValueError(msg)
 
-        converter = make_converter()
-        return converter.structure(data, cls)
+        return structure(data, cls, "domain configuration")
 
     def validate_dataset(self, df: pd.DataFrame) -> None:
         """Check that the columns in the DataFrame match the features in the domain configuration."""
