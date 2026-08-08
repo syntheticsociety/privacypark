@@ -53,7 +53,6 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
             "dpautogan": tablediffusion.models.DPautoGAN_Synthesiser,
             "wgan": tablediffusion.models.WGAN_Synthesiser,
             "pategan": tablediffusion.models.PATEGAN_Synthesiser,
-            "saint": tablediffusion.models.SAINT_AE,
             "tablediffusion": tablediffusion.models.TableDiffusion_Synthesiser,
         }
 

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from attrs import Factory, define, field, fields
-from attrs.validators import ge, lt, optional
+from attrs.validators import ge, gt, lt, optional
 
 from .converters import structure
 
@@ -55,6 +55,8 @@ class Settings:
     deterministic: bool = False  # opt-in GPU determinism for torch/cuDNN (slower)
     modules: list[str] = field(factory=list, converter=_module_names)
     log_dir: str | None = None
+    # Seconds a generator may run for once it starts, before it is stopped. null lets it run on
+    timeout: int | None = field(default=3600, validator=optional(gt(0)))
 
 
 def _validate_unique_stems(_instance, _attribute, value: list[Path]) -> None:

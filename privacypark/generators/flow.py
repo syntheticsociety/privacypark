@@ -130,6 +130,7 @@ class SingleRunGenerator:
         synth_count: int | None,
         output_path: Path,
         resource_pool: ResourcePool,
+        timeout: int | None = None,
     ) -> None:
         self.module_name = module_name
         self.sample_df_path = sample_df_path
@@ -140,6 +141,7 @@ class SingleRunGenerator:
         self.output_path = output_path
         self.output_path.mkdir(parents=True, exist_ok=True)
         self.resource_pool = resource_pool
+        self.timeout = timeout
 
         self.provider_config, model_name = GeneratorRegistry.resolve_config(self.generator_config)
         self.provider_config.actor(
@@ -252,6 +254,15 @@ class SingleRunGenerator:
             raise
         return return_code, stdout_lines, stderr_lines
 
+    async def _run_until_timeout(self, process: asyncio.subprocess.Process) -> tuple[int, list[str], list[str]]:
+        """Wait for the process, giving up after the configured timeout so one blocked run cannot block the rest of the queue."""
+        try:
+            return await asyncio.wait_for(self._wait_for_process(process), timeout=self.timeout)
+        except TimeoutError:
+            # _wait_for_process was cancelled by the timeout and has already killed the process.
+            message = f"The generator process did not finish within {self.timeout}s and was stopped."
+            raise GeneratorProcessError(message, process.returncode or -signal.SIGKILL) from None
+
     async def _load_result(
         self,
         output_path: Path,
@@ -308,7 +319,7 @@ class SingleRunGenerator:
                     if gpu_id is not None:
                         env["CUDA_VISIBLE_DEVICES"] = self.resource_pool.cuda_visible_device(gpu_id)
                     process = await self._start_process(command, env, gpu_id, cwd=scratch_dir)
-                    return_code, stdout_lines, stderr_lines = await self._wait_for_process(process)
+                    return_code, stdout_lines, stderr_lines = await self._run_until_timeout(process)
                     log.debug("[%s] Process finished (id=%s, return code=%s)", name, process.pid, return_code)
 
                 result = await self._load_result(output_path, return_code, stdout_lines, stderr_lines)
@@ -391,6 +402,7 @@ class GeneratorFlow(AbstractModule):
             num_gpus = torch.cuda.device_count()
         monitor = ui.monitor if ui is not None else None
         self.resource_pool = ResourcePool(num_gpus=num_gpus, num_cpus=num_cpus, monitor=monitor)
+        self.timeout = cfg.settings.timeout
 
     async def run_each(self, generator_config: Generator) -> None:
         # Check every sample before starting any of them, to catch missing domain files
@@ -422,6 +434,7 @@ class GeneratorFlow(AbstractModule):
                 synth_count=self.synth_count,
                 output_path=rep_folder / f"model={generator_config.name}",
                 resource_pool=self.resource_pool,
+                timeout=self.timeout,
             ).run()
             for rep, rep_folder, sample_df_path, domain_path in samples
         ]
