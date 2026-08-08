@@ -37,6 +37,27 @@ class RAPActor(AbstractActor[RAPModelProtocol]):
     def seed_model(self, model: RAPModelProtocol, seed: int) -> None:
         model.seed = seed
 
+    def prepare_data(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Reject values (< -1) that RAP cannot encode."""
+        offending = {}
+        for column in data.columns:
+            values = data[column]
+            if not pd.api.types.is_numeric_dtype(values):
+                continue
+            rejected = sorted(float(value) for value in values[values < -1].dropna().unique())
+            # missing values are listed by hand: pd.NA has no float form, and nan refuses to sort
+            if values.isna().any():
+                rejected.append(float("nan"))
+            if rejected:
+                offending[str(column)] = rejected
+        if offending:
+            listed = "; ".join(f"{column!r} contains {values}" for column, values in offending.items())
+            raise ValueError(
+                f"RAP cannot encode these values: {listed}. Missing values encode to -2, "
+                "so impute or drop them before fitting."
+            )
+        return data
+
     def fit(
         self,
         model: RAPModelProtocol,
