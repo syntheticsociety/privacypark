@@ -152,7 +152,7 @@ class TextualUI(App):
                 loop.run_until_complete(task)
             except asyncio.CancelledError:
                 log.info("Callback was cancelled")
-            except Exception as exc:
+            except BaseException as exc:  # BaseException to also record a cancelled run
                 log.exception("Callback failed")
                 self.callback_error = exc
             finally:

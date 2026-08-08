@@ -8,6 +8,7 @@ import pytest
 
 from textual.widgets import TabbedContent
 
+from privacypark.core.exceptions import BaseExceptionGroup
 from privacypark.generators.flow import terminate_process
 from privacypark.ui.runtime import RuntimeMonitor
 from privacypark.ui.textual import TextualUI
@@ -60,6 +61,21 @@ async def test_shutdown_stops_callback_thread() -> None:
     assert ui.callback_thread is not None
     assert not ui.callback_thread.is_alive()
     assert cancelled.is_set()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_run_is_recorded_as_a_failure() -> None:
+    """Test what happens when a run failed by being cancelled, as the process must exit non-zero."""
+
+    async def callback() -> None:
+        raise BaseExceptionGroup("1/1 generator(s) failed", [asyncio.CancelledError()])
+
+    ui = TextualUI(callback)
+    ui.call_callback_once()
+    await ui.wait_for_callback()
+
+    assert isinstance(ui.callback_error, BaseExceptionGroup)
+    assert isinstance(ui.callback_error.exceptions[0], asyncio.CancelledError)
 
 
 @pytest.mark.asyncio

@@ -101,6 +101,27 @@ async def test_run_each_raises_when_sample_has_no_domain(tmp_path: Path) -> None
 
 
 @pytest.mark.asyncio
+async def test_run_each_starts_nothing_when_a_domain_is_missing(tmp_path: Path, mocker) -> None:
+    out = tmp_path / "out"
+    (out / "rep=0").mkdir(parents=True)
+    (out / "rep=0" / "alpha.sample.csv").write_text("x\n1\n")
+    (out / "rep=0" / "alpha.sample.csv.json").write_text("{}")
+    (out / "rep=0" / "orphan.sample.csv").write_text("x\n1\n")  # sorts after alpha, has no domain
+
+    cfg = WorkflowConfig(
+        modules=Modules(generation=GenerationModule(output_path=str(out), reps=1)),
+        generators={"g": Generator(model="builtin:head", name="g")},
+    )
+    flow = GeneratorFlow("module.generation", cfg, ui=None)
+    run = mocker.patch.object(SingleRunGenerator, "run")
+
+    with pytest.raises(MissingDomainError):
+        await flow.run_each(next(iter(cfg.generators.values())))
+
+    run.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_run_isolates_generator_failures(tmp_path: Path) -> None:
     """One generator failing must not cancel its siblings; run() aggregates the failures."""
     cfg = WorkflowConfig(
