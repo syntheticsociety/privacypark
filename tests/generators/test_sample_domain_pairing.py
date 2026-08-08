@@ -9,17 +9,16 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from privacypark.core.exceptions import ExceptionGroup
 from privacypark.datatypes.domain import DomainConfig
 from privacypark.datatypes.workflow import Dataset, GenerationModule, Generator, Modules, WorkflowConfig
 from privacypark.generators.flow import (
-    ExceptionGroup,
     GeneratorFlow,
     MissingDomainError,
     SingleRunGenerator,
     _restore_source_dtypes,
 )
 from privacypark.generators.preprocessing import inverse_transform_data, transform_data
-from privacypark.modules.generation import DatasetDomainCountError
 from privacypark.modules.generation import GenerationModule as GenerationModuleRunner
 from privacypark.ui.runtime import RuntimeMonitor
 from privacypark.utils.resources import ResourcePool
@@ -72,20 +71,15 @@ async def test_create_samples_is_idempotent_after_partial_failure(tmp_path: Path
 
 
 def test_dataset_domain_count_mismatch_is_rejected(tmp_path: Path) -> None:
-    """Unequal filename/domain counts raise an explicit error instead of silently mispairing."""
+    """Tests that unequal filename/domain counts are rejected when the config is built."""
     data_dir = tmp_path / "data"
     data_dir.mkdir()
     (data_dir / "alpha.csv").write_text("x\n1\n")
     (data_dir / "beta.csv").write_text("x\n1\n")
     (data_dir / "only.json").write_text("{}")
-    dataset = Dataset(filename=str(data_dir / "*.csv"), domain=str(data_dir / "only.json"))
-    cfg = WorkflowConfig(
-        dataset=dataset,
-        modules=Modules(generation=GenerationModule(output_path=str(tmp_path / "out"))),
-    )
 
-    with pytest.raises(DatasetDomainCountError):
-        GenerationModuleRunner(cfg, ui=None)
+    with pytest.raises(ValueError, match=r"matched 2 file\(s\) but 'dataset\.domain' matched 1"):
+        Dataset(filename=str(data_dir / "*.csv"), domain=str(data_dir / "only.json"))
 
 
 @pytest.mark.asyncio

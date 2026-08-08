@@ -7,6 +7,7 @@ import typing
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable
 
+from privacypark.core.exceptions import ExceptionGroup
 from privacypark.datatypes import WorkflowConfig
 from privacypark.modules.base.progress import TaskProgress
 from privacypark.ui.dispatch import dispatch
