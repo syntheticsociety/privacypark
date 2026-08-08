@@ -43,7 +43,10 @@ CASES = [
 
 PROVIDERS = {
     "privatepgm": {"datasets": ["two_categorical", "many_categories"], "params": {"epsilon": 1.0}},
-    "rap": {"fits": "two_categorical"},
+    "rap": {
+        "datasets": ["two_continuous", "two_categorical", "mixed_types", "many_categories"],
+        "fits": "two_categorical",
+    },
     "synthcity": {"unseeded": ["marginal_distributions"]},
 }
 
