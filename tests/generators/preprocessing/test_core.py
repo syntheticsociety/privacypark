@@ -543,6 +543,29 @@ class TestDataTransformation:
 
         assert recovered["only"].tolist() == data["only"].tolist()
 
+    def test_factory_alone_keeps_a_single_category_column(self) -> None:
+        """The factory is public, so its output must survive a one-label column on its own."""
+        data = pd.DataFrame({"only": ["same"] * 3})
+        config = DomainConfigFactory.create({"only": "nominal"})
+        processor = make_preprocessor_from_domain_config(config, "OneHotEncoder", "minmax")
+
+        transformed = processor.fit_transform(data)
+
+        assert transformed.shape == (3, 1)
+        assert inverse_transform_data(transformed, processor)["only"].tolist() == ["same"] * 3
+
+    @pytest.mark.parametrize("labels", [["a", "b", "c"], ["same"] * 3])
+    def test_one_hot_inverse_keeps_a_missing_row_missing(self, labels: list[str]) -> None:
+        """A missing value cannot vote for a label, so it must not decode to the first one."""
+        data = pd.DataFrame({"letter": labels})
+        config = DomainConfigFactory.create({"letter": "nominal"})
+        transformed, processor = transform_data(data, config, "OneHotEncoder", "minmax")
+        transformed.iloc[0] = np.nan
+
+        recovered = inverse_transform_data(transformed, processor)
+
+        assert recovered["letter"].isna().tolist() == [True, False, False]
+
     @pytest.mark.parametrize("n_columns", [50, 100])
     def test_very_wide_datasets(self, n_columns: int) -> None:
         """Test preprocessing with very wide datasets (50+ columns)."""

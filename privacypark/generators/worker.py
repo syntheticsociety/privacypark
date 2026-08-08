@@ -60,7 +60,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     seed_random(params.seed, strict=params.strict)
 
     input_df = pd.read_parquet(params.input)
-    input_df = ensure_numpy_dtypes(input_df, encode_categorical=provider_config.encode_categorical)
+    input_df = ensure_numpy_dtypes(input_df)
     actor = actor_class(
         model_name,
         model_params=params.model_params,

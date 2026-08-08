@@ -37,6 +37,8 @@ class Mechanism:
         self.epsilon = epsilon
         self.delta = delta
         self.rho = 0 if delta == 0 else cdp_rho(epsilon, delta)
+        # PATCH: added comment only, to note that Mechanism.bounded is not used here
+        # AIM and MST use a Gaussian DP method without bounds.
         self.bounded = bounded
         self.prng = prng
 

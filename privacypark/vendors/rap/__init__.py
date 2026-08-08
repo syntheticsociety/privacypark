@@ -84,6 +84,11 @@ class RAPSoftmaxModel(RAPBase):
         eps0, rho = get_per_round_budget_zCDP(
             epsilon, delta, T * self.samples_per_round, alpha=self.alpha
         )
+        if eps0 <= 0:
+            # With nothing to spend per round, queries are picked at random and the noise is unbounded.
+            raise ValueError(
+                f"epsilon={epsilon}, delta={delta} leaves no per-round privacy budget; use 0 < delta < 1."
+            )
         algo = IterAlgoRAPSoftmax(
             self.generator,
             T,

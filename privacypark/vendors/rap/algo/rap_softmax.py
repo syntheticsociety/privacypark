@@ -60,10 +60,16 @@ class IterAlgoRAPSoftmaxBase(IterativeAlgorithmTorch):
 
         pbar = tqdm(range(self.T)) if self.verbose else range(self.T)
         for t in pbar:
+            # PATCH: Stop when every query has been measured. Otherwise, the selection step can fail and
+            # repeatedly measure the first query.
+            if len(self.past_query_idxs) >= len(scores):
+                break
             if self.verbose:
                 pbar.set_description("Max Error: {:.6}".format(scores.max().item()))
 
             for _ in range(self.samples_per_round):
+                if len(self.past_query_idxs) >= len(scores):  # PATCH: see above
+                    break
                 max_query_idx = self._sample(scores)
                 self._measure(true_answers[max_query_idx])
 

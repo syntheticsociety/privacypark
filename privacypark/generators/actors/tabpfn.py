@@ -35,7 +35,6 @@ class TabPFNModelProtocol(Protocol):
     nominal_encoder="OrdinalEncoder",
     continuous_encoder="minmax",
     num_gpus=0.5,
-    encode_categorical=True,
 )
 class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
     """Run TabPFN and tabpfn-extensions."""
