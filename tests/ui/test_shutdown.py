@@ -4,6 +4,8 @@ import asyncio
 import logging
 import threading
 
+from unittest.mock import Mock
+
 import pytest
 
 from textual.widgets import TabbedContent
@@ -100,7 +102,7 @@ async def test_callback_state_is_set_before_thread_starts(mocker) -> None:
 @pytest.mark.asyncio
 async def test_activity_captures_logs_and_prints() -> None:
     async def callback() -> None:
-        pass
+        await asyncio.sleep(60)  # the UI closes itself once the work is done, so keep it busy
 
     ui = TextualUI(callback, monitor=RuntimeMonitor())
 
@@ -121,3 +123,49 @@ async def test_activity_captures_logs_and_prints() -> None:
         activity = "\n".join(line.text for line in ui.activity_view.lines)
         assert "logged" in activity
         assert "printed" in activity
+
+    await ui.wait_for_callback()
+
+
+async def _no_work() -> None:
+    """A callback that finishes at once."""
+
+
+@pytest.mark.parametrize(("at_the_keyboard", "closes"), [(False, True), (True, False)])
+def test_unattended_run_closes_the_interface(mocker, at_the_keyboard: bool, closes: bool) -> None:
+    """With no terminal nobody can press 'q', so the finished run must not sit there waiting."""
+    mocker.patch("privacypark.ui.textual.sys.stdin", Mock(isatty=Mock(return_value=at_the_keyboard)))
+    ui = TextualUI(_no_work)
+    ui.running_loop = Mock(is_closed=Mock(return_value=False))
+
+    ui._exit_when_unattended()
+
+    assert ui.running_loop.call_soon_threadsafe.called is closes
+
+
+def test_headless_run_counts_as_unattended(mocker) -> None:
+    mocker.patch("privacypark.ui.textual.sys.stdin", Mock(isatty=Mock(return_value=False)))
+    mocker.patch.object(TextualUI, "is_headless", property(lambda self: True))
+
+    assert not TextualUI(_no_work)._is_interactive()
+
+
+@pytest.mark.asyncio
+async def test_waiting_for_the_callback_twice_is_harmless() -> None:
+    ui = TextualUI(_no_work)
+    ui.call_callback_once()
+
+    await ui.wait_for_callback()
+    await ui.wait_for_callback()
+
+    assert not ui.callback_thread.is_alive()
+
+
+def test_cleanup_cancels_tasks_left_running() -> None:
+    loop = asyncio.new_event_loop()
+    task = loop.create_task(asyncio.sleep(60))
+
+    TextualUI(_no_work)._cleanup_event_loop(loop)
+
+    assert task.cancelled()
+    assert loop.is_closed()

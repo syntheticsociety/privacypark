@@ -118,9 +118,7 @@ class TextualUI(App):
         loop.close()
 
     def _is_interactive(self) -> bool:
-        """Check whether someone is at the keyboard to read the final screen and quit. """
-        if self.is_headless:
-            return True
+        """Whether someone is at the keyboard to read the final screen and quit."""
         stream = sys.stdin
         try:
             return stream is not None and stream.isatty()
