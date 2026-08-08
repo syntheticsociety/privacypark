@@ -29,6 +29,8 @@ EDGE_CASE_DATASETS = [
 class AbstractActorTest(ABC):
     """Abstract base class for testing actors with edge-case datasets."""
 
+    required_model_params: dict[str, Any] = {}  # noqa: RUF012
+
     @property
     @abstractmethod
     def provider(self) -> str:
@@ -82,7 +84,7 @@ class AbstractActorTest(ABC):
 
     def test_invalid_model_raises_error(self) -> None:
         """Test that invalid model names raise appropriate errors."""
-        invalid_actor = self.create_actor("nonexistent_model")
+        invalid_actor = self.create_actor("nonexistent_model", self.required_model_params)
 
         with pytest.raises(ModelNotFoundError):
             invalid_actor.get_model_instance()

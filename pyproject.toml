@@ -30,12 +30,15 @@ platforms = [
 
 [tool.pixi.tasks]
 privacypark = {cmd = ["python", "-m", "privacypark"]}
-download-models = {depends-on = [{task = "download-tabpfn-models", environment = "env-tabpfn"}]}
+download-models = {depends-on = [{task = "download-tabpfn-models", environment = "env-tabpfn-cpu"}]}
 test-cpu = {depends-on = [{task = "pytest", environment = "env-tests"}]}
-# Only two environments that run on CPU, without CUDA:
 test-vendors = {depends-on = [
     {task = "pytest-file", environment = "env-tests-dpart", args = ["tests/vendors/test_dpart.py"]},
     {task = "pytest-file", environment = "env-tests-synthcity", args = ["tests/vendors/test_synthcity.py"]},
+    {task = "pytest-file", environment = "env-tests-ctabgan-cpu", args = ["tests/vendors/test_ctab.py"]},
+    {task = "pytest-file", environment = "env-tests-privatepgm-cpu", args = ["tests/vendors/test_privatepgm.py"]},
+    {task = "pytest-file", environment = "env-tests-tablediffusion-cpu", args = ["tests/vendors/test_tablediffusion.py"]},
+    {task = "pytest-file", environment = "env-tests-tabpfn-cpu", args = ["tests/vendors/test_tabpfn.py"]},
 ]}
 
 [tool.pixi.target.linux-64-cuda.tasks]
@@ -71,16 +74,25 @@ env-tests-gpu = {features = ["cuda", "tests", "gpu", "min-reqs", "py314"], solve
 env-dpart = {features = ["portable", "dpart", "min-reqs", "py310"], no-default-feature = true, solve-group = "dpart"}
 env-sdv = {features = ["portable", "sdv", "min-reqs", "py314"], no-default-feature = true}
 env-synthcity = {features = ["portable", "synthcity", "min-reqs", "py310"], no-default-feature = true, solve-group = "synthcity"}
-env-ctabgan = {features = ["cuda", "ctabgan", "min-reqs", "py310"], no-default-feature = true, solve-group = "ctabgan"}
-env-tabpfn = {features = ["cuda", "tabpfn", "min-reqs", "py310"], no-default-feature = true, solve-group = "tabpfn"}
-env-privatepgm = {features = ["privatepgm", "min-reqs", "py310"], no-default-feature = true, solve-group = "privatepgm"}
-env-tablediffusion = {features = ["tablediffusion", "min-reqs", "py310"], no-default-feature = true, solve-group = "tablediffusion"}
+env-ctabgan = {features = ["cuda", "ctabgan", "ctabgan-gpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "ctabgan"}
+env-tabpfn = {features = ["cuda", "gpu", "tabpfn", "min-reqs", "py310"], no-default-feature = true, solve-group = "tabpfn"}
+env-privatepgm = {features = ["cuda", "privatepgm", "privatepgm-gpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "privatepgm"}
+env-tablediffusion = {features = ["cuda", "tablediffusion", "tablediffusion-gpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "tablediffusion"}
 env-tests-dpart = {features = ["portable", "dpart", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "dpart"}
 env-tests-synthcity = {features = ["portable", "synthcity", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "synthcity"}
-env-tests-ctabgan = {features = ["cuda", "ctabgan", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "ctabgan"}
-env-tests-privatepgm = {features = ["privatepgm", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "privatepgm"}
-env-tests-tablediffusion = {features = ["tablediffusion", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "tablediffusion"}
-env-tests-tabpfn = {features = ["cuda", "tabpfn", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "tabpfn"}
+env-tests-ctabgan = {features = ["cuda", "ctabgan", "ctabgan-gpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "ctabgan"}
+env-tests-privatepgm = {features = ["cuda", "privatepgm", "privatepgm-gpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "privatepgm"}
+env-tests-tablediffusion = {features = ["cuda", "tablediffusion", "tablediffusion-gpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "tablediffusion"}
+env-tests-tabpfn = {features = ["cuda", "gpu", "tabpfn", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "tabpfn"}
+# CUDA-free versions of the four GPU environments
+env-ctabgan-cpu = {features = ["portable", "ctabgan", "ctabgan-cpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "ctabgan-cpu"}
+env-tabpfn-cpu = {features = ["portable", "cpu", "tabpfn", "min-reqs", "py310"], no-default-feature = true, solve-group = "tabpfn-cpu"}
+env-privatepgm-cpu = {features = ["portable", "privatepgm", "privatepgm-cpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "privatepgm-cpu"}
+env-tablediffusion-cpu = {features = ["portable", "tablediffusion", "tablediffusion-cpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "tablediffusion-cpu"}
+env-tests-ctabgan-cpu = {features = ["portable", "ctabgan", "ctabgan-cpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "ctabgan-cpu"}
+env-tests-tabpfn-cpu = {features = ["portable", "cpu", "tabpfn", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "tabpfn-cpu"}
+env-tests-privatepgm-cpu = {features = ["portable", "privatepgm", "privatepgm-cpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "privatepgm-cpu"}
+env-tests-tablediffusion-cpu = {features = ["portable", "tablediffusion", "tablediffusion-cpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "tablediffusion-cpu"}
 
 [tool.pixi.feature.py314.dependencies]
 python = "3.14.*"
@@ -117,18 +129,23 @@ pytest-asyncio = "*"
 pytest = {cmd= ["python", "-m", "pytest"]}
 pytest-file = {cmd = "python -m pytest {{ file }}", args = ["file"]}
 
-[tool.pixi.feature.ctabgan]
-channels = [{channel = "nvidia", priority = 1}, {channel = "pytorch", priority = -1}]
 [tool.pixi.feature.ctabgan.dependencies]
-cuda-version = "12.1.*"
-pytorch-cuda = {version = "12.1.*", channel="pytorch"}
-pytorch = {version = "==2.1.0", channel="pytorch"}
 numpy = ">=1.26.1,<2.0"
 pandas = "*"
 scikit-learn = "*"
 scipy = "*"
 tqdm = "*"
 fastparquet = "*"
+
+[tool.pixi.feature.ctabgan-gpu]
+channels = [{channel = "nvidia", priority = 1}, {channel = "pytorch", priority = -1}]
+[tool.pixi.feature.ctabgan-gpu.dependencies]
+cuda-version = "12.1.*"
+pytorch-cuda = {version = "12.1.*", channel="pytorch"}
+pytorch = {version = "==2.1.0", channel="pytorch"}
+
+[tool.pixi.feature.ctabgan-cpu.dependencies]
+pytorch-cpu = "==2.1.0"
 
 [tool.pixi.feature.dpart.dependencies]
 numpy = "==1.22.3"
@@ -158,7 +175,6 @@ synthcity-test-pykeops = {cmd= ["python", "-c", "import pykeops; pykeops.test_nu
 
 [tool.pixi.feature.tabpfn.dependencies]
 pytorch = ">=2.1,<3"
-pytorch-gpu = ">=2.1,<3"
 tabpfn  = ">=6.0,<7"
 tabpfn-extensions = "*"
 fastparquet = "*"
@@ -166,36 +182,42 @@ fastparquet = "*"
 [tool.pixi.feature.tabpfn.tasks]
 download-tabpfn-models = "python scripts/download_tabpfn_models.py"
 
-[tool.pixi.feature.privatepgm]
-# HACK: the ARM entry allows pixi to inspect the git package,
-# so we can update the lock file on ARM systems without CUDA
-platforms = ["linux-aarch64", "linux-64-cuda"]
-[tool.pixi.feature.privatepgm.target.linux-64-cuda.dependencies]
+[tool.pixi.feature.privatepgm.dependencies]
 numpy = ">=2.1.0,<2.2"  # required by TensorFlow
 scipy = "*"
 pandas = "*"
 tqdm = "*"
 joblib = "*"
 scikit-learn = ">=1.6.1,<2"
-[tool.pixi.feature.privatepgm.target.linux-64-cuda.pypi-dependencies]
-jax = {version = "==0.6.2", extras = ["cuda12"] }
+[tool.pixi.feature.privatepgm.pypi-dependencies]
 tensorflow = ">=2.19,<2.20"
 mbi = {git = "https://github.com/ryan112358/mbi.git", rev = "97d9bf16449bfcaee1f9f558833e76056894e4e5"}
 fastparquet = "*"
 
-[tool.pixi.feature.tablediffusion]
+[tool.pixi.feature.privatepgm-gpu.pypi-dependencies]
+jax = {version = "==0.6.2", extras = ["cuda12"] }
+
+[tool.pixi.feature.privatepgm-cpu.pypi-dependencies]
+jax = "==0.6.2"
+
+[tool.pixi.feature.tablediffusion.dependencies]
+pandas = "<2"  # Required by fastparquet
+fastparquet = "*"
+[tool.pixi.feature.tablediffusion.pypi-dependencies]
+TableDiffusion = {git = "https://github.com/gianlucatruda/TableDiffusion.git", rev = "7c215635448a17944000cac8bd7ab9ba1b0cbb7f"}
+
+[tool.pixi.feature.tablediffusion-gpu]
 channels = [{channel = "nvidia", priority = 1}, {channel = "pytorch", priority = -1}]
-# HACK: the ARM entry allows pixi to inspect the git package,
-# so we can update the lock file on ARM systems without CUDA
-platforms = ["linux-aarch64", "linux-64-cuda"]
-[tool.pixi.feature.tablediffusion.target.linux-64-cuda.dependencies]
+[tool.pixi.feature.tablediffusion-gpu.dependencies]
 pytorch = {version = ">=1.13.0,<2.0", channel="pytorch"}
 pytorch-cuda = {version = ">=11.7,<11.8", channel="pytorch"}
 mkl = "2024.0.*"
-pandas = "<2"  # Required by fastparquet
-fastparquet = "*"
-[tool.pixi.feature.tablediffusion.target.linux-64-cuda.pypi-dependencies]
-TableDiffusion = {git = "https://github.com/gianlucatruda/TableDiffusion.git"}
+
+[tool.pixi.feature.tablediffusion-cpu]
+# linux-64 only: pyemd, which TableDiffusion requires, has no aarch64 wheel and a broken sdist
+platforms = ["linux-64"]
+[tool.pixi.feature.tablediffusion-cpu.dependencies]
+pytorch-cpu = ">=1.13.0,<2.0"
 
 [tool.black]
 line-length = 120

@@ -43,7 +43,7 @@ def test_dp_parameters_are_forwarded(
     model = actor.fit_model(sample_dataframe)
 
     assert model.init_kwargs == model_params
-    assert model.fit_kwargs == fit_params
+    assert {key: model.fit_kwargs[key] for key in fit_params} == fit_params
 
 
 def test_ctabgan_fits(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
@@ -68,6 +68,42 @@ def test_privatepgm_models_store_privacy_parameters(model_name: str) -> None:
     model = actor.get_model_instance()
 
     assert (model.epsilon, model.delta) == (2.0, 3e-6)
+
+
+BAD_BUDGETS = [
+    ({"epsilon": 0.0, "delta": 1e-6}, "epsilon"),
+    ({"epsilon": -1.0, "delta": 1e-6}, "epsilon"),
+    ({"epsilon": 1.0, "delta": 1.0}, "delta"),
+    ({"epsilon": 1.0, "delta": 0.0}, "delta"),
+]
+
+
+@pytest.mark.parametrize(("budget", "offender"), BAD_BUDGETS)
+def test_privatepgm_rejects_impossible_privacy_budgets(budget: dict, offender: str) -> None:
+    actor = actor_class("privatepgm")("aim", model_params=budget)
+
+    with pytest.raises(ValueError, match=offender):
+        actor.get_model_instance()
+
+
+@pytest.mark.parametrize(("budget", "offender"), BAD_BUDGETS)
+def test_rap_rejects_impossible_privacy_budgets(
+    budget: dict, offender: str, sample_dataframe: pd.DataFrame, mocker: Mock
+) -> None:
+    actor = actor_class("rap")("rapsoftmax", fit_params=budget)
+    mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
+
+    with pytest.raises(ValueError, match=offender):
+        actor.fit_model(sample_dataframe)
+
+
+@pytest.mark.parametrize(
+    ("provider", "section"),
+    [("privatepgm", {"model_params": {"epsilon": 1.0, "epslion": 1e-6}}), ("rap", {"fit_params": {"epslion": 1.0}})],
+)
+def test_misspelled_privacy_parameters_fail_before_a_worker_starts(provider: str, section: dict) -> None:
+    with pytest.raises(UnknownParameterError, match="epslion"):
+        actor_class(provider)("mock_model", **section)
 
 
 def test_rapsoftmax_uses_privacy_parameters(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
@@ -162,11 +198,12 @@ def test_sdv_actor_sets_column_types_without_guessing(mocker: Mock) -> None:
 
 
 BUILD_DEFAULTS = {"tablediffusion": {"epoch_target": 100, "mlflow_logging": False}}
+MODEL_PARAMS = {"privatepgm": {"epsilon": 1.0, "delta": 1e-9}}
 
 
 @pytest.mark.parametrize("provider", PROVIDERS)
 def test_actor_get_model_instance(provider: str, mocker: Mock) -> None:
-    model_params = {"extra_model": "val"}
+    model_params = MODEL_PARAMS.get(provider, {"extra_model": "val"})
     actor = actor_class(provider)("mock_model", model_params=model_params)
     mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
     if provider == "sdv":

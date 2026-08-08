@@ -7,7 +7,8 @@ from typing import Any, Protocol
 
 import pandas as pd
 
-from privacypark.generators.actors.base import AbstractActor
+from privacypark.generators.actors.base import AbstractActor, validate_privacy_budget
+from privacypark.generators.devices import torch_device
 from privacypark.generators.registry import register_provider
 
 
@@ -23,7 +24,6 @@ class RAPModelProtocol(Protocol):
     nominal_encoder="OrdinalEncoder",
     continuous_encoder="kbin",
     num_gpus=1.0,
-    gpu_optional=False,
 )
 class RAPActor(AbstractActor[RAPModelProtocol]):
     """Run RAP models."""
@@ -36,6 +36,23 @@ class RAPActor(AbstractActor[RAPModelProtocol]):
 
     def seed_model(self, model: RAPModelProtocol, seed: int) -> None:
         model.seed = seed
+
+    def fit(
+        self,
+        model: RAPModelProtocol,
+        data: pd.DataFrame,
+        *,
+        epsilon: float | None = None,
+        delta: float | None = None,
+        T: int | None = None,
+        domain: str | Mapping[str, int] | None = None,
+        device: str | None = None,
+    ) -> None:
+        if epsilon is not None:
+            validate_privacy_budget(epsilon, delta)
+        # model.fit() defaults to "cuda", which is not available on a CPU-only machine
+        params = {"epsilon": epsilon, "delta": delta, "T": T, "domain": domain, "device": device or torch_device()}
+        model.fit(data, **{name: value for name, value in params.items() if value is not None})
 
     def generate(self, model: RAPModelProtocol, count: int, **gen_params: Any) -> pd.DataFrame:
         return model.generate(count, **gen_params)

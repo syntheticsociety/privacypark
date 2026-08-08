@@ -8,18 +8,19 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from privacypark.generators.actors.base import AbstractActor, ModelProtocol
+from privacypark.generators.actors.base import AbstractActor, ModelProtocol, validate_privacy_budget
 from privacypark.generators.registry import register_provider
 
 
 @register_provider(
     "privatepgm",
     pixi_env="env-privatepgm",
-    env_vars={"JAX_PLATFORMS": "gpu"},
+    cpu_pixi_env="env-privatepgm-cpu",
+    # Prefer CUDA, but let JAX fall back to CPU instead of failing at import when there is no GPU
+    env_vars={"JAX_PLATFORMS": "cuda,cpu"},
     nominal_encoder="OrdinalEncoder",
     continuous_encoder="kbin",
     num_gpus=0.1,
-    gpu_optional=False,
 )
 class PrivatePGMActor(AbstractActor[ModelProtocol]):
     """Run Private-PGM models."""
@@ -29,6 +30,11 @@ class PrivatePGMActor(AbstractActor[ModelProtocol]):
         from privacypark.vendors.privatepgm import AIMModel, MSTModel
 
         return {"aim": AIMModel, "mst": MSTModel}
+
+    def build_model(self, data: pd.DataFrame, *, epsilon: float, delta: float = 1e-9) -> ModelProtocol:
+        # AIM and MST turn this budget into rho the moment fit() starts
+        validate_privacy_budget(epsilon, delta)
+        return super().build_model(data, epsilon=epsilon, delta=delta)
 
     def prepare_data(self, data: pd.DataFrame) -> pd.DataFrame:
         """Ensure the data has integer dtype for mbi.

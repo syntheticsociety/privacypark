@@ -3,6 +3,7 @@
 import asyncio
 import logging
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -147,16 +148,18 @@ async def test_resource_configuration_error_marks_queued_process_failed(tmp_path
         output_path=tmp_path / "out",
         resource_pool=pool,
     )
+    # Ask for more CPU slots than the pool owns, which the pool refuses before it starts anything
+    runner.provider_config = replace(runner.provider_config, num_cpus=2)
     mocker.patch.object(pd.DataFrame, "to_parquet")
 
-    with pytest.raises(RuntimeError, match="machine has none"):
+    with pytest.raises(RuntimeError, match="only 1 are available"):
         await runner.run_generator_process(pd.DataFrame({"x": [1]}))
 
     (record,) = monitor.snapshot().processes
     assert record.status == "failed"
     assert record.finished_at is not None
     assert record.error is not None
-    assert "machine has none" in record.error
+    assert "only 1 are available" in record.error
 
 
 def test_generator_flow_auto_detects_gpus_when_setting_is_omitted(tmp_path: Path, monkeypatch, mocker) -> None:

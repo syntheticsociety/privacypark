@@ -5,6 +5,7 @@ import sys
 
 import pytest
 
+from privacypark.datatypes.workflow import Generator
 from privacypark.generators.registry import GeneratorRegistry
 
 
@@ -77,8 +78,38 @@ def test_privatepgm_config() -> None:
     """PrivatePGM provider has both pixi env and env_vars."""
     config = GeneratorRegistry.provider_config("privatepgm")
     assert config.pixi_env == "env-privatepgm"
-    assert config.env_vars["JAX_PLATFORMS"] == "gpu"
+    # JAX must fall back to CPU rather than fail when no GPU is visible
+    assert config.env_vars["JAX_PLATFORMS"] == "cuda,cpu"
     assert config.num_gpus == 0.1
+
+
+@pytest.mark.parametrize(
+    ("provider", "gpu_env", "cpu_env"),
+    [
+        ("ctabgan", "env-ctabgan", "env-ctabgan-cpu"),
+        ("privatepgm", "env-privatepgm", "env-privatepgm-cpu"),
+        ("tablediffusion", "env-tablediffusion", "env-tablediffusion-cpu"),
+        ("tabpfn", "env-tabpfn", "env-tabpfn-cpu"),
+    ],
+)
+def test_cuda_providers_declare_a_cpu_environment(provider: str, gpu_env: str, cpu_env: str) -> None:
+    config = GeneratorRegistry.provider_config(provider)
+    assert config.env_for(has_gpus=True) == gpu_env
+    assert config.env_for(has_gpus=False) == cpu_env
+
+
+@pytest.mark.parametrize("provider", ["builtin", "dpart", "rap", "sdv", "synthcity"])
+def test_providers_without_a_cpu_variant_keep_one_environment(provider: str) -> None:
+    config = GeneratorRegistry.provider_config(provider)
+    assert config.cpu_pixi_env is None
+    assert config.env_for(has_gpus=False) == config.pixi_env
+
+
+def test_iter_pixi_envs_follows_the_available_hardware() -> None:
+    generators = [Generator(model="tabpfn:tabpfn", name="a"), Generator(model="sdv:TVAESynthesizer", name="b")]
+
+    assert GeneratorRegistry.iter_pixi_envs(generators, has_gpus=True) == ["env-sdv", "env-tabpfn"]
+    assert GeneratorRegistry.iter_pixi_envs(generators, has_gpus=False) == ["env-sdv", "env-tabpfn-cpu"]
 
 
 def test_rap_config() -> None:

@@ -16,7 +16,7 @@ class TestRAPActor(AbstractActorTest):
     @pytest.fixture(
         params=[
             ("rap", {}, {"T": 2}),
-            ("rapsoftmax", {}, {"epsilon": 0.0, "T": 2}),
+            ("rapsoftmax", {}, {"epsilon": 0.1, "T": 2}),
             ("rapsoftmax", {}, {"epsilon": 1000.0, "T": 2}),
         ]
     )

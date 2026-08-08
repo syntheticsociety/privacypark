@@ -24,14 +24,20 @@ class ProviderConfig:
 
     actor: type[AbstractActor[Any]]
     pixi_env: str | None = None
+    cpu_pixi_env: str | None = None
     env_vars: dict[str, str] = field(default_factory=dict)
     nominal_encoder: NominalEncoderType = "OrdinalEncoder"
     continuous_encoder: ContinuousEncoderType = "minmax"
     num_cpus: float | Callable[[str], float] = 1.0
     num_gpus: float | Callable[[str], float] = 0.0
-    gpu_optional: bool = True
     encode_categorical: bool = False
     needs_bounds: bool = False
+
+    def env_for(self, *, has_gpus: bool) -> str | None:
+        """Return the pixi environment to run this provider in on this machine."""
+        if not has_gpus and self.cpu_pixi_env is not None:
+            return self.cpu_pixi_env
+        return self.pixi_env
 
 
 class GeneratorRegistry:
@@ -93,8 +99,9 @@ class GeneratorRegistry:
         return cls.resolve_provider(generator.model)
 
     @classmethod
-    def iter_pixi_envs(cls, generators: Iterable[Generator]) -> list[str]:
-        envs = {cls.resolve_config(g)[0].pixi_env for g in generators}
+    def iter_pixi_envs(cls, generators: Iterable[Generator], *, has_gpus: bool) -> list[str]:
+        """Return the environments these generators will actually run in on this machine."""
+        envs = {cls.resolve_config(g)[0].env_for(has_gpus=has_gpus) for g in generators}
         return sorted(env for env in envs if env)
 
 

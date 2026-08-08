@@ -22,6 +22,13 @@ def test_pool_keeps_original_visible_device_names(monkeypatch) -> None:
     assert pool.cuda_visible_device(1) == "5"
 
 
+def test_pool_reports_whether_it_has_gpus(monkeypatch) -> None:
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1")
+
+    assert ResourcePool(num_gpus=2).has_gpus
+    assert not ResourcePool(num_gpus=0).has_gpus
+
+
 def test_pool_rejects_more_gpus_than_visible_devices(monkeypatch) -> None:
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "4,5")
 

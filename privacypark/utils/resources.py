@@ -112,6 +112,11 @@ class ResourcePool:
         self.monitor.set_resource_source(self.snapshot)
         log.info("Resources: %d GPU(s), %d CPU slot(s)", len(self._gpus), self._cpu_count)
 
+    @property
+    def has_gpus(self) -> bool:
+        """Whether any GPU is available to hand out."""
+        return bool(self._gpus)
+
     def cuda_visible_device(self, gpu_id: int) -> str:
         return self._visible_devices[gpu_id]
 
@@ -206,7 +211,6 @@ class ResourcePool:
         num_cpus: float = 1.0,
         timeout: float | None = None,
         run_id: str | None = None,
-        gpu_optional: bool = True,
     ) -> AsyncIterator[int | None]:
         """Yield the assigned GPU number, or ``None`` for CPU-only jobs."""
         gpu_count = float(num_gpus)
@@ -217,10 +221,6 @@ class ResourcePool:
         request_id = run_id or f"unnamed-{self._unnamed_count}"
 
         if requests_gpu and not self._gpus:
-            if not gpu_optional:
-                raise RuntimeError(
-                    f"Generator requires {num_gpus} GPU(s) but the machine has none. Set 'num_gpus' in workflow settings."
-                )
             if not self._warned_no_gpus:
                 self._warned_no_gpus = True
                 log.warning(
