@@ -11,10 +11,52 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6.0.2
+        uses: actions/checkout@v7.0.1
 
       - name: Setup environments
         uses: ./.github/actions/setup
 
       - name: Run tests
         run: pixi run test-cpu
+
+  test-vendors:
+    name: Run ${{ matrix.provider }} Tests
+    runs-on: ubuntu-latest
+    # GitHub runners have no GPU, so every environment here is a CUDA-free one.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - provider: dpart
+            environment: env-tests-dpart
+            file: tests/vendors/test_dpart.py
+          - provider: synthcity
+            environment: env-tests-synthcity
+            file: tests/vendors/test_synthcity.py
+          - provider: ctabgan
+            environment: env-tests-ctabgan-cpu
+            file: tests/vendors/test_ctab.py
+          - provider: privatepgm
+            environment: env-tests-privatepgm-cpu
+            file: tests/vendors/test_privatepgm.py
+          - provider: tablediffusion
+            environment: env-tests-tablediffusion-cpu
+            file: tests/vendors/test_tablediffusion.py
+          - provider: tabpfn
+            environment: env-tests-tabpfn-cpu
+            file: tests/vendors/test_tabpfn.py
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup pixi
+        uses: prefix-dev/setup-pixi@v0.10.1
+        with:
+          pixi-version: v0.75.0
+          cache: true
+          frozen: true
+          environments: ${{ matrix.environment }}
+
+      - name: Run ${{ matrix.provider }} tests
+        run: pixi run -e ${{ matrix.environment }} pytest-file ${{ matrix.file }}

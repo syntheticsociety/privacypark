@@ -166,7 +166,7 @@ class SingleRunGenerator:
         params_path: Path,
     ) -> list[str]:
         return [
-            *pixi_command(self.provider_config.pixi_env),
+            *pixi_command(self.provider_config.env_for(has_gpus=self.resource_pool.has_gpus)),
             "-m",
             "privacypark.generators.worker",
             str(params_path),
@@ -309,7 +309,6 @@ class SingleRunGenerator:
                     num_gpus=gpu_count,
                     num_cpus=cpu_count,
                     run_id=run_id,
-                    gpu_optional=self.provider_config.gpu_optional,
                 ) as gpu_id:
                     if gpu_id is not None:
                         env["CUDA_VISIBLE_DEVICES"] = self.resource_pool.cuda_visible_device(gpu_id)
@@ -432,7 +431,9 @@ class GeneratorFlow(AbstractModule):
         await self._collect_futures_with_progress(futures, generator_config.name)
 
     async def run(self) -> None:
-        validate_pixi_envs(GeneratorRegistry.iter_pixi_envs(self.cfg.generators.values()))
+        validate_pixi_envs(
+            GeneratorRegistry.iter_pixi_envs(self.cfg.generators.values(), has_gpus=self.resource_pool.has_gpus)
+        )
         tasks = [
             self.run_each(evolve(generator, name=generator_name))
             for generator_name, generator in self.cfg.generators.items()

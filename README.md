@@ -42,6 +42,9 @@ pixi install --frozen
 > - env-tablediffusion: For TableDiffusion models (CUDA)
 > - env-tabpfn: For TabPFN models (CUDA)
 >
+> Each CUDA environment has a `-cpu` version (`env-ctabgan-cpu`, `env-privatepgm-cpu`, `env-tablediffusion-cpu`,
+> `env-tabpfn-cpu`) with CPU-only PyTorch or JAX. privacypark selects the best version automatically depending on GPU availability.
+>
 > To install a specific environment ahead of time, run `pixi install --frozen -e <environment>`.
 
 ## Usage
@@ -280,7 +283,7 @@ Before submitting, please ensure that tests are running, and add new tests to ca
 
 ```bash
 pixi run test-cpu
-pixi run test-vendors  # runs only dpart and synthcity tests on CPU
+pixi run test-vendors  # run generator tests (slow) on CPU
 ```
 
 ## License

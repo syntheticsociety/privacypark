@@ -4,16 +4,6 @@ import numpy as np
 import pandas as pd
 
 
-def reset_jax_to_cpu():
-    import os
-    os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
-    os.environ["XLA_PLATFORM_NAME"] = "cpu"
-    os.environ["JAX_PLATFORMS"] = "cpu"
-
-    import jax
-    jax.config.update("jax_platform_name", "cpu")
-
-
 def _validate_codes(data: pd.DataFrame) -> None:
     """Check that every value is a finite, non-negative integer code."""
     for col in data.columns:
@@ -31,14 +21,11 @@ def _validate_codes(data: pd.DataFrame) -> None:
 
 
 class MSTModel:
-    def __init__(self, epsilon, delta=1e-9, force_cpu: bool = False):
+    def __init__(self, epsilon, delta=1e-9):
         self.epsilon = epsilon
         self.delta = delta
         self.model = None
         self.undo_compress_fn = None
-
-        if force_cpu:
-            reset_jax_to_cpu()
 
     def fit(self, data: pd.DataFrame):
         from mbi import Dataset, Domain, estimation  # noqa: I001
@@ -67,12 +54,9 @@ class MSTModel:
 
 
 class AIMModel:
-    def __init__(self, epsilon, delta=1e-9, force_cpu: bool = False):
+    def __init__(self, epsilon, delta=1e-9):
         self.epsilon = epsilon
         self.delta = delta
-
-        if force_cpu:
-            reset_jax_to_cpu()
 
     def fit(
         self,
@@ -90,7 +74,16 @@ class AIMModel:
         data = Dataset(data, domain)
 
         workload = list(itertools.combinations(data.domain, kways))
-        workload = [cl for cl in workload if data.domain.size(cl) <= max_cells]
+        sizes = {cl: data.domain.size(cl) for cl in workload}
+        workload = [cl for cl in workload if sizes[cl] <= max_cells]
+        # PATCH: without this, AIM fails much later and blames the privacy budget for a domain that is just too wide
+        if not workload:
+            over = sorted(sizes.values())
+            why = f"they need {over[0]}-{over[-1]} cells" if over else f"the data has only {len(data.domain)} columns"
+            raise ValueError(
+                f"No {kways}-way marginal fits within max_cells={max_cells}: {why}. "
+                "Raise max_cells, use fewer categories per column, or lower kways."
+            )
         workload = [(cl, 1.0) for cl in workload]
 
         aim = AIM(self.epsilon, self.delta, max_model_size=max_model_size, max_iters=max_iters)

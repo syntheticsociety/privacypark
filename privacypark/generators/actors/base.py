@@ -44,6 +44,14 @@ def bind_params(hook: Callable[..., Any], params: Mapping[str, Any] | None, sect
     return params
 
 
+def validate_privacy_budget(epsilon: float, delta: float | None = None) -> None:
+    """Reject budgets that the accountants would turn into a crash or into pure noise."""
+    if epsilon is None or epsilon <= 0:
+        raise ValueError(f"epsilon must be greater than 0, got {epsilon!r}.")
+    if delta is not None and not 0 < delta < 1:
+        raise ValueError(f"delta must be between 0 and 1, got {delta!r}.")
+
+
 class AbstractActor(Generic[ModelT]):
     """Base class for synthetic data generators.
 

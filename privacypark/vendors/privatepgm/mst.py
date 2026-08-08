@@ -55,10 +55,8 @@ def compress_domain(data, measurements):
             new_measurements.append(M)
         else:  # need to re-express measurement over the new domain
             y2 = np.append(y[sup], y[~sup].sum())
-            I2 = np.ones(y2.size)
-            I2[-1] = 1.0 / np.sqrt(y.size - y2.size + 1.0)
-            y2[-1] /= np.sqrt(y.size - y2.size + 1.0)
-            # Use default query mechanism instead of custom query to avoid JAX/mbi compatibility issues
+            # PATCH: upstream shrinks this merged bin and undoes it in a query our mbi rejects, so we skip both.
+            # The bin is now trusted slightly too much, rather than fitted far too small.
             new_measurements.append(LinearMeasurement(y2, M.clique, M.stddev))
     undo_compress_fn = lambda data: reverse_data(data, supports)
     return transform_data(data, supports), new_measurements, undo_compress_fn

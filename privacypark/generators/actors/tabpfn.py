@@ -13,6 +13,7 @@ from filelock import FileLock
 
 from privacypark.generators.actors.base import AbstractActor
 from privacypark.generators.columns import identify_categorical, identify_continuous
+from privacypark.generators.devices import torch_device
 from privacypark.generators.registry import register_provider
 
 
@@ -30,6 +31,7 @@ class TabPFNModelProtocol(Protocol):
 @register_provider(
     "tabpfn",
     pixi_env="env-tabpfn",
+    cpu_pixi_env="env-tabpfn-cpu",
     nominal_encoder="OrdinalEncoder",
     continuous_encoder="minmax",
     num_gpus=0.5,
@@ -76,11 +78,9 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
     def build_model(self, data: pd.DataFrame) -> TabPFNModelProtocol:  # noqa: ARG002 - declares no model_params
         self.download_models()
 
-        import torch
-
         from tabpfn import TabPFNClassifier, TabPFNRegressor
 
-        device = "cuda" if torch.cuda.is_available() else "cpu"
+        device = torch_device()
         self._log_info(f"Instantiating TabPFN with torch using {device}")
 
         clf = TabPFNClassifier(device=device, ignore_pretraining_limits=False)

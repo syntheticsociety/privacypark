@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from privacypark.generators.actors.base import AbstractActor
+from privacypark.generators.devices import cuda_available
 from privacypark.generators.registry import register_provider
 
 
@@ -27,6 +28,7 @@ class TableDiffusionModelProtocol(Protocol):
 @register_provider(
     "tablediffusion",
     pixi_env="env-tablediffusion",
+    cpu_pixi_env="env-tablediffusion-cpu",
     nominal_encoder="OneHotEncoder",
     continuous_encoder="minmax",
     num_gpus=1.0,
@@ -80,6 +82,8 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
         # Keep epoch and epsilon for the later fitting step
         self._epoch_target = epoch_target
         self._epsilon_target = model_params.get("epsilon_target", _EPSILON_UNSET)
+        if "cuda" in inspect.signature(self._get_model_cls(self._model_name)).parameters:
+            model_params.setdefault("cuda", cuda_available())
         return super().build_model(data, epoch_target=epoch_target, mlflow_logging=mlflow_logging, **model_params)
 
     def fit(self, model: TableDiffusionModelProtocol, data: pd.DataFrame, *, verbose: bool = True) -> None:

@@ -20,6 +20,7 @@ class CTABGANModelProtocol(Protocol):
 @register_provider(
     "ctabgan",
     pixi_env="env-ctabgan",
+    cpu_pixi_env="env-ctabgan-cpu",
     nominal_encoder="OrdinalEncoder",
     continuous_encoder="minmax",
     num_gpus=1.0,
