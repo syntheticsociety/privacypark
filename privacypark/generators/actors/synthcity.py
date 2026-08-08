@@ -6,6 +6,7 @@ from typing import Any, Protocol
 
 import pandas as pd
 
+from privacypark.core.exceptions import ModelNotFoundError
 from privacypark.generators.actors.base import AbstractActor
 from privacypark.generators.registry import register_provider
 
@@ -47,7 +48,10 @@ class SynthCityActor(AbstractActor[SynthCityModelProtocol]):
     def _get_model_cls(self, model_name: str) -> type[SynthCityModelProtocol]:
         from synthcity.plugins import Plugins
 
-        return Plugins().get_type(model_name)
+        try:
+            return Plugins().get_type(model_name)
+        except ValueError as exc:
+            raise ModelNotFoundError(model_name) from exc
 
     def build_model(self, data: pd.DataFrame, **plugin_params: Any) -> SynthCityModelProtocol:
         if self._model_name == "pategan" and plugin_params.get("delta") is not None:

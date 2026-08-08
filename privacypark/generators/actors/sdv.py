@@ -6,6 +6,7 @@ from typing import Any
 
 import pandas as pd
 
+from privacypark.core.exceptions import ModelNotFoundError
 from privacypark.generators.actors.base import AbstractActor, ModelProtocol
 from privacypark.generators.registry import register_provider
 
@@ -23,7 +24,10 @@ class SDVActor(AbstractActor[ModelProtocol]):
     def _get_model_cls(self, model_name: str) -> type[ModelProtocol]:
         import sdv.single_table
 
-        return getattr(sdv.single_table, model_name)
+        try:
+            return getattr(sdv.single_table, model_name)
+        except AttributeError as exc:
+            raise ModelNotFoundError(model_name) from exc
 
     def generate_metadata(self, data: pd.DataFrame) -> Any:
         from sdv.metadata import Metadata
