@@ -399,6 +399,33 @@ class TestDataTransformation:
         recovered = inverse_transform_data(transformed, processor)
         pd.testing.assert_frame_equal(recovered, data)
 
+    @pytest.mark.parametrize(
+        ("label", "values"),
+        [
+            ("subnormal", [-4.94065645841247e-324, 0.0]),
+            ("adjacent doubles", [1.0, 1.0000000000000002]),
+        ],
+    )
+    def test_kbin_range_too_narrow_to_bin_round_trips(self, label: str, values: list[float]) -> None:
+        """Some very narrow ranges can trip linspace, and they should not be split into multiple bins."""
+        data = pd.DataFrame({label: values})
+        config = DomainConfigFactory.create({label: "continuous"})
+
+        transformed, processor = transform_data(data, config, "passthrough", "kbin")
+        reencoded = processor.transform(inverse_transform_data(transformed, processor))
+
+        assert transformed.to_numpy().ravel().tolist() == [0.0, 0.0]
+        pd.testing.assert_frame_equal(reencoded, transformed, check_dtype=False)
+
+    def test_kbin_keeps_every_bin_when_the_range_can_be_split(self) -> None:
+        """When the range is not narrow, the bins should be split into the expected number of bins."""
+        data = pd.DataFrame({"narrow": [1.0, 1.0 + 1e-13]})
+        config = DomainConfigFactory.create({"narrow": "continuous"})
+
+        _, processor = transform_data(data, config, "passthrough", "kbin")
+
+        assert processor.named_transformers_["kbin"].n_bins_.tolist() == [32]
+
     def test_ordinal_bounds_span_category_codes(self) -> None:
         data = pd.DataFrame({"cat": ["a", "b", "c"]})
         config = DomainConfigFactory.create({"cat": "nominal"})

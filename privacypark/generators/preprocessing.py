@@ -54,6 +54,13 @@ class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
             # Filling a gap with the smallest value therefore does not change them.
             X = self._fill_nan(X, mask, np.nanmin(values, axis=0))
         fitted = super().fit(X, y, **fit_params)
+        # When a column's values are so close together for dividing them into evenly spaced bins,
+        # scikit-learn still returns 33 edges with repeats. In that case, we use only one single bin.
+        for index, edges in enumerate(self.bin_edges_):
+            distinct = np.unique(edges)
+            if distinct.size < edges.size:
+                self.bin_edges_[index] = distinct if distinct.size > 1 else np.array([-np.inf, np.inf])
+                self.n_bins_[index] = max(distinct.size - 1, 1)
         self.constant_values_ = {
             index: values[~mask[:, index], index][0]
             for index, bin_count in enumerate(self.n_bins_)
