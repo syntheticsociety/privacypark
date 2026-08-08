@@ -120,6 +120,43 @@ class TestCheckpointManager:
         with pytest.raises(ValueError, match="Unsupported checkpoint extension"):
             CheckpointManager.load(file_path)
 
+    @pytest.mark.parametrize("extension", ["csv", "parquet"])
+    def test_interrupted_save_leaves_no_checkpoint(self, tmp_path: Path, extension: str) -> None:
+
+        class FailsToWrite(pd.DataFrame):
+            def to_csv(self, *args: Any, **kwargs: Any) -> None:
+                raise RuntimeError("no space left on device")
+
+            def to_parquet(self, *args: Any, **kwargs: Any) -> None:
+                raise RuntimeError("no space left on device")
+
+        with pytest.raises(RuntimeError, match="no space left on device"):
+            CheckpointManager.save(FailsToWrite({"a": [1, 2, 3]}), tmp_path / f"result.{extension}")
+
+        assert list(tmp_path.iterdir()) == []
+
+    def test_save_replaces_an_existing_checkpoint(self, tmp_path: Path) -> None:
+        file_path = tmp_path / "result.csv"
+
+        CheckpointManager.save(pd.DataFrame({"a": [1]}), file_path)
+        CheckpointManager.save(pd.DataFrame({"a": [2, 3]}), file_path)
+
+        assert CheckpointManager.load(file_path)["a"].tolist() == [2, 3]
+        assert [path.name for path in tmp_path.iterdir()] == ["result.csv"]
+
+    def test_damaged_checkpoint_names_the_file(self, tmp_path: Path) -> None:
+        file_path = tmp_path / "result.parquet"
+        CheckpointManager.save(pd.DataFrame({"a": range(2000)}), file_path)
+        content = file_path.read_bytes()
+        file_path.write_bytes(content[: len(content) // 2])
+
+        with pytest.raises(ValueError, match=f"Checkpoint {file_path} cannot be read"):
+            CheckpointManager.load(file_path)
+
+    def test_missing_checkpoint_is_not_called_damaged(self, tmp_path: Path) -> None:
+        with pytest.raises(FileNotFoundError):
+            CheckpointManager.load(tmp_path / "absent.parquet")
+
 
 class TestCheckpointDecorator:
     """Test the checkpoint decorator functionality."""

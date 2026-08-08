@@ -1,6 +1,7 @@
 import functools
 import inspect
 import logging
+import os
 import string
 
 from collections.abc import Awaitable, Callable
@@ -9,7 +10,7 @@ from typing import Any, ClassVar, ParamSpec, TypeVar
 
 import pandas as pd
 
-from privacypark import utils  # TODO: Find a better way to import RANDOM_SEED
+from privacypark.utils import random as pp_random
 from privacypark.utils.dataframes import load_df
 from privacypark.utils.random import seed_random
 
@@ -32,7 +33,7 @@ def deterministic(fn: Callable[P, T]) -> Callable[..., T]:
 
     def reset_seed(_random_seed: int | None = None, _random_seed_offset: int | None = None):
         if _random_seed is None:
-            _random_seed = utils.random.RANDOM_SEED
+            _random_seed = pp_random.RANDOM_SEED
         if _random_seed_offset is None:
             _random_seed_offset = 0
         if _random_seed is None:
@@ -97,17 +98,28 @@ class CheckpointManager:
     @staticmethod
     def load(file_path: Path) -> pd.DataFrame:
         """Load a DataFrame from a checkpoint file."""
-        if CheckpointManager.detect_format(file_path) == "csv":
-            return load_df(file_path)
-        return pd.read_parquet(file_path)
+        fmt = CheckpointManager.detect_format(file_path)
+        try:
+            return load_df(file_path) if fmt == "csv" else pd.read_parquet(file_path)
+        except (OSError, ValueError) as exc:
+            if not file_path.exists():
+                raise
+            raise ValueError(f"Checkpoint {file_path} cannot be read; delete it to compute it again.") from exc
 
     @staticmethod
     def save(data: pd.DataFrame, file_path: Path) -> None:
         """Save a DataFrame to a checkpoint file."""
-        if CheckpointManager.detect_format(file_path) == "csv":
-            data.to_csv(file_path, index=False)
-        else:
-            data.to_parquet(file_path, index=False)
+        fmt = CheckpointManager.detect_format(file_path)
+        temp_path = file_path.with_name(f".{file_path.name}.{os.getpid()}.part")
+        try:
+            if fmt == "csv":
+                data.to_csv(temp_path, index=False)
+            else:
+                data.to_parquet(temp_path, index=False)
+            temp_path.replace(file_path)
+        except BaseException:
+            temp_path.unlink(missing_ok=True)
+            raise
 
 
 def checkpoint(
