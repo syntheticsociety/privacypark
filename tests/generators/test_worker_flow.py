@@ -115,6 +115,8 @@ async def test_killed_worker_is_reported_as_killed(tmp_path: Path) -> None:
         await runner._load_result(tmp_path / "missing.parquet", -signal.SIGKILL, [], ["harmless import warning"])
 
     assert "SIGKILL" in str(exc_info.value)
+    assert "out-of-memory" in str(exc_info.value)
+    assert "harmless import warning" in str(exc_info.value)
     assert exc_info.value.return_code == -signal.SIGKILL
 
 
