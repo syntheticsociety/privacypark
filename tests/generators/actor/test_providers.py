@@ -107,7 +107,6 @@ def test_rap_rejects_impossible_privacy_budgets(
     ],
 )
 def test_rap_rejects_values_it_cannot_encode(values, reported: str, mocker: Mock) -> None:
-    """The encoders write -2 for a missing value, which RAP reports as a dtype overflow."""
     actor = actor_class("rap")("rapsoftmax")
     mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
 
@@ -115,12 +114,12 @@ def test_rap_rejects_values_it_cannot_encode(values, reported: str, mocker: Mock
         actor.fit_model(pd.DataFrame({"age": values}))
 
 
-def test_rap_accepts_the_unknown_code_it_encodes_itself(mocker: Mock) -> None:
-    """RAP has its own handling for -1, so only values below it are rejected."""
+def test_rap_rejects_the_unknown_code_the_encoder_writes(mocker: Mock) -> None:
     actor = actor_class("rap")("rapsoftmax")
     mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
 
-    actor.fit_model(pd.DataFrame({"age": [-1, 0, 1]}))
+    with pytest.raises(ValueError, match=r"RAP cannot encode.*'age' contains \[-1\.0\]"):
+        actor.fit_model(pd.DataFrame({"age": [-1, 0, 1]}))
 
 
 @pytest.mark.parametrize(
