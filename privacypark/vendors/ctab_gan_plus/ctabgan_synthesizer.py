@@ -1,35 +1,38 @@
 import numpy as np
 import pandas as pd
 import torch
+import torch.utils.data
+import torch.optim as optim
+from torch.optim import Adam
+from torch.nn import functional as F
 from torch.nn import (
-    BCELoss,
-    Conv2d,
-    ConvTranspose2d,
-    CrossEntropyLoss,
     Dropout,
-    LayerNorm,
     LeakyReLU,
     Linear,
     Module,
     ReLU,
     Sequential,
+    Conv2d,
+    ConvTranspose2d,
     Sigmoid,
-    SmoothL1Loss,
     init,
+    BCELoss,
+    CrossEntropyLoss,
+    SmoothL1Loss,
+    LayerNorm,
 )
-from torch.nn import functional as F
-import torch.optim as optim
-from torch.optim import Adam
-import torch.utils.data
+
+# PATCH: upstream imports are absolute against its own `model` package layout. Rewritten as a
+# relative import for this vendored copy. The `model.privacy_utils.rdp_accountant` import is
+# dropped: upstream never calls compute_rdp/get_privacy_spent in this file (the only trace is a
+# dead `epsilon = 0`), and this provider makes no differential-privacy claim.
+from .transformer import ImageTransformer, DataTransformer
 from tqdm import tqdm
-
-from .rdp_accountant import compute_rdp, get_privacy_spent
-from .transformer import DataTransformer, ImageTransformer
-
 
 import logging
 
 logger = logging.getLogger(__name__)
+
 
 class Classifier(Module):
     def __init__(self, input_dim, dis_dims, st_ed):
@@ -52,6 +55,7 @@ class Classifier(Module):
         self.seq = Sequential(*seq)
 
     def forward(self, input):
+
         label = None
 
         if (self.str_end[1] - self.str_end[0]) == 1:
@@ -127,6 +131,7 @@ def maximum_interval(output_info):
 
 class Cond(object):
     def __init__(self, data, output_info):
+
         self.model = []
         st = 0
         counter = 0
@@ -271,6 +276,7 @@ class Generator(Module):
 
 
 def determine_layers_disc(side, num_channels):
+    # PATCH: upper bound raised from 64 to 128, matching the widened `sides` list in fit().
     assert side >= 4 and side <= 128
 
     layer_dims = [(1, side), (num_channels, side // 2)]
@@ -301,6 +307,7 @@ def determine_layers_disc(side, num_channels):
 
 
 def determine_layers_gen(side, random_dim, num_channels):
+    # PATCH: upper bound raised from 64 to 128, matching the widened `sides` list in fit().
     assert side >= 4 and side <= 128
 
     layer_dims = [(1, side), (num_channels, side // 2)]
@@ -371,18 +378,8 @@ def weights_init(m):
 
 class CTABGANSynthesizer:
     def __init__(
-        self, class_dim=(256, 256, 256, 256), random_dim=100, num_channels=64, l2scale=1e-5, batch_size=500, epochs=150,
-        clip_coeff=1, sigma=1.02, target_delta=1e-5, private=True
+        self, class_dim=(256, 256, 256, 256), random_dim=100, num_channels=64, l2scale=1e-5, batch_size=500, epochs=150
     ):
-        self.private = private
-        self.micro_batch_size = batch_size
-
-        # clip_coeff and sigma are the hyper-parameters for injecting noise in gradients
-        self.clip_coeff = clip_coeff
-        self.sigma = sigma
-
-        # target delta is prefixed
-        self.target_delta = target_delta
 
         self.random_dim = random_dim
         self.class_dim = class_dim
@@ -392,9 +389,10 @@ class CTABGANSynthesizer:
         self.l2scale = l2scale
         self.batch_size = batch_size
         self.epochs = epochs
-        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
 
     def fit(self, train_data=pd.DataFrame, categorical=[], mixed={}, general=[], non_categorical=[], type={}):
+
         problem_type = None
         target_index = None
         if type:
@@ -415,6 +413,8 @@ class CTABGANSynthesizer:
         data_dim = self.transformer.output_dim
         self.cond_generator = Cond(train_data, self.transformer.output_info)
 
+        # PATCH: upstream stops at 64, which caps the wrapped image at 4096 columns; the upstream
+        # README tells users to enlarge this list for large datasets. 128 raises the cap to 16384.
         sides = [4, 8, 16, 24, 32, 64, 128]
         col_size_d = data_dim + self.cond_generator.n_opt
         for i in sides:
@@ -422,6 +422,8 @@ class CTABGANSynthesizer:
                 self.dside = i
                 break
 
+        # PATCH: upstream stops at 64, which caps the wrapped image at 4096 columns; the upstream
+        # README tells users to enlarge this list for large datasets. 128 raises the cap to 16384.
         sides = [4, 8, 16, 24, 32, 64, 128]
         col_size_g = data_dim
         for i in sides:
@@ -429,21 +431,31 @@ class CTABGANSynthesizer:
                 self.gside = i
                 break
 
+        # PATCH: upstream leaves dside/gside as None when the data is wider than the largest side
+        # and fails later inside the network with an opaque error. Report the real cause instead.
         if self.dside is None:
             raise ValueError(f"Data dimension (d) is too high: {col_size_d}")
         if self.gside is None:
             raise ValueError(f"Data dimension (g) is too high: {col_size_g}")
 
-        # Log model architecture and hyperparameters
+        # PATCH: privacypark observability -- upstream prints nothing about the resolved geometry.
         logger.debug(
             "Dimensions: data_dim=%d, cond_gen_n_opt=%d, d_side=%d (%d), g_side=%d (%d)",
-            data_dim, self.cond_generator.n_opt, self.dside, col_size_d, self.gside, col_size_g
+            data_dim,
+            self.cond_generator.n_opt,
+            self.dside,
+            col_size_d,
+            self.gside,
+            col_size_g,
         )
         logger.debug(
-            "Hyperparameters: private=%s, channels=%d, random_dim=%d, batch_size=%d, epochs=%d, l2scale=%f, clip_coeff=%f, sigma=%f, target_delta=%f",
-            self.private, self.num_channels, self.random_dim, self.batch_size, self.epochs, self.l2scale, self.clip_coeff, self.sigma, self.target_delta
+            "Hyperparameters: channels=%d, random_dim=%d, batch_size=%d, epochs=%d, l2scale=%f",
+            self.num_channels,
+            self.random_dim,
+            self.batch_size,
+            self.epochs,
+            self.l2scale,
         )
-
 
         layers_G = determine_layers_gen(self.gside, self.random_dim + self.cond_generator.n_opt, self.num_channels)
         layers_D = determine_layers_disc(self.dside, self.num_channels)
@@ -471,7 +483,7 @@ class CTABGANSynthesizer:
         epsilon = 0
         epoch = 0
         steps = 0
-        ci = 1
+        ci = 5
 
         steps_per_epoch = max(1, len(train_data) // self.batch_size)
         for i in tqdm(range(self.epochs)):
@@ -507,35 +519,8 @@ class CTABGANSynthesizer:
 
                     d_real, _ = discriminator(real_cat_d)
 
-                    # following block cliping gradients and add noises.
-                    if self.private:
-                        clipped_grads = {
-                            name: torch.zeros_like(param) for name, param in discriminator.named_parameters()
-                        }
-
-                        for k in range(int(d_real.size(0) / self.micro_batch_size)):
-                            err_micro = -1 * d_real[k * self.micro_batch_size : (k + 1) * self.micro_batch_size].mean(
-                                0
-                            ).view(1)
-                            err_micro.backward(retain_graph=True)
-                            torch.nn.utils.clip_grad_norm_(discriminator.parameters(), self.clip_coeff)
-                            for name, param in discriminator.named_parameters():
-                                clipped_grads[name] += param.grad
-                            discriminator.zero_grad()
-
-                        for name, param in discriminator.named_parameters():
-                            param.grad = (
-                                clipped_grads[name]
-                                + torch.FloatTensor(clipped_grads[name].size())
-                                .normal_(0, self.sigma * self.clip_coeff)
-                                .cuda()
-                            ) / (d_real.size(0) / self.micro_batch_size)
-
-                        steps += 1
-
-                    else:
-                        d_real = -torch.mean(d_real)
-                        d_real.backward()
+                    d_real = -torch.mean(d_real)
+                    d_real.backward()
 
                     d_fake, _ = discriminator(fake_cat_d)
 
@@ -626,17 +611,9 @@ class CTABGANSynthesizer:
                     optimizerC.step()
 
             epoch += 1
-            # NOTE: uncomment following block if you want to calculate privacy budget (epsilon). Be careful, the calculation takes time, you don't want to
-            # calculate it each epoch.
-
-            # if self.private:
-            #     max_lmbd = 4095
-            #     lmbds = range(2, max_lmbd + 1)
-            #     rdp = compute_rdp(self.micro_batch_size / train_data.shape[0], self.sigma, steps, lmbds)
-            #     epsilon, _, _ = get_privacy_spent(lmbds, rdp, target_delta=1e-5)
-            #     print("Epoch :", epoch, "Epsilon spent : ", epsilon)
 
     def sample(self, n):
+
         self.generator.eval()
 
         output_info = self.transformer.output_info
@@ -660,7 +637,22 @@ class CTABGANSynthesizer:
         data = np.concatenate(data, axis=0)
         result, resample = self.transformer.inverse_transform(data)
 
+        # FIX: upstream loops `while len(result) < n` with no bound. inverse_transform only keeps
+        # rows whose every column falls inside that column's training [min, max], so a column whose
+        # range collapsed (min == max) or a heavily-rejected fit can accept nothing at all and the
+        # loop spins forever with no output -- previously observed burning 119 CPU-minutes before a
+        # worker was killed. Bound the retries and report what actually happened.
+        max_rounds = 100
+        rounds = 0
         while len(result) < n:
+            rounds += 1
+            if rounds > max_rounds:
+                raise RuntimeError(
+                    f"CTAB-GAN+ produced only {len(result)} of {n} requested rows after {max_rounds} "
+                    f"resampling rounds. Generated values keep falling outside the per-column "
+                    f"[min, max] seen during training, which usually means a column is constant or "
+                    f"near-constant, or the model is undertrained (raise 'epochs')."
+                )
             data_resample = []
             steps_left = resample // self.batch_size + 1
 

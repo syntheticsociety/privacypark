@@ -37,7 +37,7 @@ pixi install --frozen
 > - env-sdv: For SDV-based generators
 > - env-synthcity: For SynthCity-based generators
 > - env-dpart: For DPart-based generators
-> - env-ctabgan: For CTAB-GAN+ with differential privacy (CUDA)
+> - env-ctabgan: For CTAB-GAN+ (CUDA)
 > - env-privatepgm: For Private-PGM models (CUDA)
 > - env-tablediffusion: For TableDiffusion models (CUDA)
 > - env-tabpfn: For TabPFN models (CUDA)
@@ -186,7 +186,7 @@ generators:
 | dpart | Independent | dpart:independent | epsilon (model_params) |
 | dpart | PrivBayes | dpart:privbayes | epsilon (model_params) |
 | dpart | DPSynthpop | dpart:dpsynthpop | epsilon (model_params) |
-| CTAB-GAN | CTAB-GAN+ DP | ctabgan:ctabganplusdp | eps, delta (fit_params) |
+| CTAB-GAN | CTAB-GAN+ | ctabgan:ctabganplus | - |
 | TableDiffusion | TableDiffusion | tablediffusion:tablediffusion | epsilon_target, delta (model_params) |
 | TabPFN | TabPFN | tabpfn:tabpfn_unsupervised | - |
 
