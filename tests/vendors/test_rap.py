@@ -1,11 +1,6 @@
 import pytest
-import torch
 
 from .abstract import AbstractActorTest
-
-
-# RAP is a GPU-only generator
-pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="RAP requires a CUDA GPU")
 
 
 class TestRAPActor(AbstractActorTest):

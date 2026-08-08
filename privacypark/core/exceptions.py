@@ -34,7 +34,9 @@ class UnknownParameterError(PrivacyParkError):
 
     def __init__(self, section: str, unknown: list[str], accepted: list[str], hook_name: str) -> None:
         unknown_msg = ", ".join(repr(name) for name in unknown)
-        accepted_msg = f"accepts: {', '.join(accepted)}" if accepted else "accepts no parameters"
+        accepted_msg = (
+            f"accepts: {', '.join(accepted)}" if accepted else "declares no parameters (they must be keyword-only)"
+        )
         super().__init__(f"Unknown {section} {unknown_msg}: {hook_name} {accepted_msg}.")
 
 

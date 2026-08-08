@@ -58,7 +58,7 @@ def test_ctabgan_fits(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
 
 def test_dpart_rejects_fit_params() -> None:
     """DPart's engines take their options in the constructor, so they belong in model_params."""
-    with pytest.raises(UnknownParameterError, match=r"Unknown fit_params 'epsilon'.*accepts no parameters"):
+    with pytest.raises(UnknownParameterError, match=r"Unknown fit_params 'epsilon'.*must be keyword-only"):
         actor_class("dpart")("privbayes", fit_params={"epsilon": 2.0})
 
 
