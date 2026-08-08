@@ -33,12 +33,15 @@ def validate_pixi_envs(env_names: Iterable[str | None]) -> None:
     if not required:
         return
 
-    result = subprocess.run(
-        ["pixi", "info", "--json"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        result = subprocess.run(  # noqa: S603
+            ["pixi", "info", "--json", "--manifest-path", str(MANIFEST_PATH)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        raise ValueError(f"Could not list the pixi environments of {MANIFEST_PATH}: {exc.stderr.strip()}") from exc
     info = json.loads(result.stdout)
     available = {entry["name"] for entry in info.get("environments_info", [])}
     missing = [name for name in required if name not in available]
