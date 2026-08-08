@@ -9,6 +9,7 @@ from collections.abc import Awaitable
 
 from privacypark.datatypes import WorkflowConfig
 from privacypark.modules.base.progress import TaskProgress
+from privacypark.ui.dispatch import dispatch
 
 
 if typing.TYPE_CHECKING:
@@ -37,22 +38,20 @@ class AbstractModule(ABC):
             status: The new status ("inprogress", "complete", or "failed")
         """
         if self.ui and self.ui.running_loop:
-            asyncio.run_coroutine_threadsafe(self.ui.update_status(self.name, status), self.ui.running_loop)
+            await dispatch(self.ui.running_loop, self.ui.update_status(self.name, status))
         else:
             self.logger.info("Module %s is %s", self.name, status)
 
     async def update_task(self, task: str, progress: TaskProgress):
         """Update a task's progress in the UI."""
         if self.ui and self.ui.running_loop:
-            asyncio.run_coroutine_threadsafe(
-                self.ui.update_task(self.name, task, progress),
-                self.ui.running_loop
-            )
+            await dispatch(self.ui.running_loop, self.ui.update_task(self.name, task, progress))
         else:
             self.logger.info("Module %s: %s [%s]", self.name, task, progress.format_status_plain())
 
     async def _collect_futures_with_progress(self, futures: list[Awaitable], task_name: str) -> list:
         results = []
+        errors: list[Exception] = []
         success_count = 0
         failure_count = 0
         total = len(futures)
@@ -67,8 +66,9 @@ class AbstractModule(ABC):
                 results.append(result)
                 success_count += 1
                 self.logger.debug("Task %s completed successfully (%d/%d)", task_name, success_count, total)
-            except Exception:
+            except Exception as exc:  # noqa: PERF203
                 self.logger.exception("Error in task %s", task_name)
+                errors.append(exc)
                 failure_count += 1
             finally:
                 # Update progress with current counts
@@ -86,6 +86,7 @@ class AbstractModule(ABC):
             await self.update_status("failed")
 
             msg = f"Task '{task_name}' failed: {progress.failure}/{progress.total} subtasks failed"
-            raise RuntimeError(msg)
+            cause: Exception = errors[0] if len(errors) == 1 else ExceptionGroup(msg, errors)
+            raise RuntimeError(msg) from cause
 
         return results

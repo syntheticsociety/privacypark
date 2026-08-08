@@ -11,6 +11,7 @@ from rich.logging import RichHandler
 
 from privacypark import utils
 from privacypark.datatypes import WorkflowConfig
+from privacypark.ui.dispatch import dispatch
 from privacypark.ui.runtime import RuntimeMonitor
 from privacypark.ui.textual import TextualUI
 
@@ -22,8 +23,7 @@ log = logging.getLogger(__name__)
 async def _update_status(ui: TextualUI, module: str, status: str) -> None:
     if ui.running_loop is None:
         raise RuntimeError("UI event loop is not running")
-    update = asyncio.run_coroutine_threadsafe(ui.update_status(module, status), ui.running_loop)
-    await asyncio.wrap_future(update)
+    await dispatch(ui.running_loop, ui.update_status(module, status))
 
 
 async def run_modules(cfg: WorkflowConfig, ui: TextualUI | None = None) -> None:

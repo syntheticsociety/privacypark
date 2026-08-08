@@ -27,21 +27,21 @@ class ModuleProgress(Static):
     """Show module and task progress."""
 
     STATUS_STYLES: ClassVar[dict[str, str]] = {"inprogress": "bold", "complete": "bold green", "failed": "bold red"}
-    tree: Tree = Tree("Modules")  # pyrefly: ignore[bad-override]
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._module_tree = Tree("Modules")
         self.modules = {}
 
     def compose(self):
-        yield self.tree
+        yield self._module_tree
 
     def on_mount(self) -> None:
-        self.tree.root.expand_all()
+        self._module_tree.root.expand_all()
 
     def get_module(self, module_name: str) -> dict:
         if module_name not in self.modules:
-            node = self.tree.root.add(f"[bold]{module_name}[/bold]", expand=True)
+            node = self._module_tree.root.add(f"[bold]{module_name}[/bold]", expand=True)
             self.modules[module_name] = {"node": node, "tasks": {}}
         return self.modules[module_name]
 
