@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 import glob
 
 from functools import partial
@@ -8,51 +7,9 @@ from pathlib import Path
 from typing import Any
 
 from attrs import Factory, define, field
-from attrs.converters import to_bool
-from attrs.validators import ge, optional
-from cattrs import Converter, transform_error
-from cattrs.errors import BaseValidationError
-from cattrs.v import format_exception
+from attrs.validators import ge, lt, optional
 
-
-# Module-level converter:
-# - prefer_attrib_converters=True so that cattrs pass raw values for field converters to handle type mismatches
-# - forbid_extra_keys=True to catch typos and unrecognised keys
-converter = Converter(prefer_attrib_converters=True, forbid_extra_keys=True)
-
-
-def _structure_int(value: Any, _type: Any) -> int:
-    """Strict int structuring so that `seed: 1.5` does not become `seed: 1`."""
-    match value:
-        case bool():
-            pass  # bool is a subclass of int, but `seed: true` is a typo, not seed 1
-        case int():
-            return value
-        case float() if value.is_integer():
-            return int(value)
-        case str():
-            with contextlib.suppress(ValueError):
-                return int(value.strip())
-    raise ValueError(f"expected an integer, got {value!r}")
-
-
-def _structure_bool(value: Any, _type: Any) -> bool:
-    """Strict bool structuring so that `deterministic: "false"` does not become `deterministic: True`."""
-    return to_bool(value.strip() if isinstance(value, str) else value)
-
-
-def _structure_str(value: Any, _type: Any) -> str:
-    """Strict str structuring so that `filename: ['a.csv']` does not become `filename: "['a.csv', 'b.csv']"`."""
-    if isinstance(value, list | tuple | set | dict):
-        raise ValueError(f"expected a string, got {type(value).__name__}")
-    return value if isinstance(value, str) else str(value)
-
-
-# Order matters: cattrs' list hook factory captures the element hook when it builds the
-# hook for e.g. list[str], so these must be registered before anything is structured.
-converter.register_structure_hook(int, _structure_int)
-converter.register_structure_hook(bool, _structure_bool)
-converter.register_structure_hook(str, _structure_str)
+from .converters import structure
 
 
 def _as_str_list(value: Any, expected: str) -> list[str]:
@@ -93,7 +50,8 @@ def _expand_glob(value: str | list[str | Path]) -> list[Path]:
 class Settings:
     num_cpus: int | None = field(default=None, validator=optional(ge(0)))
     num_gpus: int | None = field(default=None, validator=optional(ge(0)))  # None detects CUDA devices, 0 disables them
-    seed: int | None = None
+    # numpy.random.seed only accepts 0 <= seed < 2**32
+    seed: int | None = field(default=None, validator=optional([ge(0), lt(2**32)]))
     deterministic: bool = False  # opt-in GPU determinism for torch/cuDNN (slower)
     modules: list[str] = field(factory=list, converter=_module_names)
     log_dir: str | None = None
@@ -140,16 +98,6 @@ class WorkflowConfig:
     modules: Modules = Factory(Modules)
 
 
-def _reason(exc: BaseException, type_: type | None) -> str:
-    if isinstance(exc, ValueError) and str(exc):
-        return str(exc)
-    return format_exception(exc, type_)
-
-
 def structure_workflow_config(data: Any) -> WorkflowConfig:
     """Structure a workflow configuration."""
-    try:
-        return converter.structure(data, WorkflowConfig)
-    except BaseValidationError as exc:
-        details = "\n".join(f"  - {e}" for e in transform_error(exc, format_exception=_reason))
-        raise ValueError(f"Invalid workflow configuration:\n{details}") from exc
+    return structure(data, WorkflowConfig, "workflow configuration")
