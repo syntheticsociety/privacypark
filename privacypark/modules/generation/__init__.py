@@ -2,11 +2,13 @@ import logging
 
 from pathlib import Path
 
+import pandas as pd
+
 from privacypark.core.exceptions import PrivacyParkError
 from privacypark.datatypes import WorkflowConfig
 from privacypark.generators.flow import GeneratorFlow
 from privacypark.modules.base.module import AbstractModule
-from privacypark.utils import derive_seed, load_df, make_rng
+from privacypark.utils import derive_seed, make_rng
 from privacypark.utils.decorators import checkpoint
 
 
@@ -20,6 +22,18 @@ class InsufficientRecordsError(PrivacyParkError, ValueError):
         msg = (
             f"Impossible to sample {requested_count} record(s) from file {dataset_path} "
             f"which has only {available_count} record(s)."
+        )
+        super().__init__(msg)
+
+
+class SingleColumnDatasetError(PrivacyParkError, ValueError):
+    """Raised when a dataset has only one column, which most generators cannot work with."""
+
+    def __init__(self, dataset_path: Path) -> None:
+        msg = (
+            f"Dataset {dataset_path} has a single column, and privacypark needs at least two. "
+            "Most generators model how columns relate to each other, and either fail outright "
+            "or return meaningless output when given one column."
         )
         super().__init__(msg)
 
@@ -48,7 +62,7 @@ class GenerationModule(AbstractModule):
             if self.sample_count is None:
                 sample_path.symlink_to(dataset_path.resolve())
             else:
-                dataset = load_df(dataset_path)
+                dataset = pd.read_csv(dataset_path)
                 if self.sample_count > len(dataset):
                     raise InsufficientRecordsError(dataset_path, len(dataset), self.sample_count)
                 rng = make_rng(derive_seed(repetition, dataset_path.stem))  # Local per-dataset RNG
@@ -61,7 +75,14 @@ class GenerationModule(AbstractModule):
             domain_copy_path.symlink_to(domain_path.resolve())
             log.info("Created %s", domain_copy_path)
 
+    def _check_datasets(self) -> None:
+        for dataset_path in self.dataset_paths:
+            if pd.read_csv(dataset_path, nrows=0).shape[1] < 2:
+                raise SingleColumnDatasetError(dataset_path)
+
     async def run(self) -> None:
+        self._check_datasets()
+
         # 1. Prepare the samples
         self.logger.info("Creating samples of the input dataset")
         futures = [self.create_samples(repetition=i) for i in range(self.reps)]
