@@ -92,6 +92,16 @@ class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
         return values
 
 
+class _ReversibleOneHotEncoder(OneHotEncoder):
+    """A one-hot encoder that supports a column with a single label."""
+
+    def fit(self, X, y=None):
+        frame = pd.DataFrame(X)
+        if self.drop == "first" and any(frame[col].nunique(dropna=False) <= 1 for col in frame.columns):
+            self.drop = None
+        return super().fit(X, y)
+
+
 def make_preprocessor_from_domain_config(
     domain_conf: DomainConfig, nominal_encoder: NominalEncoderType, continuous_encoder: ContinuousEncoderType
 ) -> ColumnTransformer:
@@ -150,7 +160,7 @@ def make_preprocessor_from_domain_config(
             transformers.append(
                 (
                     Prefixes.ONEHOT.value,
-                    OneHotEncoder(dtype=int, drop="first", handle_unknown="ignore", sparse_output=False),
+                    _ReversibleOneHotEncoder(dtype=int, drop="first", handle_unknown="ignore", sparse_output=False),
                     nominal_cols,
                 )
             )
@@ -239,15 +249,6 @@ def transform_data(
     )
 
     processor = make_preprocessor_from_domain_config(domain_conf, nominal_encoder, continuous_encoder)
-
-    if nominal_encoder == "OneHotEncoder":
-        nominal_cols = [col for col, feat in domain_conf.features.items() if feat == FeatureType.nominal]
-        if any(df[col].nunique(dropna=False) <= 1 for col in nominal_cols):
-            for _, transformer, _ in processor.transformers:
-                if isinstance(transformer, OneHotEncoder):
-                    # Dropping the first label would remove a one-label column
-                    # completely, leaving no output from which to restore it.
-                    transformer.drop = None
 
     preprocessed_df: pd.DataFrame = processor.fit_transform(df)  # type: ignore[assignment]
 
@@ -347,17 +348,26 @@ def inverse_transform_columns(
         # Choose only the largest one-hot value for each original column. If the
         # first label was dropped, all zeroes correctly mean that first label.
         start = 0
+        missing = []
         for i, cats in enumerate(t.categories_):
             dropped = t.drop_idx_ is not None and t.drop_idx_[i] is not None
             stop = start + len(cats) - dropped
             block = slice_data[:, start:stop]
+            # A missing value cannot vote for a label, so remember it and restore it after decoding.
+            missing.append(np.isnan(block).any(axis=1))
             if block.shape[1]:
+                block[missing[-1]] = 0
                 strongest = np.argmax(block, axis=1)
-                select = block.max(axis=1) > 0 if dropped else np.ones(len(block), dtype=bool)
+                select = block.max(axis=1) > 0 if dropped else ~missing[-1]
                 block[:] = 0
                 block[np.arange(len(block))[select], strongest[select]] = 1
             start = stop
         values = t.inverse_transform(slice_data)
+        if any(rows.any() for rows in missing):
+            # Whole-number labels cannot hold a missing value, so widen the type before writing it back.
+            values = values.astype(object)
+            for i, rows in enumerate(missing):
+                values[rows, i] = np.nan
     elif isinstance(t, FunctionTransformer):
         values = t.inverse_transform(slice_data)
     else:

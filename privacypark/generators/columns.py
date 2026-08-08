@@ -13,24 +13,22 @@ import pandas as pd
 log = logging.getLogger(__name__)
 
 
-def ensure_numpy_dtypes(df: pd.DataFrame, *, encode_categorical: bool = False) -> pd.DataFrame:
+def ensure_numpy_dtypes(df: pd.DataFrame) -> pd.DataFrame:
     """Return a copy whose columns use data types supported by NumPy libraries.
 
     pandas has special types such as ``Int64``, ``Float64``, and ``string`` that
     can hold missing values. Some libraries do not support these types.
 
-    Text and category columns normally become ``object`` columns, which keeps
-    their labels unchanged. When ``encode_categorical`` is true, they become
-    integer labels for generators that accept only numbers. Integer and Boolean
-    columns with missing values use a broader type because their NumPy types
-    cannot hold missing values.
+    Text and category columns become ``object`` columns, which keeps their labels
+    unchanged. Integer and Boolean columns with missing values use a broader type
+    because their NumPy types cannot hold missing values.
     """
     df = df.copy()
     for col in df.columns:
         series = df[col]
         dtype = series.dtype
         if isinstance(dtype, pd.CategoricalDtype) or pd.api.types.is_string_dtype(dtype):
-            df[col] = pd.Categorical(series).codes if encode_categorical else series.astype(object)
+            df[col] = series.astype(object)
         elif pd.api.types.is_extension_array_dtype(dtype):
             numpy_dtype = getattr(dtype, "numpy_dtype", None)
             if numpy_dtype is None:

@@ -117,15 +117,6 @@ class TestEdgeCases:
         assert pd.api.types.is_float_dtype(normalized["minmax__value"])
         assert normalized["minmax__value"].isna().sum() == 1
 
-    def test_ensure_numpy_dtypes_encodes_categorical_columns_when_requested(self) -> None:
-        """Numeric-only providers can still request categorical integer codes."""
-        test_data = pd.DataFrame({"cat": ["beta", "alpha", None]}).convert_dtypes()
-
-        normalized = ensure_numpy_dtypes(test_data, encode_categorical=True)
-
-        assert pd.api.types.is_integer_dtype(normalized["cat"])
-        assert set(normalized["cat"].tolist()) == {-1, 0, 1}
-
 
 def create_mock_processor(mocker: Mock, transform_result: pd.DataFrame | None = None) -> Mock:
     """Create a mock processor for testing purposes."""
@@ -158,7 +149,7 @@ class TestIntegrationWithMocks:
     def test_preprocessor_creation_with_mocks(self, mocker: MockerFixture) -> None:
         """Test preprocessor factory with mocked sklearn components."""
         mock_minmax = mocker.patch("privacypark.generators.preprocessing.MinMaxScaler")
-        mock_onehot = mocker.patch("privacypark.generators.preprocessing.OneHotEncoder")
+        mock_onehot = mocker.patch("privacypark.generators.preprocessing._ReversibleOneHotEncoder")
 
         config = DomainConfigFactory.create({"cont": "continuous", "cat": "nominal"})
         make_preprocessor_from_domain_config(config, "OneHotEncoder", "minmax")

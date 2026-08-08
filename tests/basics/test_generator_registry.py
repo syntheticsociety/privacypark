@@ -29,7 +29,7 @@ assert config.actor.__module__ == "privacypark.generators.actors.{provider}"
 
 def test_provider_behavior_flags() -> None:
     assert GeneratorRegistry.provider_config("dpart").needs_bounds
-    assert GeneratorRegistry.provider_config("tabpfn").encode_categorical
+    assert not GeneratorRegistry.provider_config("tabpfn").needs_bounds
 
 
 def test_provider_loading_does_not_import_vendor_package() -> None:

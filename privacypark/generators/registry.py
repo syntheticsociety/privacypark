@@ -30,7 +30,6 @@ class ProviderConfig:
     continuous_encoder: ContinuousEncoderType = "minmax"
     num_cpus: float | Callable[[str], float] = 1.0
     num_gpus: float | Callable[[str], float] = 0.0
-    encode_categorical: bool = False
     needs_bounds: bool = False
 
     def env_for(self, *, has_gpus: bool) -> str | None:

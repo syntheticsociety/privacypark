@@ -16,6 +16,12 @@ def sample(dist):
 # SELECTION mechanisms
 # get max error query /w exponential mechanism (https://arxiv.org/pdf/2004.07223.pdf Lemma 3.2)
 def exponential_mech(scores, eps0, sensitivity):
+    # PATCH: upstream converts an all -inf score vector into NaN and then picks query 0 (numpy) or an
+    # index past the end (torch). Raise an error instead.
+    finite = torch.isfinite(scores) if torch.is_tensor(scores) else np.isfinite(np.asarray(scores))
+    if not bool(finite.any()):
+        raise ValueError("Every query has already been measured; none is left to select.")
+
     if eps0 == 0:  # for running iterative algo with EM (sample random query each round)
         idxs = np.arange(len(scores))
         idxs = idxs[scores != -np.inf]
