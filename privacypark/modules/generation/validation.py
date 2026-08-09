@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import logging
 
 from pathlib import Path
@@ -47,15 +48,41 @@ class SingleColumnDatasetError(PrivacyParkError, ValueError):
         super().__init__(msg)
 
 
+class DuplicateColumnError(PrivacyParkError, ValueError):
+    def __init__(self, dataset_path: Path, duplicates: list[str]) -> None:
+        msg = (
+            f"Dataset {dataset_path} has duplicate column(s) {duplicates}. Reading it "
+            "renames the second one, so the two would be modelled as separate columns and the "
+            "synthetic file would not match the original. Rename or drop the repeats."
+        )
+        super().__init__(msg)
+
+
 class InvalidSampleError(PrivacyParkError, ValueError):
     def __init__(self, dataset_path: Path, problem: str) -> None:
         super().__init__(f"Dataset {dataset_path} {problem}")
+
+
+def read_header(dataset_path: Path) -> list[str]:
+    """Return the column names of a CSV file, in order, as they appear in the file."""
+    with dataset_path.open(encoding="utf-8-sig", newline="") as handle:
+        for row in csv.reader(handle):
+            if any(field.strip() for field in row):
+                return [field.strip() or f"Unnamed: {index}" for index, field in enumerate(row)]
+    return []
 
 
 def check_column_count(column_count: int, dataset_path: Path) -> None:
     """Reject a dataset with fewer than two columns."""
     if column_count < 2:
         raise SingleColumnDatasetError(dataset_path)
+
+
+def check_columns(columns: list[str], dataset_path: Path) -> None:
+    """Reject a dataset with fewer than two columns, or with duplicate column names."""
+    check_column_count(len(columns), dataset_path)
+    if duplicates := sorted({name for name in columns if columns.count(name) > 1}):
+        raise DuplicateColumnError(dataset_path, duplicates)
 
 
 def validate_sample(data: pd.DataFrame, dataset_path: Path, domain: DomainConfig | None = None) -> None:

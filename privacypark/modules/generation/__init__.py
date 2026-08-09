@@ -9,9 +9,11 @@ from privacypark.datatypes import DomainConfig, WorkflowConfig
 from privacypark.generators.flow import GeneratorFlow
 from privacypark.modules.base.module import AbstractModule
 from privacypark.modules.generation.validation import (
+    DuplicateColumnError,
     InvalidSampleError,
     SingleColumnDatasetError,
-    check_column_count,
+    check_columns,
+    read_header,
     validate_sample,
     warn_missing_values,
 )
@@ -20,6 +22,7 @@ from privacypark.utils.decorators import checkpoint
 
 
 __all__ = [
+    "DuplicateColumnError",
     "GenerationModule",
     "InsufficientRecordsError",
     "InvalidSampleError",
@@ -89,9 +92,9 @@ class GenerationModule(AbstractModule):
             log.info("Created %s", domain_copy_path)
 
     def _check_datasets(self) -> None:
-        """Check and reject datasets that have only one single column."""
+        """Check and reject datasets that have only one single column, or duplicate column names."""
         for dataset_path in self.dataset_paths:
-            check_column_count(pd.read_csv(dataset_path, nrows=0).shape[1], dataset_path)
+            check_columns(read_header(dataset_path), dataset_path)
 
     async def run(self) -> None:
         self._check_datasets()

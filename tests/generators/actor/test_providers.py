@@ -122,6 +122,34 @@ def test_rap_rejects_the_unknown_code_the_encoder_writes(mocker: Mock) -> None:
         actor.fit_model(pd.DataFrame({"age": [-1, 0, 1]}))
 
 
+def tabpfn_actor(mocker: Mock, *, max_rows: int, max_features: int):
+    actor = actor_class("tabpfn")("tabpfn_unsupervised")
+    mocker.patch.object(actor, "limits", return_value=(max_rows, max_features))
+    return actor
+
+
+def test_tabpfn_subsamples_to_the_limit_it_will_actually_be_held_to(mocker: Mock) -> None:
+    actor = tabpfn_actor(mocker, max_rows=50, max_features=10)
+
+    prepared = actor.prepare_data(pd.DataFrame({"a": range(200), "b": range(200)}))
+
+    assert len(prepared) == 50
+
+
+def test_tabpfn_leaves_a_dataset_within_the_limit_alone(mocker: Mock) -> None:
+    actor = tabpfn_actor(mocker, max_rows=50, max_features=10)
+    data = pd.DataFrame({"a": range(20), "b": range(20)})
+
+    assert len(actor.prepare_data(data)) == 20
+
+
+def test_tabpfn_refuses_too_many_features_with_our_own_message(mocker: Mock) -> None:
+    actor = tabpfn_actor(mocker, max_rows=50, max_features=2)
+
+    with pytest.raises(ValueError, match=r"TabPFN accepts at most 2 features.*has 3"):
+        actor.prepare_data(pd.DataFrame({"a": [1], "b": [2], "c": [3]}))
+
+
 @pytest.mark.parametrize(
     ("provider", "section"),
     [("privatepgm", {"model_params": {"epsilon": 1.0, "epslion": 1e-6}}), ("rap", {"fit_params": {"epslion": 1.0}})],

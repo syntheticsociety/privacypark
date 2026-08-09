@@ -10,9 +10,14 @@ import pytest
 
 from privacypark.datatypes import DomainConfig
 from privacypark.datatypes.workflow import Dataset, GenerationModule, Generator, Modules, WorkflowConfig
+from privacypark.modules.generation import DuplicateColumnError, InvalidSampleError, SingleColumnDatasetError
 from privacypark.modules.generation import GenerationModule as GenerationModuleRunner
-from privacypark.modules.generation import InvalidSampleError, SingleColumnDatasetError
-from privacypark.modules.generation.validation import validate_sample, warn_missing_values
+from privacypark.modules.generation.validation import (
+    check_columns,
+    read_header,
+    validate_sample,
+    warn_missing_values,
+)
 
 
 SOURCE = Path("/data/alpha.csv")
@@ -93,6 +98,65 @@ def test_the_checks_needing_a_domain_are_skipped_without_one() -> None:
     data = pd.DataFrame({"amount": ["twelve", "x"], "other": [1.0, 2.0]})
 
     validate_sample(data, SOURCE, domain=None)
+
+
+def header_of(tmp_path: Path, text: str) -> list[str]:
+    path = tmp_path / "alpha.csv"
+    path.write_text(text)
+    return read_header(path)
+
+
+def test_the_header_is_read_as_the_file_spells_it(tmp_path: Path) -> None:
+    assert header_of(tmp_path, "a,b\n1,2\n") == ["a", "b"]
+
+
+def test_surrounding_whitespace_and_a_byte_order_mark_are_stripped(tmp_path: Path) -> None:
+    assert header_of(tmp_path, "﻿ a , b \n1,2\n") == ["a", "b"]
+
+
+def test_quoted_names_holding_a_comma_stay_one_column(tmp_path: Path) -> None:
+    assert header_of(tmp_path, '"a,b",c\n1,2\n') == ["a,b", "c"]
+
+
+def test_leading_blank_lines_are_skipped_like_read_csv_skips_them(tmp_path: Path) -> None:
+    assert header_of(tmp_path, "\n\na,b\n1,2\n") == ["a", "b"]
+
+
+def test_an_empty_name_is_numbered_the_way_pandas_numbers_it(tmp_path: Path) -> None:
+    """Test edge case with a trailing comma (real column for pandas)."""
+    path = tmp_path / "alpha.csv"
+    path.write_text("a,,\n1,2,3\n")
+
+    assert read_header(path) == ["a", "Unnamed: 1", "Unnamed: 2"]
+    assert list(pd.read_csv(path).columns) == ["a", "Unnamed: 1", "Unnamed: 2"]
+    check_columns(read_header(path), path)  # must not read the two empties as a repeat
+
+
+def test_a_repeated_column_name_is_rejected_and_named(tmp_path: Path) -> None:
+    path = tmp_path / "alpha.csv"
+    path.write_text("a,b,a\n1,2,3\n")
+    assert list(pd.read_csv(path).columns) == ["a", "b", "a.1"]
+
+    with pytest.raises(DuplicateColumnError, match=r"\['a'\] more than once"):
+        check_columns(read_header(path), path)
+
+
+def test_a_file_of_one_column_repeated_is_still_a_one_column_file(tmp_path: Path) -> None:
+    path = tmp_path / "alpha.csv"
+    path.write_text("a,a\n1,2\n")
+
+    with pytest.raises(DuplicateColumnError):
+        check_columns(read_header(path), path)
+
+
+@pytest.mark.asyncio
+async def test_a_repeated_column_stops_the_run_before_any_output_exists(tmp_path: Path) -> None:
+    cfg = _workflow(tmp_path, "x,y,x\n1,2,3\n", sample_count=None)
+
+    with pytest.raises(DuplicateColumnError, match=r"\['x'\]"):
+        await GenerationModuleRunner(cfg, ui=None).run()
+
+    assert not (tmp_path / "out").exists()
 
 
 def warnings_for(caplog, data: pd.DataFrame, models: list[str]) -> str:

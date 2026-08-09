@@ -364,7 +364,11 @@ class SingleRunGenerator:
             self.provider_config.nominal_encoder,
             self.provider_config.continuous_encoder,
         )
-        generated_data = await self.generate_from_encoded_data(encoded_data, preprocessor)
+        if self.synth_count == 0:
+            log.info("[%s] synth_count is 0, so no generator is started", self.run_id)
+            generated_data = pd.DataFrame(columns=list(preprocessor.get_feature_names_out()))
+        else:
+            generated_data = await self.generate_from_encoded_data(encoded_data, preprocessor)
         result, failed_columns = _restore_source_dtypes(
             inverse_transform_data(generated_data, preprocessor), sample_df.dtypes
         )
