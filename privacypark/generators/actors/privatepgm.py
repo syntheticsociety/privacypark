@@ -43,10 +43,7 @@ class PrivatePGMActor(AbstractActor[ModelProtocol]):
         encoded as integers 0..n_bins-1, but with float64 dtypes. mbi's Dataset inspects dtypes and
         rejects non-integer dtypes ("Expected integer data, got float64").
         """
-        values = data.select_dtypes("number")
-        if values.shape[1] != data.shape[1]:
+        try:
+            return data.astype(np.int64)
+        except (TypeError, ValueError):
             return data
-        array = values.to_numpy(dtype=float)
-        if not np.isfinite(array).all() or (array % 1 != 0).any():
-            return data
-        return data.astype(np.int64)

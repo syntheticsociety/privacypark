@@ -115,22 +115,9 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
 
         cat_cols = set(identify_categorical(data))
         con_cols = set(identify_continuous(data))
-        remain_cols = set(data.columns) - cat_cols - con_cols
-        if remain_cols:
-            self._log_warning(
-                f"Columns are neither categorical nor continuous and will be treated as categorical: {remain_cols}",
-            )
-            cat_cols.update(remain_cols)
 
-        self._log_info(
-            "Feature types: %d categorical, %d continuous, %d other",
-            len(cat_cols),
-            len(con_cols),
-            len(remain_cols),
-        )
+        self._log_info("Feature types: %d categorical, %d continuous", len(cat_cols), len(con_cols))
 
-        if not data.columns.is_unique:
-            raise ValueError("TabPFN requires unique column names.")
         model.set_categorical_features(sorted(cast("int", data.columns.get_loc(col)) for col in cat_cols))
         model.fit(torch.tensor(data.to_numpy(), dtype=torch.float32))
         self._columns = data.columns

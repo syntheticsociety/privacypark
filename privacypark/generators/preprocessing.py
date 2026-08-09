@@ -174,34 +174,6 @@ def make_preprocessor_from_domain_config(
     return preprocessor
 
 
-def _is_scalar_na(value: object) -> bool:
-    """Return whether one value is missing, including ``NaN``, ``None``, and ``pd.NA``."""
-    result = pd.isna(value)
-    return bool(result) if isinstance(result, bool | np.bool_) else False
-
-
-def _check_uniform_categorical_values(df: pd.DataFrame, columns: list[str]) -> None:
-    """Reject a category column that contains both text and another value type.
-
-    scikit-learn accepts categories that are all text or all numbers. Its error
-    for mixed values does not identify the column, so this check reports a more
-    useful error. Converting every value to text would be unsafe because the
-    number ``1`` and the text ``"1"`` would become the same category.
-    """
-    for col in columns:
-        series = df[col]
-        if series.dtype != object:
-            continue
-        types = {type(value).__name__ for value in series if not _is_scalar_na(value)}
-        if len(types) > 1 and "str" in types:
-            msg = (
-                f"Categorical column {col!r} mixes strings with other types ({sorted(types)}). "
-                "scikit-learn's encoders require uniformly string or uniformly numeric values; "
-                "cast the column to a single type before encoding."
-            )
-            raise ValueError(msg)
-
-
 def transform_data(
     df: pd.DataFrame,
     domain_conf: DomainConfig,
@@ -213,13 +185,6 @@ def transform_data(
     We assume the data has already been validated by ``privacypark.modules.generation.validation``.
     """
     domain_conf.validate_dataset(df)
-
-    encoded_categoricals = [
-        col
-        for col, feat in domain_conf.features.items()
-        if feat == FeatureType.ordinal or (feat == FeatureType.nominal and nominal_encoder != "passthrough")
-    ]
-    _check_uniform_categorical_values(df, encoded_categoricals)
 
     processor = make_preprocessor_from_domain_config(domain_conf, nominal_encoder, continuous_encoder)
     preprocessed_df: pd.DataFrame = processor.fit_transform(df)  # type: ignore[assignment]
@@ -348,9 +313,6 @@ def _infer_dpart_bound(column: pd.Series) -> DPartBound:
         raise ValueError(msg)
 
     if pd.api.types.is_numeric_dtype(column) and not pd.api.types.is_bool_dtype(column):
-        if pd.api.types.is_complex_dtype(column):
-            msg = f"Encoded column {column.name!r} has a complex dtype, which DPart does not support."
-            raise TypeError(msg)
         lower, upper = float(column.min()), float(column.max())
         if not np.isfinite([lower, upper]).all():
             msg = f"Encoded column {column.name!r} contains non-finite values, which DPart does not support."
@@ -360,12 +322,6 @@ def _infer_dpart_bound(column: pd.Series) -> DPartBound:
     categories = []
     for value in column.unique():
         category = value.item() if isinstance(value, np.generic) else value
-        if not isinstance(category, str | int | float | bool):
-            msg = (
-                f"Encoded categorical column {column.name!r} contains {type(category).__name__} values, "
-                "which cannot be passed to DPart through JSON."
-            )
-            raise TypeError(msg)
         if isinstance(category, float) and not np.isfinite(category):
             msg = f"Encoded column {column.name!r} contains non-finite values, which DPart does not support."
             raise ValueError(msg)
@@ -381,15 +337,7 @@ def _infer_dpart_bound(column: pd.Series) -> DPartBound:
 
 def _prepare_dpart_range(column: pd.Series, bound: DPartBound) -> DPartBound:
     """Validate a numeric bound against its data and make it safe for DPart."""
-    if not pd.api.types.is_numeric_dtype(column) or pd.api.types.is_complex_dtype(column):
-        msg = f"Encoded column {column.name!r} is not real-valued but has numeric DPart bounds."
-        raise TypeError(msg)
-
     lower, upper = float(bound["min"]), float(bound["max"])
-    if not np.isfinite([lower, upper]).all() or lower > upper:
-        msg = f"Encoded column {column.name!r} has invalid DPart bounds [{lower}, {upper}]."
-        raise ValueError(msg)
-
     values = column.to_numpy(dtype=float)
     # Rounding can put a converted value just beyond the stated range. For
     # example, MinMaxScaler can return 1.0000000000000002 instead of 1.
@@ -453,19 +401,6 @@ def get_bounds_from_preprocessor(
     round-trips through DPart's OrdinalEncoder instead.
     """
     output_columns = list(preprocessor.get_feature_names_out())
-    if encoded_data.empty:
-        msg = "Encoded data is empty; DPart requires at least one row and one column."
-        raise ValueError(msg)
-    if encoded_data.columns.has_duplicates:
-        msg = "Encoded data has duplicate columns, which cannot be mapped to DPart bounds safely."
-        raise ValueError(msg)
-    if list(encoded_data.columns) != output_columns:
-        msg = (
-            "Encoded data columns do not match the fitted preprocessor output. "
-            f"Expected {output_columns}, got {list(encoded_data.columns)}."
-        )
-        raise ValueError(msg)
-
     bounds = {column: _infer_dpart_bound(encoded_data[column]) for column in output_columns}
 
     for name, transformer, _ in preprocessor.transformers_:
