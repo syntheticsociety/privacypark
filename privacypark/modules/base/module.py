@@ -26,7 +26,7 @@ class AbstractModule(ABC):
         self.name = name
         self.cfg = cfg
         self.ui = ui
-        self.logger = logging.getLogger(f"privacypark.modules.{name}")
+        self.logger = logging.getLogger(f"privacypark.modules.{name.removeprefix('privacypark.modules.')}")
 
     @abstractmethod
     async def run(self) -> typing.Any:
