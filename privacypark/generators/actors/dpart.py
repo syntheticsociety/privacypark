@@ -84,6 +84,4 @@ class DPartActor(AbstractActor[DPartModelProtocol]):
             self._log_warning("DPart reported a privacy issue: %s", entry.message)
 
     def generate(self, model: DPartModelProtocol, count: int) -> pd.DataFrame:
-        if not isinstance(count, int):
-            raise TypeError(f"'count' must be an integer, but got {count!r} (type: {type(count).__name__}).")
         return model.sample(count)

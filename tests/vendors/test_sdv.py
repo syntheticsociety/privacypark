@@ -8,7 +8,7 @@ from .helpers import make_actor
     ("column", "expected"),
     [
         (pd.Series([1.5, 2.5]), "numerical"),
-        (pd.Series([True, False]), "boolean"),
+        (pd.Series([True, False]), "numerical"),
         (pd.Series(["a", "b"], dtype="object"), "categorical"),
         (pd.Series(["a", "b"], dtype="category"), "categorical"),
     ],
@@ -21,9 +21,11 @@ def test_real_sdv_metadata_accepts_the_inferred_types(column, expected):
     assert metadata.tables["table"].columns["col"]["sdtype"] == expected
 
 
-def test_metadata_rejects_unsupported_dtypes():
+def test_a_bool_column_reaches_the_metadata_as_a_number():
     actor = make_actor("sdv", "GaussianCopulaSynthesizer")
-    data = pd.DataFrame({"when": pd.to_datetime(["2024-01-01", "2024-01-02"])})
 
-    with pytest.raises(TypeError, match="Unsupported column type"):
-        actor.generate_metadata(data)
+    prepared = actor.prepare_data(pd.DataFrame({"flag": [True, False]}))
+    metadata = actor.generate_metadata(prepared)
+
+    assert prepared["flag"].dtype == "int64"
+    assert metadata.tables["table"].columns["flag"]["sdtype"] == "numerical"

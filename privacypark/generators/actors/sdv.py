@@ -40,12 +40,8 @@ class SDVActor(AbstractActor[ModelProtocol]):
                 or pd.api.types.is_string_dtype(column)
             ):
                 sdtype = "categorical"
-            elif pd.api.types.is_bool_dtype(column):
-                sdtype = "boolean"
-            elif pd.api.types.is_numeric_dtype(column):
-                sdtype = "numerical"
             else:
-                raise TypeError(f"Unsupported column type: {column.dtype} for column {name}")
+                sdtype = "numerical"
             columns[name] = {"sdtype": sdtype}
         return Metadata.load_from_dict({"columns": columns})
 

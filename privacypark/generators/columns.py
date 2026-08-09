@@ -14,37 +14,12 @@ log = logging.getLogger(__name__)
 
 
 def ensure_numpy_dtypes(df: pd.DataFrame) -> pd.DataFrame:
-    """Return a copy whose columns use data types supported by NumPy libraries.
-
-    pandas has special types such as ``Int64``, ``Float64``, and ``string`` that
-    can hold missing values. Some libraries do not support these types.
-
-    Text and category columns become ``object`` columns, which keeps their labels
-    unchanged. Integer and Boolean columns with missing values use a broader type
-    because their NumPy types cannot hold missing values.
-    """
+    """Return a copy whose text and category columns use the ``object`` data type supported by numpy."""
     df = df.copy()
     for col in df.columns:
         series = df[col]
-        dtype = series.dtype
-        if isinstance(dtype, pd.CategoricalDtype) or pd.api.types.is_string_dtype(dtype):
+        if isinstance(series.dtype, pd.CategoricalDtype) or pd.api.types.is_string_dtype(series.dtype):
             df[col] = series.astype(object)
-        elif pd.api.types.is_extension_array_dtype(dtype):
-            numpy_dtype = getattr(dtype, "numpy_dtype", None)
-            if numpy_dtype is None:
-                # Types such as intervals, periods, time-zone-aware dates, and
-                # sparse values have no direct NumPy equivalent.
-                msg = (
-                    f"Column {col!r} has the pandas extension dtype {dtype}, which has no numpy "
-                    "equivalent. Convert it to a numeric or string column before generation."
-                )
-                raise ValueError(msg)
-            if numpy_dtype.kind in "iub" and series.isna().any():
-                # A standard integer cannot hold a missing value. A broader type
-                # preserves the data instead of failing during conversion.
-                df[col] = series.astype("float64" if numpy_dtype.kind in "iu" else object)
-            else:
-                df[col] = series.astype(numpy_dtype)
     return df
 
 
@@ -81,10 +56,6 @@ PREFIX_KINDS: dict[Prefixes, ColumnKind] = {
     Prefixes.PASSTHROUGH: "passthrough",
     Prefixes.PASSTHROUGH_EXTRA: "passthrough",
 }
-
-CONTINUOUS_PREFIXES = tuple(prefix.value for prefix, kind in PREFIX_KINDS.items() if kind == "continuous")
-CATEGORICAL_PREFIXES = tuple(prefix.value for prefix, kind in PREFIX_KINDS.items() if kind == "categorical")
-PASSTHROUGH_PREFIXES = tuple(prefix.value for prefix, kind in PREFIX_KINDS.items() if kind == "passthrough")
 
 
 def identify_column_types(df: pd.DataFrame) -> tuple[list[str], list[str]]:

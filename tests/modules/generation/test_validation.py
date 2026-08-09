@@ -137,7 +137,7 @@ def test_a_repeated_column_name_is_rejected_and_named(tmp_path: Path) -> None:
     path.write_text("a,b,a\n1,2,3\n")
     assert list(pd.read_csv(path).columns) == ["a", "b", "a.1"]
 
-    with pytest.raises(DuplicateColumnError, match=r"\['a'\] more than once"):
+    with pytest.raises(DuplicateColumnError, match=r"duplicate column\(s\) \['a'\]"):
         check_columns(read_header(path), path)
 
 

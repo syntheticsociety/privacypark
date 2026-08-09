@@ -17,13 +17,7 @@ from sklearn.preprocessing import KBinsDiscretizer, MinMaxScaler, OneHotEncoder,
 
 from privacypark.datatypes import DomainConfig, NominalEncoderType
 from privacypark.datatypes.encoders import ContinuousEncoderType
-from privacypark.generators.columns import (
-    CATEGORICAL_PREFIXES,
-    CONTINUOUS_PREFIXES,
-    PREFIX_KINDS,
-    Prefixes,
-    identify_column_types,
-)
+from privacypark.generators.columns import PREFIX_KINDS, Prefixes, identify_column_types
 from privacypark.generators.preprocessing import (
     get_bounds_from_preprocessor,
     inverse_transform_data,
@@ -456,15 +450,14 @@ class TestDataTransformation:
             "nominal_as_ordinal_auto__cat": {"min": 0.0, "max": 2.0},
         }
 
-    def test_dpart_bounds_reject_raw_or_reordered_columns(self) -> None:
+    def test_dpart_bounds_read_columns_by_name_not_by_position(self) -> None:
         data = pd.DataFrame({"value": [10.0, 20.0], "cat": ["a", "b"]})
         config = DomainConfigFactory.create({"value": "continuous", "cat": "nominal"})
         transformed, processor = transform_data(data, config, "OrdinalEncoder", "minmax")
 
-        with pytest.raises(ValueError, match="do not match"):
-            get_bounds_from_preprocessor(data, processor)
-        with pytest.raises(ValueError, match="do not match"):
-            get_bounds_from_preprocessor(transformed[transformed.columns[::-1]], processor)
+        reordered = get_bounds_from_preprocessor(transformed[transformed.columns[::-1]], processor)
+
+        assert reordered == get_bounds_from_preprocessor(transformed, processor)
 
     def test_dpart_bounds_infer_passthrough_values_from_encoded_columns(self) -> None:
         data = pd.DataFrame({"value": [5.0, 5.0], "flag": [True, False], "cat": ["b", "a"]})
@@ -609,8 +602,8 @@ class TestColumnIdentification:
     @pytest.mark.parametrize(
         ("prefixes", "expected_type"),
         [
-            (CONTINUOUS_PREFIXES, "continuous"),
-            (CATEGORICAL_PREFIXES, "categorical"),
+            ([prefix.value for prefix, kind in PREFIX_KINDS.items() if kind == "continuous"], "continuous"),
+            ([prefix.value for prefix, kind in PREFIX_KINDS.items() if kind == "categorical"], "categorical"),
             (["minmax__"], "continuous"),
             (["nominal_onehot__"], "categorical"),
             (["ordinal_manual__"], "categorical"),
