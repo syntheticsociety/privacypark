@@ -123,8 +123,6 @@ def create_mock_processor(mocker: Mock, transform_result: pd.DataFrame | None = 
     result = transform_result if transform_result is not None else pd.DataFrame({"transformed": [1, 2, 3, 4]})
     mock = Mock()
     mock.fit_transform.return_value = mock.transform.return_value = result
-    # Prevent iteration errors: transform_data walks the configured transformers before
-    # fitting and the fitted ones (transformers_) afterwards.
     mock.transformers = mock.transformers_ = []
     mocker.patch("privacypark.generators.preprocessing.make_preprocessor_from_domain_config", return_value=mock)
     return mock

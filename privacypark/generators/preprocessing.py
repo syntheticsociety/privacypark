@@ -202,40 +202,16 @@ def _check_uniform_categorical_values(df: pd.DataFrame, columns: list[str]) -> N
             raise ValueError(msg)
 
 
-def _check_numeric_continuous_values(df: pd.DataFrame, columns: list[str]) -> None:
-    """Reject a continuous column holding values that cannot be read as numbers.
-
-    scikit-learn raises "could not convert string to float: 'n/a'" without naming the
-    column, so a single stray value in a wide dataset means hunting through every
-    continuous column. Only report values that genuinely fail to convert: a column of
-    numeric text converts fine and must keep working.
-    """
-    for col in columns:
-        series = df[col]
-        if pd.api.types.is_numeric_dtype(series):
-            continue
-        unconvertible = pd.to_numeric(series, errors="coerce").isna() & series.notna()
-        if unconvertible.any():
-            offending = sorted({repr(value) for value in series[unconvertible]})
-            msg = (
-                f"Continuous column {col!r} contains {int(unconvertible.sum())} value(s) that are not "
-                f"numbers: {', '.join(offending[:5])}"
-                f"{', ...' if len(offending) > 5 else ''}. Clean the column, or declare it as a nominal "
-                "or ordinal feature in the domain configuration."
-            )
-            raise ValueError(msg)
-
-
 def transform_data(
     df: pd.DataFrame,
     domain_conf: DomainConfig,
     nominal_encoder: NominalEncoderType,
     continuous_encoder: ContinuousEncoderType,
 ) -> tuple[pd.DataFrame, ColumnTransformer]:
-    """Prepare a DataFrame as configured and return it with the fitted converter."""
-    if df.shape[0] == 0 or df.shape[1] == 0:
-        raise ValueError("The DataFrame has no rows or no columns; ColumnTransformer cannot transform it.")
+    """Prepare a DataFrame as configured and return it with the fitted converter.
 
+    We assume the data has already been validated by ``privacypark.modules.generation.validation``.
+    """
     domain_conf.validate_dataset(df)
 
     encoded_categoricals = [
@@ -244,23 +220,9 @@ def transform_data(
         if feat == FeatureType.ordinal or (feat == FeatureType.nominal and nominal_encoder != "passthrough")
     ]
     _check_uniform_categorical_values(df, encoded_categoricals)
-    _check_numeric_continuous_values(
-        df, [col for col, feat in domain_conf.features.items() if feat == FeatureType.continuous]
-    )
 
     processor = make_preprocessor_from_domain_config(domain_conf, nominal_encoder, continuous_encoder)
-
     preprocessed_df: pd.DataFrame = processor.fit_transform(df)  # type: ignore[assignment]
-
-    for _name, transformer, cols in processor.transformers_:
-        if isinstance(transformer, MinMaxScaler) and not np.isfinite(transformer.data_range_).all():
-            # An all-missing or overflowing range collapses the scale to zero. Restoring
-            # that column would then produce only missing values.
-            bad = [col for col, rng in zip(cols, transformer.data_range_, strict=True) if not np.isfinite(rng)]
-            raise ValueError(
-                f"Continuous column(s) {bad} have a non-finite value range (all-NaN, infinite values, "
-                f"or a span overflowing float64); minmax scaling would corrupt them."
-            )
 
     return preprocessed_df, processor
 

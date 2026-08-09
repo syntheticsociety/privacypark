@@ -313,16 +313,22 @@ search_path = ["privacypark", "tests"]
 project-excludes = [
     "privacypark/vendors",
 ]
-replace-imports-with-any = [
-    "dpart.engines",
-    "sdv.metadata",
-    "sdv.single_table",
-    "synthcity.plugins",
-    "tablediffusion",
-    "tablediffusion.models",
-    "tabpfn",
-    "tabpfn.model_loading",
-    "tabpfn_extensions.unsupervised",
-]
 python-version = "3.14"
 python-interpreter = ".pixi/envs/env-tests/bin/python"
+site-package-path = [
+    ".pixi/envs/env-tests/lib/python3.14/site-packages",
+    ".pixi/envs/env-sdv/lib/python3.14/site-packages",
+    ".pixi/envs/env-dpart/lib/python3.10/site-packages",
+    ".pixi/envs/env-synthcity/lib/python3.10/site-packages",
+    ".pixi/envs/env-ctabgan-cpu/lib/python3.10/site-packages",
+    ".pixi/envs/env-tabpfn-cpu/lib/python3.10/site-packages",
+    ".pixi/envs/env-privatepgm-cpu/lib/python3.10/site-packages",
+]
+
+# Cannot be installed on a CPU-only machine
+[[tool.pyrefly.sub-config]]
+matches = "privacypark/generators/actors/tablediffusion.py"
+replace-imports-with-any = [
+    "tablediffusion",
+    "tablediffusion.models",
+]
