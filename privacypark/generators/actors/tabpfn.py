@@ -17,6 +17,11 @@ from privacypark.generators.devices import torch_device
 from privacypark.generators.registry import register_provider
 
 
+# tabpfn is slow on CPU. We could set TABPFN_ALLOW_CPU_LARGE_DATASET, even ignore limits with
+# ignore_pretraining_limits=False, but it is best to run this model within reasonable limits
+MAX_SAMPLES_ON_CPU = 1_000
+
+
 class TensorProtocol(Protocol):
     def cpu(self) -> TensorProtocol: ...
     def numpy(self) -> np.ndarray: ...
@@ -56,10 +61,28 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
             download_all_models(cache_dir)
         return cache_dir
 
+    def limits(self) -> tuple[int, int]:
+        """Return a tuple of row and feature limits we enforce for TabPFN here."""
+        from tabpfn.inference_config import InferenceConfig
+        from tabpfn.settings import settings
+
+        config = InferenceConfig.get_default("multiclass", settings.tabpfn.model_version)
+        max_rows = config.MAX_NUMBER_OF_SAMPLES
+        if torch_device() == "cpu":
+            max_rows = min(max_rows, MAX_SAMPLES_ON_CPU)
+        return max_rows, config.MAX_NUMBER_OF_FEATURES
+
     def prepare_data(self, data: pd.DataFrame) -> pd.DataFrame:
-        if data.shape[0] > 100_000:
-            self._log_info("Subsampling data from %i to 100,000 rows for TabPFN 2.5", data.shape[0])
-            data = data.sample(n=100_000, replace=False)
+        max_rows, max_features = self.limits()
+        if data.shape[1] > max_features:
+            raise ValueError(
+                f"TabPFN accepts at most {max_features} features, but the encoded data has "
+                f"{data.shape[1]}. Reduce the number of columns, encode the categorical columns "
+                "as ordinals rather than OHE, or choose another provider."
+            )
+        if data.shape[0] > max_rows:
+            self._log_info("Subsampling data from %i to %i rows, TabPFN's limit", data.shape[0], max_rows)
+            data = data.sample(n=max_rows, replace=False)
 
         self._log_info("Training with %i samples of %i features", data.shape[0], data.shape[1])
 

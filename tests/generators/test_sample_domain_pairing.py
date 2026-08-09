@@ -259,6 +259,36 @@ async def test_run_restores_source_dtypes_in_saved_csv(tmp_path: Path, mocker) -
     assert [line.split(",")[0] for line in output_path.read_text().splitlines()[1:]] == ["35", "20"]
 
 
+@pytest.mark.asyncio
+async def test_a_synth_count_of_zero_writes_an_empty_csv_without_starting_a_generator(
+    tmp_path: Path, mocker
+) -> None:
+    sample_path = tmp_path / "sample.csv"
+    domain_path = tmp_path / "sample.csv.json"
+    sample_path.write_text("count,score,active,label\n20,1.5,true,alpha\n35,2.5,false,beta\n")
+    domain_path.write_text(
+        '{"features":{"count":"continuous","score":"continuous","active":"nominal","label":"nominal"}}'
+    )
+    runner = SingleRunGenerator(
+        module_name="module.generation",
+        sample_df_path=sample_path,
+        domain_path=domain_path,
+        generator_config=Generator(model="builtin:resample", name="resample"),
+        rep=0,
+        synth_count=0,
+        output_path=tmp_path / "out",
+        resource_pool=ResourcePool(num_gpus=0, num_cpus=1),
+    )
+    generate = mocker.patch.object(runner, "generate_from_encoded_data")
+
+    await runner.run()
+
+    generate.assert_not_called()
+    output = pd.read_csv(runner.output_path / "sample.synthetic.csv")
+    assert output.columns.tolist() == ["count", "score", "active", "label"]
+    assert len(output) == 0
+
+
 def test_restore_source_dtypes_continues_after_invalid_column(caplog) -> None:
     data = pd.DataFrame({"count": [np.nan], "score": [2]})
     dtypes = pd.Series({"count": np.dtype("int64"), "score": np.dtype("float64")})
