@@ -12,7 +12,10 @@ def domain_from_df(df, warn=True):
         warnings.warn(
             "Domain not supplied for the dataset. " "Generated domain may not cover all values."
         )
-    return {attr: len(df[attr].unique()) for attr in df.columns}
+    # PATCH: upstream sizes each attribute by its number of distinct values, but RAP indexes
+    # its one-hot matrix by the value itself, so the size must bound the largest code: codes
+    # that skip values (an empty bin, a category absent from a sample) go outside the bounds.
+    return {attr: int(max(df[attr].max(), len(df[attr].unique()) - 1)) + 1 for attr in df.columns}
 
 
 class RAPBase(ABC):

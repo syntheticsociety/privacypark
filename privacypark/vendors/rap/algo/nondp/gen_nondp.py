@@ -70,6 +70,17 @@ class IterativeAlgoNonDP(IterativeAlgorithmTorch):
         loss = torch.norm(errors, p=self.loss_p) / len(errors)
         return loss
 
+    @staticmethod
+    def _sampling_weights(errors):
+        # PATCH: upstream computes errors / errors.sum(), which is 0/0 -> NaN once the synthetic
+        # answers match the true ones exactly, crashing torch.multinomial. A fully converged
+        # error vector means uniform sampling, so fall back to that.
+        total = errors.sum()
+        if not torch.isfinite(total) or total <= 0:
+            return torch.full_like(errors, 1.0 / max(len(errors), 1))
+        weights = errors / total
+        return torch.nan_to_num(weights, nan=0.0, posinf=0.0, neginf=0.0)
+
     def fit(self, true_answers):
         if self.verbose:
             print("Fitting to query answers...")
@@ -78,7 +89,7 @@ class IterativeAlgoNonDP(IterativeAlgorithmTorch):
 
         syn_answers = self.G.get_qm_answers()
         errors = (true_answers - syn_answers).abs()
-        p = errors / errors.sum()
+        p = self._sampling_weights(errors)
 
         pbar = tqdm(range(self.T)) if self.verbose else range(self.T)
         for t in pbar:
@@ -114,7 +125,7 @@ class IterativeAlgoNonDP(IterativeAlgorithmTorch):
             if self.log_freq > 0 and t % self.log_freq == 0:
                 syn_answers = self.G.get_qm_answers()
                 errors = (true_answers - syn_answers).abs()
-                p = errors / errors.sum()
+                p = self._sampling_weights(errors)  # PATCH: see _sampling_weights
                 self.record_errors(true_answers, syn_answers)
                 if self.save_best and np.min(self.true_max_errors) == self.true_max_errors[-1]:
                     self.save("best.pt")
