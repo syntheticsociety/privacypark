@@ -1,5 +1,7 @@
 """Early reject of data samples that generator would likely fail on."""
 
+import asyncio
+import json
 import logging
 
 from pathlib import Path
@@ -16,6 +18,7 @@ from privacypark.modules.generation.validation import (
     check_columns,
     read_header,
     validate_sample,
+    warn_high_cardinality,
     warn_missing_values,
 )
 
@@ -252,3 +255,82 @@ async def test_missing_values_are_warned_about_once_per_run_not_once_per_repetit
     # Not at the level the progress messages use: this run is heading for a refusal in a worker.
     assert warned[0].levelno == logging.WARNING
     assert "dpart:privbayes will reject them" in caplog.text
+
+
+class TestHighCardinalityWarning:
+    """Test what happens when privacypark is given datasets with identifier-like columns"""
+
+    @staticmethod
+    def _domain(feature: str = "nominal") -> DomainConfig:
+        return DomainConfig.from_dict({"features": {"code": feature, "age": "continuous"}})
+
+    @staticmethod
+    def _frame(distinct: int, rows: int) -> pd.DataFrame:
+        codes = [f"C{index % distinct}" for index in range(rows)]
+        return pd.DataFrame({"code": codes, "age": [float(index) for index in range(rows)]})
+
+    @pytest.mark.parametrize("feature", ["nominal", "ordinal"])
+    def test_one_value_per_row_is_reported(self, feature: str, caplog) -> None:
+        with caplog.at_level(logging.WARNING):
+            warn_high_cardinality(self._frame(500, 500), Path("acs.csv"), self._domain(feature))
+
+        assert any("almost one value per row" in record.message for record in caplog.records)
+        assert any("code" in record.getMessage() for record in caplog.records)
+
+    @pytest.mark.parametrize(("distinct", "rows"), [(51, 5000), (3, 500), (10, 100)])
+    def test_an_ordinary_category_column_is_not_reported(self, distinct: int, rows: int, caplog) -> None:
+        with caplog.at_level(logging.WARNING):
+            warn_high_cardinality(self._frame(distinct, rows), Path("acs.csv"), self._domain())
+
+        assert not caplog.records
+
+    def test_a_small_sample_is_not_reported(self, caplog) -> None:
+        with caplog.at_level(logging.WARNING):
+            warn_high_cardinality(self._frame(20, 20), Path("acs.csv"), self._domain())
+
+        assert not caplog.records
+
+    def test_a_continuous_column_is_not_reported(self, caplog) -> None:
+        domain = DomainConfig.from_dict({"features": {"code": "continuous", "age": "continuous"}})
+        frame = pd.DataFrame({"code": [float(index) for index in range(500)], "age": [1.0] * 500})
+
+        with caplog.at_level(logging.WARNING):
+            warn_high_cardinality(frame, Path("acs.csv"), domain)
+
+        assert not caplog.records
+
+    def test_no_domain_means_nothing_to_check(self, caplog) -> None:
+        with caplog.at_level(logging.WARNING):
+            warn_high_cardinality(self._frame(500, 500), Path("acs.csv"), None)
+
+        assert not caplog.records
+
+
+def test_ctabgan_and_tablediffusion_reject_missing_values_up_front(caplog) -> None:
+    data = pd.DataFrame({"a": [1.0, np.nan], "b": [3, 4]})
+
+    lines = warnings_for(caplog, data, ["ctabgan:ctabganplus", "tablediffusion:tablediffusion"])
+
+    assert "ctabgan:ctabganplus will reject them" in lines
+    assert "tablediffusion:tablediffusion will reject them" in lines
+
+
+def test_a_run_without_generators_is_refused_before_anything_is_written(tmp_path: Path) -> None:
+    from privacypark.core.exceptions import PrivacyParkError
+    from privacypark.datatypes.workflow import structure_workflow_config
+    from privacypark.modules.generation import GenerationModule
+
+    (tmp_path / "acs.csv").write_text("a,b\n1,x\n2,y\n", encoding="utf-8")
+    (tmp_path / "acs.json").write_text(json.dumps({"features": {"a": "continuous", "b": "nominal"}}), encoding="utf-8")
+    config = structure_workflow_config(
+        {
+            "settings": {"seed": 1, "num_gpus": 0, "modules": ["modules.generation"]},
+            "dataset": {"filename": str(tmp_path / "acs.csv"), "domain": str(tmp_path / "acs.json")},
+            "generators": {},
+            "modules": {"generation": {"output_path": str(tmp_path / "evaluation")}},
+        }
+    )
+
+    with pytest.raises(PrivacyParkError, match="produce no synthetic data"):
+        asyncio.run(GenerationModule(config, None).run())
+    assert not (tmp_path / "evaluation").exists()

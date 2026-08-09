@@ -230,7 +230,7 @@ class TestDataTransformation:
 
         with caplog.at_level(logging.WARNING, logger="privacypark.datatypes.domain"):
             transformed, processor = transform_data(data, config, "OrdinalEncoder", "minmax")
-        assert any("do not match the unique values" in record.message for record in caplog.records)
+        assert any("Not declared in the configuration: ['huge']" in record.message for record in caplog.records)
         assert transformed.iloc[:, 0].tolist() == [0, -1, 2]
 
         recovered = inverse_transform_data(transformed, processor)
@@ -761,3 +761,81 @@ class TestPropertyBased:
             # MinMax should produce values between 0 and 1
             assert (transformed_df >= 0).all().all()
             assert (transformed_df <= 1).all().all()
+
+
+class TestDomainConfigValidation:
+    @pytest.mark.parametrize("bins", [-1, 0, 1])
+    def test_a_bin_count_below_two_is_rejected(self, bins: int) -> None:
+        with pytest.raises(ValueError, match="continuous_binning' must be at least 2"):
+            DomainConfig.from_dict({"features": {"a": "continuous"}, "preprocessing": {"continuous_binning": bins}})
+
+    def test_two_bins_is_accepted(self) -> None:
+        config = DomainConfig.from_dict({"features": {"a": "continuous"}, "preprocessing": {"continuous_binning": 2}})
+        assert config.preprocessing.continuous_binning == 2
+
+    def test_repeated_categories_are_rejected_and_name_the_feature(self) -> None:
+        with pytest.raises(ValueError, match="categories for feature 'size' repeat"):
+            DomainConfig.from_dict(
+                {"features": {"size": "ordinal"}, "features_categories": {"size": ["small", "small", "big"]}}
+            )
+
+    def test_an_empty_category_list_counts_as_no_ordering(self) -> None:
+        with pytest.raises(ValueError, match="Missing category ordering"):
+            DomainConfig.from_dict(
+                {
+                    "features": {"size": "ordinal"},
+                    "features_categories": {"size": []},
+                    "preprocessing": {"missing_ordinal_categories": "error"},
+                }
+            )
+
+    @pytest.mark.parametrize(("action", "warns"), [(None, True), ("ignore", False)])
+    def test_an_ordinal_without_an_order_warns_by_default(self, action, warns, caplog) -> None:
+        domain: dict = {"features": {"severity": "ordinal"}}
+        if action:
+            domain["preprocessing"] = {"missing_ordinal_categories": action}
+
+        with caplog.at_level(logging.WARNING):
+            DomainConfig.from_dict(domain)
+
+        assert ("Missing category ordering" in caplog.text) is warns
+
+    def test_an_ordinal_without_an_order_can_be_made_an_error(self) -> None:
+        with pytest.raises(ValueError, match="Missing category ordering"):
+            DomainConfig.from_dict(
+                {"features": {"severity": "ordinal"}, "preprocessing": {"missing_ordinal_categories": "error"}}
+            )
+
+
+class TestCategoryMismatch:
+    @staticmethod
+    def _domain(action: str = "error") -> DomainConfig:
+        return DomainConfig.from_dict(
+            {
+                "features": {"severity": "ordinal"},
+                "features_categories": {"severity": ["mild", "moderate", "severe", "critical"]},
+                "preprocessing": {"missing_ordinal_categories_in_data": action},
+            }
+        )
+
+    def test_an_undeclared_value_fails_and_says_to_add_it(self) -> None:
+        with pytest.raises(ValueError, match="Not declared") as caught:
+            self._domain().validate_dataset(pd.DataFrame({"severity": ["mild", "fatal"]}))
+
+        message = str(caught.value)
+        assert "Not declared in the configuration: ['fatal']" in message
+        assert "add them to 'features_categories'" in message
+        assert "Declared but absent from this data" in message  # both directions in one report
+
+    def test_a_declared_category_absent_from_a_sample_warns_rather_than_failing(self, caplog) -> None:
+        with caplog.at_level(logging.WARNING):
+            self._domain().validate_dataset(pd.DataFrame({"severity": ["mild", "moderate"]}))
+
+        assert "Declared but absent from this data: ['severe', 'critical']" in caplog.text
+        assert "Not declared in the configuration" not in caplog.text
+
+    def test_that_direction_can_still_be_silenced(self, caplog) -> None:
+        with caplog.at_level(logging.WARNING):
+            self._domain(action="ignore").validate_dataset(pd.DataFrame({"severity": ["mild", "moderate"]}))
+
+        assert not caplog.text

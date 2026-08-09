@@ -45,6 +45,18 @@ def bind_params(hook: Callable[..., Any], params: Mapping[str, Any] | None, sect
     return params
 
 
+def reject_missing_values(data: pd.DataFrame, library: str) -> None:
+    """Reject encoded data with missing values."""
+    missing = [column for column in data.columns if data[column].isna().any()]
+    if not missing:
+        return
+    names = ", ".join(repr(column) for column in missing[:5]) + (", ..." if len(missing) > 5 else "")
+    raise ValueError(
+        f"{library} cannot fit data with missing values: column(s) {names} contain them. "
+        "Impute or drop the missing values in the original dataset before generating."
+    )
+
+
 def validate_privacy_budget(epsilon: float, delta: float | None = None) -> None:
     """Reject budgets that the accountants would turn into a crash or into pure noise."""
     if epsilon is None or epsilon <= 0:
@@ -152,7 +164,17 @@ class AbstractActor(Generic[ModelT]):
 
     def generate_data(self, model: ModelT, count: int) -> pd.DataFrame:
         self._log_debug("Generating %d samples with parameters %s", count, self._gen_params)
-        return self.generate(model, count, **self._gen_params)
+        generated = self.generate(model, count, **self._gen_params)
+
+        # Several models return fewer rows than asked
+        if len(generated) != count:
+            self._log_warning(
+                "%s returned %d row(s), instead of %d requested.",
+                self._model_name,
+                len(generated),
+                count,
+            )
+        return generated
 
     @deterministic
     def fit_and_generate(self, data: Path | pd.DataFrame, count: int | None = None) -> pd.DataFrame:

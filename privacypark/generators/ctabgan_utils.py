@@ -15,6 +15,8 @@ def infer_column_types(
     mixed_mode_max_ratio: float = 0.5,
     cat_min_unique_threshold: int = 50,
     continuous_as_general: bool = False,
+    *,
+    mixed_min_rows: int = 10,
 ) -> dict[str, list[int] | dict[int, list[float]]]:
     """Infer CTAB-GAN column groups from an encoded dataframe."""
     categorical: list[int] = []
@@ -39,8 +41,17 @@ def infer_column_types(
         value_counts = column.value_counts(normalize=True)
         modes = value_counts[value_counts > mixed_high_frequency_threshold].index.tolist()
         if modes and len(modes) < unique_count * mixed_mode_max_ratio:
-            mixed[index] = modes
-            continue
+            remaining = (~column.isin(modes)).sum()
+            if remaining >= mixed_min_rows:
+                mixed[index] = modes
+                continue
+            log.info(
+                "Column %s has only %d row(s) outside its %d mode(s); describing it as continuous "
+                "rather than mixed, which CTAB-GAN could not fit.",
+                column_name,
+                remaining,
+                len(modes),
+            )
 
         if is_integer and unique_count > cat_min_unique_threshold:
             categorical.append(index)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import glob
+import logging
 
 from functools import partial
 from pathlib import Path
@@ -10,6 +11,9 @@ from attrs import Factory, define, field, fields
 from attrs.validators import ge, gt, lt, optional
 
 from .converters import structure
+
+
+log = logging.getLogger(__name__)
 
 
 def _as_str_list(value: Any, expected: str) -> list[str]:
@@ -30,7 +34,12 @@ def _as_str_list(value: Any, expected: str) -> list[str]:
 
 
 _glob_patterns = partial(_as_str_list, expected="a glob pattern or a list of glob patterns")
-_module_names = partial(_as_str_list, expected="a module name or a list of module names")
+
+
+def _module_names(value: Any) -> list[str]:
+    names = _as_str_list(value, expected="a module name or a list of module names")
+    known = {attribute.name for attribute in fields(Modules)}
+    return [f"modules.{name}" if name in known else name for name in names]
 
 
 def _expand_glob(value: str | list[str | Path]) -> list[Path]:
@@ -124,14 +133,33 @@ def _validate_modules_configured(instance: WorkflowConfig, _attribute, value: Mo
         raise ValueError(f"settings.modules runs {names}, but the matching 'modules' block is missing")
 
 
+def _validate_generator_names(_instance, _attribute, value: dict[str, Any]) -> None:
+    """Reject a generator name with characters that would lead to an invalid folder name."""
+    offending = sorted(name for name in value if not name or name == ".." or "\\" in name or name != Path(name).name)
+    if offending:
+        names = ", ".join(repr(name) for name in offending)
+        raise ValueError(
+            f"generator name(s) {names} cannot be used as a folder. Each generator's results go "
+            f"to 'rep=N/model=<name>/'. Use a plain name, for example 'privbayes' rather than "
+            "'dpart/privbayes'."
+        )
+
+
 @define
 class WorkflowConfig:
     settings: Settings = Factory(Settings)
     dataset: Dataset = Factory(Dataset)
-    generators: dict[str, Generator] = Factory(dict)
+    generators: dict[str, Generator] = field(factory=dict, validator=_validate_generator_names)
     modules: Modules = field(default=Factory(Modules), validator=_validate_modules_configured)
 
 
 def structure_workflow_config(data: Any) -> WorkflowConfig:
     """Structure a workflow configuration."""
+    if not isinstance(data, dict):
+        kind = "nothing" if data is None else type(data).__name__
+        msg = (
+            f"A workflow configuration must be a mapping with keys such as 'settings', 'dataset', "
+            f"'generators' and 'modules', but this file holds {kind}."
+        )
+        raise TypeError(msg)
     return structure(data, WorkflowConfig, "workflow configuration")

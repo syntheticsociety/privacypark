@@ -1,6 +1,7 @@
 """Tests for the core workflow module."""
 
 import asyncio
+import logging
 
 from unittest.mock import AsyncMock, MagicMock
 
@@ -93,3 +94,24 @@ async def test_run_workflow_with_ui_surfaces_failure(
         await run_workflow(workflow_config, config_path=config_path, no_rich_ui=False)
 
     failing_ui.wait_for_callback.assert_awaited_once()
+
+
+def _stub_module(mocker: MockerFixture) -> None:
+    module = MagicMock()
+    module.__name__ = "privacypark.test.module"
+    module.run = mock_run_success
+    mocker.patch("importlib.import_module", return_value=module)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("seed", "warns"), [(None, True), (7, False)])
+async def test_an_unseeded_run_warns_that_it_is_not_reproducible(
+    seed: int | None, warns: bool, mocker: MockerFixture, workflow_config: WorkflowConfig, caplog
+) -> None:
+    _stub_module(mocker)
+    workflow_config.settings.seed = seed
+
+    with caplog.at_level(logging.WARNING):
+        await run_modules(workflow_config, None)
+
+    assert ("settings.seed" in caplog.text) is warns

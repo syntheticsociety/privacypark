@@ -8,7 +8,7 @@ from typing import Any, Protocol
 import pandas as pd
 
 from privacypark.generators import ctabgan_utils
-from privacypark.generators.actors.base import AbstractActor
+from privacypark.generators.actors.base import AbstractActor, reject_missing_values
 from privacypark.generators.registry import register_provider
 
 
@@ -35,6 +35,7 @@ class CTABGANActor(AbstractActor[CTABGANModelProtocol]):
         return {"ctabganplus": CTABGANSynthesizer}
 
     def prepare_data(self, data: pd.DataFrame) -> pd.DataFrame:
+        reject_missing_values(data, "CTAB-GAN+")
         return data.infer_objects()
 
     def fit(

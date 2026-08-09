@@ -8,7 +8,7 @@ from sklearn.preprocessing import KBinsDiscretizer, OrdinalEncoder
 
 from privacypark.generators.preprocessing import get_bounds_from_preprocessor
 
-from .helpers import dataset, make_actor
+from .helpers import SEED, dataset, make_actor
 
 
 @pytest.mark.parametrize(
@@ -80,3 +80,29 @@ def test_constant_column_is_one_category_and_still_samples():
 
     assert model.bounds == {column: {"categories": [0.0]}}
     assert sampled[column].tolist() == [0.0] * 5
+
+
+@pytest.mark.parametrize("columns", [["a"], ["b"], ["a", "b"]])
+def test_dpsynthpop_rejects_constant_columns_it_cannot_fit(columns: list[str]) -> None:
+    rng = np.random.default_rng(0)
+    varying = rng.integers(0, 4, 120).astype(float)
+    data = pd.DataFrame(
+        {
+            "a": np.zeros(120) if "a" in columns else varying,
+            "b": np.zeros(120) if "b" in columns else varying,
+        }
+    )
+    actor = make_actor("dpart", "dpsynthpop", {"epsilon": 1.0})
+
+    with pytest.raises(ValueError, match="DPsynthpop fits a classifier per column"):
+        actor.fit_and_generate(data, _random_seed=SEED)
+
+
+def test_dpsynthpop_still_fits_when_every_column_varies() -> None:
+    rng = np.random.default_rng(1)
+    data = pd.DataFrame({"a": rng.integers(0, 4, 120).astype(float), "b": rng.integers(0, 3, 120).astype(float)})
+    actor = make_actor("dpart", "dpsynthpop", {"epsilon": 1.0})
+
+    generated = actor.fit_and_generate(data, _random_seed=SEED)
+
+    assert generated.shape == data.shape

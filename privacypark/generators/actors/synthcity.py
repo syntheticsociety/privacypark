@@ -54,7 +54,27 @@ class SynthCityActor(AbstractActor[SynthCityModelProtocol]):
         except ValueError as exc:
             raise ModelNotFoundError(model_name) from exc
 
+    def _warn_unconfigured_budget(self, plugin_params: dict[str, Any]) -> None:
+        """Warn when a differentially private plugin will fall back to the library's default budget."""
+        import inspect
+
+        try:
+            signature = inspect.signature(self._get_model_cls(self._model_name).__init__)
+        except (TypeError, ValueError):  # pragma: no cover - a plugin without an inspectable init
+            return
+        accepted = {name: signature.parameters[name].default for name in PRIVACY_PARAMS if name in signature.parameters}
+        if not accepted or set(plugin_params) & set(accepted):
+            return
+        self._log_warning(
+            "synthcity's %r plugin takes a privacy budget and none is configured, so it will use "
+            "its own default (%s). That budget is not recorded anywhere in the workflow: set it "
+            "in model_params so the run says what it spent.",
+            self._model_name,
+            ", ".join(f"{name}={default!r}" for name, default in sorted(accepted.items())),
+        )
+
     def build_model(self, data: pd.DataFrame, **plugin_params: Any) -> SynthCityModelProtocol:
+        self._warn_unconfigured_budget(plugin_params)
         if self._model_name == "pategan" and plugin_params.get("delta") is not None:
             self._log_warning(
                 "PATEGAN ignores delta=%s and calculates it from the training data.", plugin_params["delta"]
@@ -77,6 +97,4 @@ class SynthCityActor(AbstractActor[SynthCityModelProtocol]):
         if df.shape[0] == 0:
             raise ValueError(f"Generated DataFrame is empty but expected {count} rows.")
 
-        if df.shape[0] != count:
-            self._log_warning("Generated DataFrame has %d rows, but expected %d.", df.shape[0], count)
         return df

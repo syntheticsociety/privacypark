@@ -12,7 +12,7 @@ from typing import Any, Protocol
 import numpy as np
 import pandas as pd
 
-from privacypark.generators.actors.base import AbstractActor
+from privacypark.generators.actors.base import AbstractActor, reject_missing_values
 from privacypark.generators.devices import cuda_available
 from privacypark.generators.registry import register_provider
 
@@ -55,6 +55,10 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
             "pategan": tablediffusion.models.PATEGAN_Synthesiser,
             "tablediffusion": tablediffusion.models.TableDiffusion_Synthesiser,
         }
+
+    def prepare_data(self, data: pd.DataFrame) -> pd.DataFrame:
+        reject_missing_values(data, "TableDiffusion")
+        return super().prepare_data(data)
 
     def get_discrete_columns(self, data: pd.DataFrame) -> list[str]:
         return [

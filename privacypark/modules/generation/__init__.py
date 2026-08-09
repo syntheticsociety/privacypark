@@ -15,6 +15,7 @@ from privacypark.modules.generation.validation import (
     check_columns,
     read_header,
     validate_sample,
+    warn_high_cardinality,
     warn_missing_values,
 )
 from privacypark.utils import derive_seed, make_rng
@@ -85,11 +86,21 @@ class GenerationModule(AbstractModule):
 
             if repetition == 0:  # Warn once per run
                 warn_missing_values(sample, dataset_path, self.models)
+                warn_high_cardinality(sample, dataset_path, domain)
 
             domain_copy_path = output_dir / (dataset_path.stem + ".sample.csv.json")
             domain_copy_path.unlink(missing_ok=True)
             domain_copy_path.symlink_to(domain_path.resolve())
             log.info("Created %s", domain_copy_path)
+
+    def _check_generators(self) -> None:
+        if not self.cfg.generators:
+            msg = (
+                "No generators are configured, so this run would prepare the samples and produce "
+                "no synthetic data. Add at least one entry under 'generators', for example "
+                "'hist: {model: builtin:indhist}'."
+            )
+            raise PrivacyParkError(msg)
 
     def _check_datasets(self) -> None:
         """Check and reject datasets that have only one single column, or duplicate column names."""
@@ -98,6 +109,7 @@ class GenerationModule(AbstractModule):
 
     async def run(self) -> None:
         self._check_datasets()
+        self._check_generators()
 
         # 1. Prepare the samples
         self.logger.info("Creating samples of the input dataset")
