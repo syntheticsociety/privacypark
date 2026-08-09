@@ -14,6 +14,7 @@ import pandas as pd
 from privacypark import utils
 from privacypark.core.exceptions import ModelNotFoundError, UnknownParameterError
 from privacypark.utils import deterministic
+from privacypark.utils.random import seeded_default_rng
 
 
 class ModelProtocol(Protocol):
@@ -161,5 +162,6 @@ class AbstractActor(Generic[ModelT]):
         if count is None:
             count = data.shape[0]
 
-        model = self.fit_model(data)
-        return self.generate_data(model, count)
+        with seeded_default_rng(self.seed, label=self._model_name):
+            model = self.fit_model(data)
+            return self.generate_data(model, count)

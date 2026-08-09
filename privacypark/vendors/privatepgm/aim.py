@@ -32,7 +32,9 @@ def downward_closure(Ws):
     ans = set()
     for proj in Ws:
         ans.update(powerset(proj))
-    return sorted(ans, key=len)
+    # PATCH: upstream sorts by length alone, leaving equal-length cliques in set/hash order, so
+    # results depended on PYTHONHASHSEED; tie-breaking on the clique makes the order total.
+    return sorted(ans, key=lambda cl: (len(cl), cl))
 
 
 def hypothetical_model_size(domain, cliques):

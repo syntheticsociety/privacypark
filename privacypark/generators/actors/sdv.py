@@ -59,7 +59,25 @@ class SDVActor(AbstractActor[ModelProtocol]):
         self._log_debug("Setting metadata for SDV model: %s", metadata)
         return super().build_model(data, metadata=metadata, **model_params)
 
+    def _seed_sampling(self, model: ModelProtocol) -> None:
+        """Ensure that sdv sampling draws its random numbers from our seeded PRNG,
+        not from its hard-coded ``FIXED_RNG_SEED``.
+        """
+        if (seed := self.seed) is None:
+            return
+        # Public in some SDV versions, underscore-private in others.
+        setter = getattr(model, "set_random_state", None) or getattr(model, "_set_random_state", None)
+        if setter is None:
+            self._log_warning(
+                "This SDV version exposes no way to set the sampling random state, so repetitions "
+                "of %s may all return the same rows.",
+                self._model_name,
+            )
+            return
+        setter(seed)
+
     def generate(
         self, model: ModelProtocol, count: int, *, output_file_path: str = "disable", **gen_params: Any
     ) -> pd.DataFrame:
+        self._seed_sampling(model)
         return model.sample(count, output_file_path=output_file_path, **gen_params)

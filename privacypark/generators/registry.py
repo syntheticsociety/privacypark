@@ -26,6 +26,7 @@ class ProviderConfig:
     pixi_env: str | None = None
     cpu_pixi_env: str | None = None
     env_vars: dict[str, str] = field(default_factory=dict)
+    deterministic_env_vars: dict[str, str] = field(default_factory=dict)  # applied only from settings.deterministic
     nominal_encoder: NominalEncoderType = "OrdinalEncoder"
     continuous_encoder: ContinuousEncoderType = "minmax"
     num_cpus: float | Callable[[str], float] = 1.0
@@ -83,6 +84,7 @@ class GeneratorRegistry:
             num_cpus=cls._resolve_amount(config.num_cpus, model),
             num_gpus=cls._resolve_amount(config.num_gpus, model),
             env_vars=dict(config.env_vars),
+            deterministic_env_vars=dict(config.deterministic_env_vars),
         )
 
     @classmethod

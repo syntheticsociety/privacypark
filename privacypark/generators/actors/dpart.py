@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import contextlib
+import itertools
+import random
 import warnings
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import Any, Protocol
 
 import pandas as pd
 
 from privacypark.generators.actors.base import AbstractActor
 from privacypark.generators.registry import register_provider
+from privacypark.utils.random import derive_seed
 
 
 def _privacy_warning_categories() -> tuple[type[Warning], ...]:
@@ -20,6 +24,42 @@ def _privacy_warning_categories() -> tuple[type[Warning], ...]:
     except ImportError:  # diffprivlib only ships with the dpart environment
         return ()
     return (PrivacyLeakWarning,)
+
+
+@contextlib.contextmanager
+def _seeded_diffprivlib(seed: int | None) -> Iterator[None]:
+    """Replaces diffprivlib's DP noise source, ``secrets.SystemRandom``, with a seeded PRNG.
+
+    dpart's own noise comes from numpy's global generator, which the worker seeds correctly. But the
+    diffprivlib library draws its DP noise from ``secrets.SystemRandom`` and from an unseeded
+    ``np.random.default_rng()``, both unpredictable sources of entropy that are very useful for
+    production use. As a benchmark, privacypark needs reproducibility so we replace both sources
+    with seeded PRNGs, derived from the run seed.
+    """
+    if seed is None:
+        yield
+        return
+    try:
+        from diffprivlib.mechanisms import base as dp_base
+    except ImportError:  # Defensive check, diffprivlib is used only for the dpart environment
+        yield
+        return
+
+    mechanisms = itertools.count()
+
+    class _SeededSecrets:
+        """Stand-in for the ``secrets`` module bound inside ``diffprivlib.mechanisms.base``."""
+
+        @staticmethod
+        def SystemRandom() -> random.Random:
+            return random.Random(derive_seed("diffprivlib", next(mechanisms), base=seed))  # noqa: S311
+
+    original_secrets = dp_base.secrets
+    dp_base.secrets = _SeededSecrets()
+    try:
+        yield
+    finally:
+        dp_base.secrets = original_secrets
 
 
 class DPartModelProtocol(Protocol):
@@ -79,7 +119,8 @@ class DPartActor(AbstractActor[DPartModelProtocol]):
             warnings.simplefilter("ignore")
             for category in _privacy_warning_categories():
                 warnings.simplefilter("always", category)
-            model.fit(data)
+            with _seeded_diffprivlib(self.seed):
+                model.fit(data)
         for entry in caught:
             self._log_warning("DPart reported a privacy issue: %s", entry.message)
 

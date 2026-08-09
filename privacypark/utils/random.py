@@ -1,11 +1,16 @@
 """Random utilities for privacypark."""
 
+import contextlib
+import sys
 import zlib
+
+from collections import Counter
+from collections.abc import Iterator
 
 import numpy as np
 
 
-RANDOM_SEED: int | None = None # Global random seed for reproducibility (None means "do not seed")
+RANDOM_SEED: int | None = None  # Global random seed for reproducibility (None means "do not seed")
 
 
 STRICT_DETERMINISM: bool = False  # When True, seed_random also enables deterministic torch/cuDNN kernels
@@ -23,16 +28,19 @@ def seed_random(seed: int | None, *, strict: bool = False) -> None:
         return
 
     import random
+
     random.seed(seed)
 
     try:
         import numpy.random
+
         numpy.random.seed(seed)  # noqa: NPY002
     except ImportError:
         pass
 
     try:
         import torch
+
         torch.manual_seed(seed)
         if strict:
             torch.backends.cudnn.deterministic = True
@@ -56,6 +64,35 @@ def derive_seed(*parts: object, base: int | None = None) -> int | None:
         return None
     key = tuple(zlib.crc32(str(part).encode()) for part in parts)
     return int(np.random.SeedSequence(entropy=base, spawn_key=key).generate_state(1)[0])
+
+
+@contextlib.contextmanager
+def seeded_default_rng(seed: int | None, *, label: str = "") -> Iterator[None]:
+    """Make unseeded ``numpy.random.default_rng()`` calls follow ``seed`` instead of OS entropy.
+
+    ``numpy.random.seed`` only seeds numpy's *legacy* global generator. synthcity
+    (``plugins/core/distribution.py``) and diffprivlib build their own unseeded ``default_rng()``.
+    """
+    if seed is None:
+        yield
+        return
+
+    original = np.random.default_rng
+    draws: Counter[str] = Counter()
+
+    def default_rng(rng_seed=None):
+        if rng_seed is not None:
+            return original(rng_seed)
+        frame = sys._getframe(1)  # noqa: SLF001 - identifies the caller
+        site = f"{frame.f_code.co_filename}:{frame.f_lineno}"
+        draws[site] += 1
+        return original(derive_seed(label, site, draws[site], base=seed))
+
+    np.random.default_rng = default_rng
+    try:
+        yield
+    finally:
+        np.random.default_rng = original
 
 
 def make_rng(seed: int | None = None, offset: int = 0) -> np.random.Generator:
