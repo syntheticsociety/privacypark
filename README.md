@@ -131,7 +131,7 @@ Domain files describe the columns in each dataset:
     "education": ["primary", "secondary", "university"]
   },
   "preprocessing": {
-    "missing_ordinal_categories": "ignore",
+    "missing_ordinal_categories": "warn",
     "missing_ordinal_categories_in_data": "error",
     "continuous_binning": 32
   }
@@ -242,8 +242,16 @@ Some providers need more:
 set. Every repetition would return the same rows and for GaussianCopula, whose fit is
   deterministic, the entire run.
 
-GPU execution is an additional source of nondeterminism: parallel floating-point operations can
-accumulate in a different order on every run.. `settings.deterministic: true` selects deterministic torch/cuDNN kernels and, for private-PGM, excludes nondeterministic XLA ops and disables XLA autotuning. This leads to slower execution, but ensures that two runs of the same workflow produce the same synthetic files.
+The host machine is another source of nondeterminism, so a seeded run pins the worker's
+environment: `PYTHONHASHSEED` is set from the run seed (overriding CI runners that export
+`PYTHONHASHSEED=random`), and `OMP_NUM_THREADS` and the MKL, OpenBLAS and NumExpr equivalents
+are set to the CPUs reserved for the worker, because BLAS and torch results depend on the
+thread count.
+
+GPU execution is an additional source: parallel floating-point operations can accumulate in a
+different order on every run. `settings.deterministic: true` selects deterministic torch/cuDNN
+kernels and, for private-PGM, excludes nondeterministic XLA ops and disables XLA autotuning. This
+is slower, but two runs of the same workflow then produce the same synthetic files.
 
 ## Architecture
 

@@ -1,8 +1,10 @@
 """The manifest stops a run from resuming checkpoints written from a different configuration."""
 
 import json
+import logging
 
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -144,3 +146,73 @@ async def test_run_workflow_refuses_before_any_module_starts(mocker: MockerFixtu
         )
 
     run_modules.assert_not_called()
+
+
+class TestInputContentsAreFingerprinted:
+    @staticmethod
+    def _config(tmp_path: Path, domain: dict) -> object:
+        (tmp_path / "acs.csv").write_text("a,b\n1,x\n2,y\n", encoding="utf-8")
+        (tmp_path / "acs.json").write_text(json.dumps(domain), encoding="utf-8")
+        return make_config(
+            tmp_path,
+            **{"dataset.filename": str(tmp_path / "acs.csv"), "dataset.domain": str(tmp_path / "acs.json")},
+        )
+
+    FEATURES: ClassVar[dict] = {"features": {"a": "continuous", "b": "nominal"}}
+    EDITED: ClassVar[dict] = {**FEATURES, "preprocessing": {"continuous_binning": 64}}
+
+    def test_editing_the_domain_changes_the_fingerprint(self, tmp_path: Path) -> None:
+        before = fingerprint(self._config(tmp_path, self.FEATURES))
+
+        assert fingerprint(self._config(tmp_path, self.EDITED)) != before
+
+    def test_rewriting_the_domain_unchanged_does_not(self, tmp_path: Path) -> None:
+        before = fingerprint(self._config(tmp_path, self.FEATURES))
+
+        assert fingerprint(self._config(tmp_path, self.FEATURES)) == before
+
+    def test_editing_the_dataset_changes_the_fingerprint(self, tmp_path: Path) -> None:
+        config = self._config(tmp_path, self.FEATURES)
+        before = fingerprint(config)
+
+        (tmp_path / "acs.csv").write_text("a,b\n1,x\n2,y\n3,z\n", encoding="utf-8")
+
+        assert fingerprint(config) != before
+
+    def test_a_changed_domain_refuses_to_resume(self, tmp_path: Path) -> None:
+        check_workflow_manifest(self._config(tmp_path, self.FEATURES))
+
+        with pytest.raises(CheckpointConfigMismatchError):
+            check_workflow_manifest(self._config(tmp_path, self.EDITED))
+
+
+class TestTheManifestRecordsTheEnvironment:
+    def test_the_environment_is_written_beside_the_configuration(self, tmp_path: Path) -> None:
+        config = make_config(tmp_path)
+
+        check_workflow_manifest(config)
+
+        recorded = json.loads(manifest_paths(config)[0].read_text(encoding="utf-8"))
+        assert set(recorded["environment"]) >= {"privacypark", "python"}
+
+    def test_a_changed_environment_warns_but_still_resumes(self, tmp_path: Path, caplog) -> None:
+        config = make_config(tmp_path)
+        check_workflow_manifest(config)
+        (manifest_path,) = manifest_paths(config)
+        recorded = json.loads(manifest_path.read_text(encoding="utf-8"))
+        recorded["environment"]["privacypark"] = "0.0.0"
+        manifest_path.write_text(json.dumps(recorded), encoding="utf-8")
+
+        with caplog.at_level(logging.WARNING):
+            check_workflow_manifest(config)  # must not raise
+
+        assert "records results produced with" in caplog.text
+
+    def test_an_unchanged_environment_says_nothing(self, tmp_path: Path, caplog) -> None:
+        config = make_config(tmp_path)
+        check_workflow_manifest(config)
+
+        with caplog.at_level(logging.WARNING):
+            check_workflow_manifest(config)
+
+        assert "environment" not in caplog.text

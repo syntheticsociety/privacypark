@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
+import platform
 
 from pathlib import Path
 from typing import Any
@@ -12,15 +15,41 @@ from privacypark.datatypes import WorkflowConfig
 from privacypark.datatypes.converters import converter
 
 
+log = logging.getLogger(__name__)
+
 MANIFEST_NAME = "workflow.manifest.json"
 _IGNORED_SETTINGS = frozenset({"num_cpus", "num_gpus", "log_dir", "modules", "timeout"})
 
 
+def _domain_digest(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _dataset_size(path: Path) -> int | None:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return None
+
+
 def fingerprint(cfg: WorkflowConfig) -> dict[str, Any]:
-    """Return a small representation of the configuration that affects checkpoints."""
+    """Return a small representation of the configuration and inputs that affect checkpoints."""
     config = converter.unstructure(cfg)
     config["settings"] = {key: value for key, value in config["settings"].items() if key not in _IGNORED_SETTINGS}
+    config["dataset_contents"] = {
+        "domain_digests": {str(path): _domain_digest(path) for path in cfg.dataset.domain},
+        "dataset_sizes": {str(path): _dataset_size(path) for path in cfg.dataset.filename},
+    }
     return config
+
+
+def _environment_versions() -> dict[str, str]:
+    import privacypark
+
+    return {"privacypark": privacypark.__version__, "python": platform.python_version()}
 
 
 def manifest_paths(cfg: WorkflowConfig) -> list[Path]:
@@ -63,12 +92,23 @@ def check_workflow_manifest(cfg: WorkflowConfig) -> None:
         UnrecordedCheckpointsError: results already exist but no manifest says what produced them.
     """
     current = fingerprint(cfg)
+    environment = _environment_versions()
 
     for manifest_path in manifest_paths(cfg):
         recorded = _recorded(manifest_path)
         if recorded is not None:
+            # We warn if the environment changes, instead of invalidating the checkpoints
+            was = recorded.pop("environment", None)
             if differences := _differences(recorded, current):
                 raise CheckpointConfigMismatchError(manifest_path, differences)
+            if was is not None and was != environment:
+                log.warning(
+                    "%s records results produced with %s, and this run uses %s. The same "
+                    "configuration and seed can give different numbers across versions.",
+                    manifest_path,
+                    was,
+                    environment,
+                )
             continue
 
         output_path = manifest_path.parent
@@ -76,4 +116,6 @@ def check_workflow_manifest(cfg: WorkflowConfig) -> None:
             raise UnrecordedCheckpointsError(manifest_path)
 
         output_path.mkdir(parents=True, exist_ok=True)
-        manifest_path.write_text(json.dumps(current, indent=2, sort_keys=True), encoding="utf-8")
+        manifest_path.write_text(
+            json.dumps({**current, "environment": environment}, indent=2, sort_keys=True), encoding="utf-8"
+        )

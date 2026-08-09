@@ -6,6 +6,7 @@ import zlib
 
 from collections import Counter
 from collections.abc import Iterator
+from pathlib import Path
 
 import numpy as np
 
@@ -84,7 +85,8 @@ def seeded_default_rng(seed: int | None, *, label: str = "") -> Iterator[None]:
         if rng_seed is not None:
             return original(rng_seed)
         frame = sys._getframe(1)  # noqa: SLF001 - identifies the caller
-        site = f"{frame.f_code.co_filename}:{frame.f_lineno}"
+        module = frame.f_globals.get("__name__") or Path(frame.f_code.co_filename).name
+        site = f"{module}:{frame.f_lineno}"
         draws[site] += 1
         return original(derive_seed(label, site, draws[site], base=seed))
 

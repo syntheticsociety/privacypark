@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -77,3 +79,36 @@ class TestGuardLifecycle:
         before = np.random.default_rng
         with seeded_default_rng(None):
             assert np.random.default_rng is before
+
+
+class TestTheStreamDoesNotDependOnWhereTheLibraryLives:
+    @staticmethod
+    def _draw_from(directory: Path) -> int:
+        import importlib.util
+
+        source = directory / "distribution.py"
+        source.write_text(
+            "import numpy as np\ndef draw():\n    return int(np.random.default_rng().integers(0, 2**31))\n"
+        )
+        spec = importlib.util.spec_from_file_location("synthcity.plugins.core.distribution", source)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with seeded_default_rng(4242, label="privbayes"):
+            return module.draw()
+
+    def test_two_install_prefixes_give_the_same_stream(self, tmp_path: Path) -> None:
+        here = tmp_path / "home" / "envs"
+        there = tmp_path / "opt" / "elsewhere" / "envs"
+        here.mkdir(parents=True)
+        there.mkdir(parents=True)
+
+        assert self._draw_from(here) == self._draw_from(there)
+
+    def test_a_caller_without_a_module_name_still_works(self) -> None:
+        namespace: dict = {"np": np}
+        exec(compile("value = int(np.random.default_rng().integers(0, 2**31))", "lib.py", "exec"), namespace)  # noqa: S102
+
+        with seeded_default_rng(4242):
+            exec(compile("value = int(np.random.default_rng().integers(0, 2**31))", "lib.py", "exec"), namespace)  # noqa: S102
+
+        assert isinstance(namespace["value"], int)
