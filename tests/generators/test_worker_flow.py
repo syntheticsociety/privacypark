@@ -1,9 +1,11 @@
 import asyncio
 import json
+import logging
 import signal
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -157,3 +159,134 @@ async def test_worker_that_never_finishes_is_stopped(tmp_path: Path) -> None:
         await runner._run_until_timeout(process)
 
     assert process.returncode is not None
+
+
+class TestMarginalsSurviveTheRoundTrip:
+    @staticmethod
+    def _round_trip(df: pd.DataFrame, domain, nominal: str, continuous: str) -> pd.DataFrame:
+        from privacypark.generators.builtin import IndHistModel
+        from privacypark.generators.preprocessing import inverse_transform_data, transform_data
+
+        encoded, processor = transform_data(df, domain, nominal, continuous)
+        model = IndHistModel()
+        model.fit(encoded)
+        np.random.seed(20240607)  # noqa: NPY002 - pandas' Series.sample reads the global generator
+        return inverse_transform_data(model.sample(4000), processor)
+
+    @pytest.mark.parametrize(
+        ("nominal", "continuous"),
+        [("passthrough", "passthrough"), ("OrdinalEncoder", "minmax"), ("OrdinalEncoder", "kbin")],
+    )
+    def test_each_category_keeps_its_share(self, nominal: str, continuous: str) -> None:
+        from privacypark.datatypes import DomainConfig
+
+        rng = np.random.default_rng(0)
+        labels = ["White", "Black", "Asian", "Hispanic"]
+        df = pd.DataFrame(
+            {
+                "race": rng.choice(labels, 4000, p=[0.55, 0.25, 0.15, 0.05]),
+                "age": rng.integers(18, 90, 4000).astype(float),
+            }
+        )
+        domain = DomainConfig.from_dict(
+            {"features": {"race": "nominal", "age": "continuous"}, "preprocessing": {"continuous_binning": 8}}
+        )
+
+        synthetic = self._round_trip(df, domain, nominal, continuous)
+
+        source_shares = df["race"].value_counts(normalize=True)
+        synthetic_shares = synthetic["race"].value_counts(normalize=True)
+        for label in labels:
+            assert abs(synthetic_shares.get(label, 0.0) - source_shares[label]) < 0.03, label
+
+    @pytest.mark.parametrize("continuous", ["minmax", "kbin", "passthrough"])
+    def test_a_continuous_column_keeps_its_centre_and_spread(self, continuous: str) -> None:
+        from privacypark.datatypes import DomainConfig
+
+        rng = np.random.default_rng(1)
+        df = pd.DataFrame({"bmi": rng.normal(27.0, 4.0, 4000), "sex": rng.choice(["M", "F"], 4000)})
+        domain = DomainConfig.from_dict(
+            {"features": {"bmi": "continuous", "sex": "nominal"}, "preprocessing": {"continuous_binning": 32}}
+        )
+
+        synthetic = self._round_trip(df, domain, "passthrough", continuous)
+
+        # Binning quantises to 32 bins, so allow a bin's width either way
+        width = (df["bmi"].max() - df["bmi"].min()) / 32
+        assert abs(synthetic["bmi"].mean() - df["bmi"].mean()) < width + 0.5
+        assert abs(synthetic["bmi"].std() - df["bmi"].std()) < width + 0.5
+
+
+class TestTheWorkerEnvironment:
+    """A seeded run pins PYTHONHASHSEED and the BLAS thread count, both of which change the
+    numbers a worker produces; an unseeded run leaves the host environment as is."""
+
+    def test_a_configured_seed_wins_over_the_environment(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("PYTHONHASHSEED", "random")  # as several CI runners export
+
+        assert _runner(tmp_path)._worker_environment(12345)["PYTHONHASHSEED"] == "12345"
+
+    def test_a_seeded_run_pins_every_thread_variable(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("OMP_NUM_THREADS", "64")
+
+        environment = _runner(tmp_path)._worker_environment(7)
+
+        for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+            assert environment[variable] == "1", variable
+
+    def test_it_follows_the_cpus_the_provider_reserves(self, tmp_path: Path) -> None:
+        import dataclasses
+
+        runner = _runner(tmp_path)
+        runner.provider_config = dataclasses.replace(runner.provider_config, num_cpus=4.0)
+
+        assert runner._worker_environment(7)["OMP_NUM_THREADS"] == "4"
+
+    def test_without_a_seed_the_host_environment_is_left_alone(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("PYTHONHASHSEED", "random")
+        monkeypatch.setenv("OMP_NUM_THREADS", "64")
+
+        environment = _runner(tmp_path)._worker_environment(None)
+
+        assert environment["PYTHONHASHSEED"] == "random"
+        assert environment["OMP_NUM_THREADS"] == "64"
+
+    def test_a_deliberate_cublas_configuration_is_kept(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setenv("CUBLAS_WORKSPACE_CONFIG", ":16:8")  # as deterministic as the default
+
+        assert _runner(tmp_path)._worker_environment(1)["CUBLAS_WORKSPACE_CONFIG"] == ":16:8"
+
+
+class TestWorkerWarningReachesUser:
+    def test_marked_lines_warn_and_unmarked_lines_stay_quiet(self, tmp_path: Path, caplog) -> None:
+        from privacypark.generators.worker import WORKER_LOG_PREFIX
+
+        runner = _runner(tmp_path)
+        marked = f"{WORKER_LOG_PREFIX} WARNING privacypark.generators.actors.base: seed was ignored"
+
+        with caplog.at_level(logging.WARNING), pytest.raises(FileNotFoundError):  # no output parquet
+            asyncio.run(runner._load_result(tmp_path / "absent.parquet", 0, [], [marked, "vendor noise"]))
+
+        assert "seed was ignored" in caplog.text
+        assert "[head]" in caplog.text
+        assert "vendor noise" not in caplog.text
+
+
+def test_a_repetition_with_no_samples_is_reported(tmp_path: Path) -> None:
+    from privacypark.datatypes.workflow import structure_workflow_config
+    from privacypark.generators.flow import GeneratorFlow, MissingSamplesError
+
+    config = structure_workflow_config(
+        {
+            "settings": {"seed": 1, "num_gpus": 0, "num_cpus": 1},
+            "generators": {"hist": {"model": "builtin:indhist"}},
+            "modules": {"generation": {"output_path": str(tmp_path / "out"), "reps": 1}},
+        }
+    )
+    (tmp_path / "out" / "rep=0").mkdir(parents=True)
+    flow = GeneratorFlow("modules.generation", config, None)
+
+    with pytest.raises(MissingSamplesError, match="nothing to generate from") as caught:
+        asyncio.run(flow.run_each(flow.cfg.generators["hist"]))
+
+    assert ".symlinks.chk" in str(caught.value)

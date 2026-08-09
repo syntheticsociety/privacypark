@@ -153,6 +153,16 @@ class TestCheckpointManager:
         with pytest.raises(ValueError, match=f"Checkpoint {file_path} cannot be read"):
             CheckpointManager.load(file_path)
 
+    @pytest.mark.parametrize("keep", [0.1, 0.5, 0.9])
+    def test_a_checkpoint_truncated_anywhere_names_the_file(self, tmp_path: Path, keep: float) -> None:
+        file_path = tmp_path / "result.parquet"
+        CheckpointManager.save(pd.DataFrame({"a": range(2000), "b": list("xy") * 1000}), file_path)
+        content = file_path.read_bytes()
+        file_path.write_bytes(content[: int(len(content) * keep)])
+
+        with pytest.raises(ValueError, match=f"Checkpoint {file_path} cannot be read"):
+            CheckpointManager.load(file_path)
+
     def test_missing_checkpoint_is_not_called_damaged(self, tmp_path: Path) -> None:
         with pytest.raises(FileNotFoundError):
             CheckpointManager.load(tmp_path / "absent.parquet")

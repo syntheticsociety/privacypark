@@ -13,6 +13,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
+import numpy as np
 import pandas as pd
 
 from attrs import evolve
@@ -20,9 +21,15 @@ from attrs import evolve
 from privacypark import utils
 from privacypark.core.exceptions import BaseExceptionGroup, PrivacyParkError
 from privacypark.datatypes import DomainConfig, Generator, WorkflowConfig
-from privacypark.generators.preprocessing import get_bounds_from_preprocessor, inverse_transform_data, transform_data
+from privacypark.generators.columns import ensure_parquet_dtypes
+from privacypark.generators.preprocessing import (
+    fits_integer_dtype,
+    get_bounds_from_preprocessor,
+    inverse_transform_data,
+    transform_data,
+)
 from privacypark.generators.registry import GeneratorRegistry
-from privacypark.generators.worker import WorkerParams
+from privacypark.generators.worker import WORKER_LOG_PREFIX, WorkerParams
 from privacypark.modules.base.module import AbstractModule
 from privacypark.utils.decorators import checkpoint
 from privacypark.utils.pixi import pixi_command, validate_pixi_envs
@@ -52,6 +59,9 @@ def _restore_source_dtypes(data: pd.DataFrame, dtypes: pd.Series) -> tuple[pd.Da
         try:
             needs_rounding = pd.api.types.is_integer_dtype(dtype) or pd.api.types.is_bool_dtype(dtype)
             values = data[column].round() if needs_rounding else data[column]
+            if pd.api.types.is_integer_dtype(dtype) and not fits_integer_dtype(values, np.dtype(dtype)):
+                # numpy silently wraps an overflow to int instead of raising an error
+                raise OverflowError  # noqa: TRY301
             data[column] = values.astype(dtype)
         except (OverflowError, TypeError, ValueError):  # noqa: PERF203
             log.warning("Could not restore the original data type for column %s", column)
@@ -68,6 +78,17 @@ class MissingDomainError(PrivacyParkError, FileNotFoundError):
             f"{sample_path.parent}. Re-run the generation 'preparation' step (delete the '.symlinks.chk' "
             f"checkpoint) to regenerate the domain symlinks, and verify 'dataset.domain' in the workflow "
             f"config matches the dataset files."
+        )
+        super().__init__(msg)
+
+
+class MissingSamplesError(PrivacyParkError, FileNotFoundError):
+    """Raised when a repetition has no sample to generate from."""
+
+    def __init__(self, rep_folder: Path, rep: int) -> None:
+        msg = (
+            f"No '*.sample.csv' files in {rep_folder} for repetition {rep}. There is nothing to "
+            f"generate from. Delete the checkpoint '{rep_folder / '.symlinks.chk'}'."
         )
         super().__init__(msg)
 
@@ -182,7 +203,7 @@ class SingleRunGenerator:
         input_path = temp_path / "input.parquet"
         output_path = temp_path / "output.parquet"
         params_path = temp_path / "params.json"
-        await asyncio.to_thread(data.to_parquet, input_path, index=False)
+        await asyncio.to_thread(ensure_parquet_dtypes(data).to_parquet, input_path, index=False)
 
         seed = self.effective_seed
         params = WorkerParams(
@@ -206,8 +227,13 @@ class SingleRunGenerator:
         if utils.random.STRICT_DETERMINISM:
             env.update(self.provider_config.deterministic_env_vars)
         if seed is not None:
-            env.setdefault("PYTHONHASHSEED", str(seed))
+            # Override any inherited value; CI runners often export PYTHONHASHSEED=random
+            env["PYTHONHASHSEED"] = str(seed)
             env.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+            # BLAS and torch results depend on the thread count, so pin it to the reserved CPUs
+            threads = str(max(1, int(self.provider_config.num_cpus)))
+            for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+                env[variable] = threads
         return env
 
     async def _start_process(
@@ -280,6 +306,12 @@ class SingleRunGenerator:
                 error_output = f"{_signal_reason(-return_code)}\nLast output from the worker:\n{error_output}"
             log.error("Generator process failed for %s: %s", self.generator_config.name, error_output)
             raise GeneratorProcessError(error_output, return_code)
+
+        # Re-emit errors and warnings from the worker
+        for line in stderr_lines:
+            if line.startswith(WORKER_LOG_PREFIX):
+                message = line[len(WORKER_LOG_PREFIX) :].strip().removeprefix("WARNING ")
+                log.warning("[%s] %s", self.generator_config.name, message)
 
         if stdout_text:
             log.debug("Generator %s stdout:\n%s", self.generator_config.name, stdout_text)
@@ -423,6 +455,9 @@ class GeneratorFlow(AbstractModule):
                 rep,
                 len(all_sample_paths),
             )
+
+            if not all_sample_paths:
+                raise MissingSamplesError(rep_folder, rep)
 
             for sample_df_path in all_sample_paths:
                 domain_path = sample_df_path.with_name(sample_df_path.name + ".json")
