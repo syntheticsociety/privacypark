@@ -1,0 +1,190 @@
+"""Early reject of data samples that generator would likely fail on."""
+
+import logging
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from privacypark.datatypes import DomainConfig
+from privacypark.datatypes.workflow import Dataset, GenerationModule, Generator, Modules, WorkflowConfig
+from privacypark.modules.generation import GenerationModule as GenerationModuleRunner
+from privacypark.modules.generation import InvalidSampleError, SingleColumnDatasetError
+from privacypark.modules.generation.validation import validate_sample, warn_missing_values
+
+
+SOURCE = Path("/data/alpha.csv")
+
+
+def domain(**features: str) -> DomainConfig:
+    return DomainConfig.from_dict({"features": features})
+
+
+def test_a_single_column_is_reported_before_anything_else() -> None:
+    data = pd.DataFrame({"only": [np.nan, np.nan]})
+
+    with pytest.raises(SingleColumnDatasetError, match="needs at least two"):
+        validate_sample(data, SOURCE, domain(only="continuous"))
+
+
+def test_a_draw_with_no_rows_is_rejected() -> None:
+    data = pd.DataFrame({"a": [1.0], "b": [2.0]}).iloc[:0]
+
+    with pytest.raises(InvalidSampleError, match="has no rows"):
+        validate_sample(data, SOURCE, domain(a="continuous", b="continuous"))
+
+
+def test_a_column_that_is_empty_in_this_draw_is_rejected() -> None:
+    data = pd.DataFrame({"a": [1.0, 2.0], "b": [np.nan, np.nan]})
+
+    with pytest.raises(InvalidSampleError, match=r"\['b'\] that are missing everywhere"):
+        validate_sample(data, SOURCE, domain(a="continuous", b="continuous"))
+
+
+def test_an_empty_column_of_any_declared_type_is_rejected() -> None:
+    data = pd.DataFrame({"a": [1.0, 2.0], "label": [None, None]})
+
+    with pytest.raises(InvalidSampleError, match=r"\['label'\]"):
+        validate_sample(data, SOURCE, domain(a="continuous", label="nominal"))
+
+
+def test_non_numeric_continuous_values_name_their_column_and_values() -> None:
+    data = pd.DataFrame({"cont": [1.0, 2.0, 3.0], "amount": ["1.5", "twelve", "3"]})
+
+    with pytest.raises(InvalidSampleError, match=r"'amount' has 1 \('twelve'\)"):
+        validate_sample(data, SOURCE, domain(cont="continuous", amount="continuous"))
+
+
+def test_numeric_text_in_a_continuous_column_stays_legal() -> None:
+    data = pd.DataFrame({"amount": ["1.5", "2", "3"], "other": [1.0, 2.0, 3.0]})
+
+    validate_sample(data, SOURCE, domain(amount="continuous", other="continuous"))
+
+
+def test_numeric_text_that_overflows_once_converted_is_caught() -> None:
+    data = pd.DataFrame({"amount": ["1e308", "-1e308", "0"], "other": [1.0, 2.0, 3.0]})
+
+    with pytest.raises(InvalidSampleError, match=r"\['amount'\].*too far apart"):
+        validate_sample(data, SOURCE, domain(amount="continuous", other="continuous"))
+
+
+def test_an_infinity_in_a_continuous_column_is_rejected() -> None:
+    data = pd.DataFrame({"a": [1.0, np.inf], "b": [1.0, 2.0]})
+
+    with pytest.raises(InvalidSampleError, match=r"\['a'\].*infinities"):
+        validate_sample(data, SOURCE, domain(a="continuous", b="continuous"))
+
+
+def test_missing_values_are_not_mistaken_for_non_numeric_ones() -> None:
+    data = pd.DataFrame({"amount": [1.5, np.nan, 3.0], "other": [1.0, 2.0, 3.0]})
+
+    validate_sample(data, SOURCE, domain(amount="continuous", other="continuous"))
+
+
+def test_a_nominal_column_of_text_is_left_alone() -> None:
+    data = pd.DataFrame({"label": ["a", "b"], "amount": [1.0, 2.0]})
+
+    validate_sample(data, SOURCE, domain(label="nominal", amount="continuous"))
+
+
+def test_the_checks_needing_a_domain_are_skipped_without_one() -> None:
+    data = pd.DataFrame({"amount": ["twelve", "x"], "other": [1.0, 2.0]})
+
+    validate_sample(data, SOURCE, domain=None)
+
+
+def warnings_for(caplog, data: pd.DataFrame, models: list[str]) -> str:
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        warn_missing_values(data, SOURCE, models)
+    return caplog.text
+
+
+def test_a_sample_with_no_missing_values_warns_about_nothing(caplog) -> None:
+    data = pd.DataFrame({"a": [1, 2], "b": [3, 4]})
+
+    assert warnings_for(caplog, data, ["dpart:privbayes"]) == ""
+
+
+def test_missing_values_are_counted_per_column_and_the_file_named(caplog) -> None:
+    data = pd.DataFrame({"a": [1.0, np.nan], "b": [3, 4]})
+
+    assert "alpha.csv: missing values in 1 of 2 column(s): a (1)" in warnings_for(caplog, data, [])
+
+
+def test_the_generators_that_reject_missing_values_are_named(caplog) -> None:
+    data = pd.DataFrame({"a": [1.0, np.nan], "b": [3, 4]})
+
+    lines = warnings_for(caplog, data, ["dpart:privbayes", "builtin:head"])
+
+    assert "dpart:privbayes will reject them" in lines
+    assert "builtin:head" not in lines
+
+
+def test_the_generators_that_only_struggle_are_separated_from_the_ones_that_refuse(caplog) -> None:
+    data = pd.DataFrame({"a": [1.0, np.nan], "b": [3, 4]})
+
+    lines = warnings_for(caplog, data, ["sdv:CTGANSynthesizer", "rap:rap"])
+
+    assert "rap:rap will reject them" in lines
+    assert "sdv:CTGANSynthesizer cannot model them" in lines
+    assert "sdv:CTGANSynthesizer will reject them" not in lines
+
+
+def test_a_synthcity_plugin_is_judged_on_its_own_name(caplog) -> None:
+    data = pd.DataFrame({"a": [1.0, np.nan], "b": [3, 4]})
+
+    assert "synthcity:ctgan will reject them" in warnings_for(caplog, data, ["synthcity:ctgan"])
+    assert "synthcity:privbayes will reject them" not in warnings_for(caplog, data, ["synthcity:privbayes"])
+    # A model that refuses missing values is not also reported as merely struggling with them.
+    assert "synthcity:ctgan cannot model them" not in warnings_for(caplog, data, ["synthcity:ctgan"])
+
+
+def _workflow(tmp_path: Path, rows: str, *, sample_count: int | None, reps: int = 1) -> WorkflowConfig:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "alpha.csv").write_text(rows)
+    (data_dir / "alpha.json").write_text('{"features": {"x": "continuous", "y": "continuous"}}')
+    return WorkflowConfig(
+        dataset=Dataset(filename=str(data_dir / "*.csv"), domain=str(data_dir / "*.json")),
+        modules=Modules(
+            generation=GenerationModule(output_path=str(tmp_path / "out"), reps=reps, sample_count=sample_count)
+        ),
+        generators={"g": Generator(model="dpart:privbayes", name="g")},
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_symlinked_source_is_validated_even_though_it_is_never_drawn(tmp_path: Path) -> None:
+    cfg = _workflow(tmp_path, "x,y\n1,\n2,\n", sample_count=None)
+
+    with pytest.raises(InvalidSampleError, match=r"\['y'\]"):
+        await GenerationModuleRunner(cfg, ui=None).create_samples(repetition=0)
+
+
+@pytest.mark.asyncio
+async def test_a_drawn_sample_is_validated_and_not_written(tmp_path: Path) -> None:
+    cfg = _workflow(tmp_path, "x,y\n1,2\n3,4\n", sample_count=0)
+
+    with pytest.raises(InvalidSampleError, match="has no rows"):
+        await GenerationModuleRunner(cfg, ui=None).create_samples(repetition=0)
+
+    assert not (tmp_path / "out" / "rep=0" / "alpha.sample.csv").exists()
+
+
+@pytest.mark.asyncio
+async def test_missing_values_are_warned_about_once_per_run_not_once_per_repetition(tmp_path: Path, caplog) -> None:
+    cfg = _workflow(tmp_path, "x,y\n1,2\n3,\n", sample_count=None, reps=3)
+    module = GenerationModuleRunner(cfg, ui=None)
+
+    with caplog.at_level(logging.DEBUG):
+        for repetition in range(3):
+            await module.create_samples(repetition=repetition)
+
+    warned = [record for record in caplog.records if "missing values" in record.message]
+    assert len(warned) == 1
+    # Not at the level the progress messages use: this run is heading for a refusal in a worker.
+    assert warned[0].levelno == logging.WARNING
+    assert "dpart:privbayes will reject them" in caplog.text

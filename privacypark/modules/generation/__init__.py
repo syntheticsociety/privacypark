@@ -5,12 +5,27 @@ from pathlib import Path
 import pandas as pd
 
 from privacypark.core.exceptions import PrivacyParkError
-from privacypark.datatypes import WorkflowConfig
+from privacypark.datatypes import DomainConfig, WorkflowConfig
 from privacypark.generators.flow import GeneratorFlow
 from privacypark.modules.base.module import AbstractModule
+from privacypark.modules.generation.validation import (
+    InvalidSampleError,
+    SingleColumnDatasetError,
+    check_column_count,
+    validate_sample,
+    warn_missing_values,
+)
 from privacypark.utils import derive_seed, make_rng
 from privacypark.utils.decorators import checkpoint
 
+
+__all__ = [
+    "GenerationModule",
+    "InsufficientRecordsError",
+    "InvalidSampleError",
+    "SingleColumnDatasetError",
+    "run",
+]
 
 log = logging.getLogger(__name__)
 
@@ -26,18 +41,6 @@ class InsufficientRecordsError(PrivacyParkError, ValueError):
         super().__init__(msg)
 
 
-class SingleColumnDatasetError(PrivacyParkError, ValueError):
-    """Raised when a dataset has only one column, which most generators cannot work with."""
-
-    def __init__(self, dataset_path: Path) -> None:
-        msg = (
-            f"Dataset {dataset_path} has a single column, and privacypark needs at least two. "
-            "Most generators model how columns relate to each other, and either fail outright "
-            "or return meaningless output when given one column."
-        )
-        super().__init__(msg)
-
-
 class GenerationModule(AbstractModule):
     def __init__(self, cfg: WorkflowConfig, ui) -> None:
         super().__init__(__name__, cfg, ui)
@@ -47,6 +50,7 @@ class GenerationModule(AbstractModule):
         self.output_path = Path(cfg.modules.generation.output_path)
         self.sample_count = cfg.modules.generation.sample_count
         self.reps = cfg.modules.generation.reps
+        self.models = sorted({generator.model for generator in cfg.generators.values()})
 
     @checkpoint(relative_path="rep={repetition}/.symlinks.chk")
     async def create_samples(self, repetition: int) -> None:
@@ -59,7 +63,12 @@ class GenerationModule(AbstractModule):
         for dataset_path, domain_path in zip(self.dataset_paths, self.domain_paths, strict=True):
             sample_path = output_dir / (dataset_path.stem + ".sample.csv")
             sample_path.unlink(missing_ok=True)
+            domain = DomainConfig.from_json_string(domain_path.read_text())
+
+            # Either symlink the original dataset (if we don't subsample) or create a sample of the dataset
             if self.sample_count is None:
+                sample = pd.read_csv(dataset_path)
+                validate_sample(sample, dataset_path, domain)
                 sample_path.symlink_to(dataset_path.resolve())
             else:
                 dataset = pd.read_csv(dataset_path)
@@ -67,8 +76,12 @@ class GenerationModule(AbstractModule):
                     raise InsufficientRecordsError(dataset_path, len(dataset), self.sample_count)
                 rng = make_rng(derive_seed(repetition, dataset_path.stem))  # Local per-dataset RNG
                 sample = dataset.sample(n=self.sample_count, replace=False, random_state=rng)
+                validate_sample(sample, dataset_path, domain)
                 sample.to_csv(sample_path, index=False)
             log.info("Created %s", sample_path)
+
+            if repetition == 0:  # Warn once per run
+                warn_missing_values(sample, dataset_path, self.models)
 
             domain_copy_path = output_dir / (dataset_path.stem + ".sample.csv.json")
             domain_copy_path.unlink(missing_ok=True)
@@ -76,9 +89,9 @@ class GenerationModule(AbstractModule):
             log.info("Created %s", domain_copy_path)
 
     def _check_datasets(self) -> None:
+        """Check and reject datasets that have only one single column."""
         for dataset_path in self.dataset_paths:
-            if pd.read_csv(dataset_path, nrows=0).shape[1] < 2:
-                raise SingleColumnDatasetError(dataset_path)
+            check_column_count(pd.read_csv(dataset_path, nrows=0).shape[1], dataset_path)
 
     async def run(self) -> None:
         self._check_datasets()
