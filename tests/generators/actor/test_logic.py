@@ -82,6 +82,7 @@ def test_abstract_actor_generate_data(mocker: Mock) -> None:
     """Verify generate_data calls model.sample with correct count and params."""
     actor = PassthroughActor("mock_model", gen_params={"extra_gen": "val"})
     mock_model = Mock(spec=MockModel)
+    mock_model.sample.return_value = pd.DataFrame({"a": range(100)})
 
     actor.generate_data(mock_model, 100)
 

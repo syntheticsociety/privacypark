@@ -1,3 +1,4 @@
+import logging
 import sys
 
 from unittest.mock import Mock
@@ -6,6 +7,7 @@ import pandas as pd
 import pytest
 
 from privacypark.core.exceptions import UnknownParameterError
+from privacypark.generators.actors.base import AbstractActor
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.utils import random as pp_random
 
@@ -271,3 +273,38 @@ def test_actor_get_model_instance(provider: str, mocker: Mock) -> None:
     assert isinstance(model_instance, MockModel)
     expected = {**model_params, **BUILD_DEFAULTS.get(provider, {})}
     assert {key: model_instance.init_kwargs[key] for key in expected} == expected
+
+
+class TestSmallSyntheticFileByMistake:
+    class _ShortActor(AbstractActor):
+        @classmethod
+        def _load_models(cls):
+            return {"short": object}
+
+        def build_model(self, data, **model_params):
+            return object()
+
+        def fit(self, model, data, **fit_params) -> None:
+            return None
+
+        def generate(self, model, count: int, **gen_params) -> pd.DataFrame:
+            return pd.DataFrame({"a": range(count - 2)})
+
+    def test_warns_and_still_returns(self, caplog: pytest.LogCaptureFixture) -> None:
+        actor = self._ShortActor("short")
+
+        with caplog.at_level(logging.WARNING):
+            generated = actor.generate_data(object(), 10)
+
+        assert len(generated) == 8
+        assert "returned 8 row(s), instead of 10 requested" in caplog.text
+
+    def test_does_nothing_when_count_matches(self, caplog: pytest.LogCaptureFixture) -> None:
+        class Exact(self._ShortActor):
+            def generate(self, model, count: int, **gen_params) -> pd.DataFrame:
+                return pd.DataFrame({"a": range(count)})
+
+        with caplog.at_level(logging.WARNING):
+            Exact("short").generate_data(object(), 10)
+
+        assert "requested" not in caplog.text

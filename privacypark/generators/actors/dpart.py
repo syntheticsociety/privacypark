@@ -99,8 +99,24 @@ class DPartActor(AbstractActor[DPartModelProtocol]):
             data[column] = data[column].astype("category" if "categories" in bounds else "float")
         return data
 
+    def _reject_constant_columns(self, data: pd.DataFrame) -> None:
+        """Reject constant columns, which DPsynthpop fails on anyway."""
+        constant = [column for column in data.columns if data[column].nunique(dropna=False) <= 1]
+        if not constant:
+            return
+        listed = ", ".join(repr(column) for column in constant)
+        msg = (
+            f"DPsynthpop fits a classifier per column and cannot use column(s) {listed}, which hold "
+            "a single value. Drop them from the domain configuration (a constant column carries "
+            "nothing for a generator to model), or use 'dpart:privbayes' or 'dpart:independent', "
+            "which handle them."
+        )
+        raise ValueError(msg)
+
     def fit(self, model: DPartModelProtocol, data: pd.DataFrame) -> None:
         """Fit the model without any keyword arguments."""
+        if self._model_name == "dpsynthpop":
+            self._reject_constant_columns(data)
         if self._model_params.get("epsilon") is None:
             self._log_warning(
                 "No 'epsilon' configured for dpart model %r: DPart fits without a privacy budget, "

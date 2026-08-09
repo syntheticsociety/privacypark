@@ -29,6 +29,8 @@ REJECTS_MISSING: dict[str, dict[str, str]] = {
     "privatepgm": {"*": "its own check refuses missing and infinite codes"},
     "rap": {"*": "a missing value encodes to a negative code RAP cannot represent"},
     "synthcity": {"ctgan": "the plugin does nothing about missing values"},
+    "ctabgan": {"*": "CTAB-GAN+'s transformer does not handle missing values"},
+    "tablediffusion": {"*": "TableDiffusion's quantile transformer does not handle missing values"},
 }
 
 WARNS_MISSING: dict[str, dict[str, str]] = {
@@ -157,6 +159,42 @@ def _reject_empty_columns(data: pd.DataFrame, dataset_path: Path) -> None:
             dataset_path,
             f"has column(s) {empty} that are missing everywhere; drop them, or impute their values.",
         )
+
+
+HIGH_CARDINALITY_MINIMUM = 50
+HIGH_CARDINALITY_SHARE = 0.5
+
+
+def warn_high_cardinality(data: pd.DataFrame, dataset_path: Path, domain: DomainConfig | None = None) -> None:
+    """Warn about a category column with nearly as many values as rows."""
+    if domain is None or data.empty:
+        return
+    categorical = [
+        column
+        for column, feature in domain.features.items()
+        if feature != FeatureType.continuous and column in data.columns
+    ]
+    offending = []
+    for column in categorical:
+        distinct = data[column].nunique(dropna=True)
+        if distinct >= HIGH_CARDINALITY_MINIMUM and distinct >= len(data) * HIGH_CARDINALITY_SHARE:
+            offending.append((column, distinct))
+    if not offending:
+        return
+
+    ranked = sorted(offending, key=lambda item: -item[1])
+    listed = ", ".join(f"{column} ({distinct})" for column, distinct in ranked[:MAX_LISTED_COLUMNS])
+    suffix = ", ..." if len(ranked) > MAX_LISTED_COLUMNS else ""
+    log.warning(
+        "%s: category column(s) with almost one value per row: %s%s (out of %d rows). This might "
+        "be an identifier, or a continuous feature incorrectly declared as categorical. Generators "
+        "will struggle to model them, and might run out of memory or not terminate. Consider "
+        "removing such features or binning them into a smaller number of categories.",
+        dataset_path.name,
+        listed,
+        suffix,
+        len(data),
+    )
 
 
 def warn_missing_values(data: pd.DataFrame, dataset_path: Path, models: Sequence[str]) -> None:

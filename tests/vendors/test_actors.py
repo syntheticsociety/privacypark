@@ -6,6 +6,7 @@ will run this file once per environment and report only the failures for that en
 
 import inspect
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -204,3 +205,32 @@ def test_every_provider_has_cases():
     Adding new providers to the registry but not testing them here will cause this test to fail.
     """
     assert set(PROVIDER_NAMES) == set(GeneratorRegistry.provider_names()) - {"builtin"}
+
+
+class TestMissingValuesCorrectlyRefused:
+    @staticmethod
+    def _frame() -> pd.DataFrame:
+        return pd.DataFrame({"minmax__age": [0.1, np.nan, 0.3], "ordinal_auto__sex": [0.0, 1.0, 0.0]})
+
+    def test_ctabgan_names_the_column_with_the_gap(self) -> None:
+        from privacypark.generators.actors.ctabgan import CTABGANActor
+
+        actor = CTABGANActor("ctabganplus")
+
+        with pytest.raises(ValueError, match=r"CTAB-GAN\+ cannot fit data with missing values.*minmax__age"):
+            actor.prepare_data(self._frame())
+
+    def test_tablediffusion_names_the_column_with_the_gap(self) -> None:
+        from privacypark.generators.actors.tablediffusion import TableDiffusionActor
+
+        actor = TableDiffusionActor("tablediffusion")
+
+        with pytest.raises(ValueError, match=r"TableDiffusion cannot fit data with missing values.*minmax__age"):
+            actor.prepare_data(self._frame())
+
+    def test_a_frame_without_gaps_is_accepted(self) -> None:
+        from privacypark.generators.actors.ctabgan import CTABGANActor
+
+        frame = self._frame().fillna(0.2)
+
+        assert CTABGANActor("ctabganplus").prepare_data(frame).shape == frame.shape

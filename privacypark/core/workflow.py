@@ -35,6 +35,11 @@ async def run_modules(cfg: WorkflowConfig, ui: TextualUI | None = None) -> None:
     if seed is not None:
         log.info("Using random seed: %s (strict determinism: %s)", seed, cfg.settings.deterministic)
         utils.seed_random(seed, strict=cfg.settings.deterministic)
+    else:
+        log.warning(
+            "No 'settings.seed' found. The same workflow will produce different synthetic files "
+            "every time. Assign a number to 'settings.seed' to make the run reproducible."
+        )
 
     for modpath in cfg.settings.modules:
         log.info("Starting module %s", modpath)

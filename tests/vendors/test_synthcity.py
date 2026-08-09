@@ -25,3 +25,31 @@ def test_models_store_privacy_parameters(model_name, model_params, target, expec
     if model_name == "pategan":
         assert model.delta is None
         assert "PATEGAN ignores delta=3e-06" in caplog.text
+
+
+class TestUnconfiguredPrivacyBudget:
+
+    def test_a_private_plugin_without_a_budget_says_which_default_it_will_use(self, caplog) -> None:
+        actor = make_actor("synthcity", "privbayes")
+
+        with caplog.at_level(logging.WARNING):
+            actor.get_model_instance()
+
+        assert "takes a privacy budget and none is configured" in caplog.text
+        assert "epsilon=1.0" in caplog.text
+
+    def test_a_configured_budget_says_nothing(self, caplog) -> None:
+        actor = make_actor("synthcity", "privbayes", {"epsilon": 0.5})
+
+        with caplog.at_level(logging.WARNING):
+            actor.get_model_instance()
+
+        assert "takes a privacy budget" not in caplog.text
+
+    def test_a_plugin_with_no_budget_to_configure_says_nothing(self, caplog) -> None:
+        actor = make_actor("synthcity", "marginal_distributions")
+
+        with caplog.at_level(logging.WARNING):
+            actor.get_model_instance()
+
+        assert "takes a privacy budget" not in caplog.text

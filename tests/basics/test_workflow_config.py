@@ -82,3 +82,45 @@ def test_matching_dataset_and_domain_counts_are_accepted(tmp_path: Path) -> None
     dataset = Dataset(filename=str(tmp_path / "*.csv"), domain=str(tmp_path / "*.json"))
 
     assert [path.stem for path in dataset.filename] == ["alpha", "beta"]
+
+
+@pytest.mark.parametrize("payload", [[], ["settings"], "settings", 3, None])
+def test_a_configuration_that_is_not_a_mapping_is_rejected(payload) -> None:
+    with pytest.raises(TypeError, match="must be a mapping"):
+        structure_workflow_config(payload)
+
+
+@pytest.mark.parametrize("written", ["generation", "modules.generation", ["generation"]])
+def test_a_module_is_accepted_under_either_spelling(written) -> None:
+    cfg = structure_workflow_config({"settings": {"modules": written}, "modules": {"generation": {}}})
+
+    assert cfg.settings.modules == ["modules.generation"]
+
+
+def test_a_module_outside_the_modules_package_is_left_alone() -> None:
+    cfg = structure_workflow_config({"settings": {"modules": ["contrib.custom"]}})
+
+    assert cfg.settings.modules == ["contrib.custom"]
+
+
+class TestGeneratorNames:
+    """A generator's results go to 'rep=N/model={name}/', so its name must be usable as one folder."""
+
+    @staticmethod
+    def _config(name: str) -> object:
+        return structure_workflow_config(
+            {
+                "settings": {"seed": 1, "num_gpus": 0},
+                "generators": {name: {"model": "builtin:indhist"}},
+                "modules": {"generation": {"output_path": "out"}},
+            }
+        )
+
+    @pytest.mark.parametrize("name", ["dpart/privbayes", "../escaped", "..", ""])
+    def test_a_name_that_is_not_one_folder_is_refused(self, name: str) -> None:
+        with pytest.raises(ValueError, match="cannot be used as a folder"):
+            self._config(name)
+
+    @pytest.mark.parametrize("name", ["hist", "a b", "eps_1.0", "rap:rap"])
+    def test_an_ordinary_name_is_accepted(self, name: str) -> None:
+        assert name in self._config(name).generators
