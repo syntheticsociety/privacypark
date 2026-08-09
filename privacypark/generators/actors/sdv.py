@@ -8,6 +8,7 @@ import pandas as pd
 
 from privacypark.core.exceptions import ModelNotFoundError
 from privacypark.generators.actors.base import AbstractActor, ModelProtocol
+from privacypark.generators.columns import prefix_kind
 from privacypark.generators.registry import register_provider
 
 
@@ -30,11 +31,15 @@ class SDVActor(AbstractActor[ModelProtocol]):
             raise ModelNotFoundError(model_name) from exc
 
     def generate_metadata(self, data: pd.DataFrame) -> Any:
+        """Generate SDV metadata for a DataFrame, in the format expected by SDV."""
         from sdv.metadata import Metadata
 
         columns = {}
         for name, column in data.items():
-            if (
+            kind = prefix_kind(str(name))
+            if kind is not None:
+                sdtype = "categorical" if kind == "categorical" else "numerical"
+            elif (
                 isinstance(column.dtype, pd.CategoricalDtype)
                 or pd.api.types.is_object_dtype(column)
                 or pd.api.types.is_string_dtype(column)

@@ -100,7 +100,7 @@ class CheckpointManager:
         fmt = CheckpointManager.detect_format(file_path)
         try:
             return pd.read_csv(file_path) if fmt == "csv" else pd.read_parquet(file_path)
-        except (OSError, ValueError) as exc:
+        except Exception as exc:
             if not file_path.exists():
                 raise
             raise ValueError(f"Checkpoint {file_path} cannot be read; delete it to compute it again.") from exc

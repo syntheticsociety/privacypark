@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
+import sys
 
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
@@ -13,7 +15,7 @@ from typing import Any
 import pandas as pd
 
 from privacypark import utils
-from privacypark.generators.columns import ensure_numpy_dtypes
+from privacypark.generators.columns import ensure_numpy_dtypes, ensure_parquet_dtypes
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.utils.random import seed_random
 
@@ -47,6 +49,20 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+WORKER_LOG_PREFIX = "privacypark-worker:"
+
+
+def _mark_warnings_on_stderr() -> None:
+    """Output warnings from a worker to stderr, so the parent process can re-emit them.
+
+    Vendor libraries are noisy, so only privacypark's warnings and errors are emitted by default.
+    """
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setLevel(logging.WARNING)
+    handler.setFormatter(logging.Formatter(f"{WORKER_LOG_PREFIX} %(levelname)s %(name)s: %(message)s"))
+    logging.getLogger("privacypark").addHandler(handler)
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     params = WorkerParams.from_json(args.params_file.read_text(encoding="utf-8"))
@@ -77,8 +93,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         actor.set_bounds(params.bounds)
 
     synth_df = actor.fit_and_generate(input_df, count=params.count, _random_seed=params.seed)
-    synth_df.to_parquet(params.output, index=False)
+    ensure_parquet_dtypes(synth_df).to_parquet(params.output, index=False)
 
 
 if __name__ == "__main__":
+    _mark_warnings_on_stderr()
     main()

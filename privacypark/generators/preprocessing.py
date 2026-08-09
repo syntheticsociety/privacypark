@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import warnings
 
 from typing import TypeAlias
 
@@ -22,6 +23,19 @@ log = logging.getLogger(__name__)
 DPartBound: TypeAlias = dict[str, float | list]
 
 
+def _refuse_overflowing_spans(values: np.ndarray, encoder: str) -> None:
+    """Reject columns whose value range does not fit float64, which no encoder can scale or bin."""
+    has_values = ~np.isnan(values).all(axis=0)
+    with np.errstate(over="ignore", invalid="ignore"), warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN columns are checked separately
+        spans = np.nanmax(values, axis=0) - np.nanmin(values, axis=0)
+    if overflowing := np.flatnonzero(has_values & ~np.isfinite(spans)).tolist():
+        raise ValueError(
+            f"Cannot fit {encoder}: column(s) at position(s) {overflowing} have a value "
+            f"range that overflows float64 (or contain infinity); rescale the data first."
+        )
+
+
 class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
     """A binning encoder (KBinsDiscretizer) that can restore constant and missing values."""
 
@@ -39,16 +53,7 @@ class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
         if mask.all(axis=0).any():
             all_nan = [index for index in range(values.shape[1]) if mask[:, index].all()]
             raise ValueError(f"Cannot fit KBinsDiscretizer: column(s) at position(s) {all_nan} contain only NaN.")
-        # Subtracting values near opposite float64 limits can produce infinity.
-        # In that case scikit-learn cannot calculate usable bin edges.
-        with np.errstate(over="ignore", invalid="ignore"):
-            spans = np.nanmax(values, axis=0) - np.nanmin(values, axis=0)
-        if not np.isfinite(spans).all():
-            overflowing = [index for index, span in enumerate(spans) if not np.isfinite(span)]
-            raise ValueError(
-                f"Cannot fit KBinsDiscretizer: column(s) at position(s) {overflowing} have a value "
-                f"range that overflows float64 (or contain infinities); rescale the data first."
-            )
+        _refuse_overflowing_spans(values, "KBinsDiscretizer")
         if mask.any():
             # These bin edges depend only on the smallest and largest values.
             # Filling a gap with the smallest value therefore does not change them.
@@ -90,6 +95,17 @@ class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
             values[:, index] = constant
         values[mask] = np.nan
         return values
+
+
+class _CheckedMinMaxScaler(MinMaxScaler):
+    """A MinMaxScaler that rejects a column whose value range overflows float64.
+
+    An infinite range makes the scale zero: every value would encode to 0.0 and decode to NaN.
+    """
+
+    def fit(self, X, y=None):
+        _refuse_overflowing_spans(np.atleast_2d(np.asarray(X, dtype=float)), "MinMaxScaler")
+        return super().fit(X, y)
 
 
 class _ReversibleOneHotEncoder(OneHotEncoder):
@@ -134,7 +150,7 @@ def make_preprocessor_from_domain_config(
 
     if continuous_cols:
         if continuous_encoder == "minmax":
-            transformers.append((Prefixes.MINMAX.value, MinMaxScaler(), continuous_cols))
+            transformers.append((Prefixes.MINMAX.value, _CheckedMinMaxScaler(), continuous_cols))
         elif continuous_encoder == "kbin":
             transformers.append(
                 (
@@ -212,13 +228,28 @@ def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> 
     for name, t, t_cols in processor.transformers_:
         if len(t_cols) == 0 or t == "drop":
             continue
-        slice_data = data.iloc[:, processor.output_indices_[name]].to_numpy().copy()
+        slice_frame = data.iloc[:, processor.output_indices_[name]]
+        keeps_labels = name == Prefixes.PASSTHROUGH.value
+        slice_data = slice_frame.to_numpy().copy() if keeps_labels else _as_numeric_array(slice_frame, name)
         pieces.append(inverse_transform_columns(data, t, t_cols, slice_data))
 
     return pd.concat(pieces, axis=1)[processor.feature_names_in_]
 
 
-def _fits_integer_dtype(values: pd.Series, dtype: np.dtype) -> bool:
+def _as_numeric_array(frame: pd.DataFrame, step: str) -> np.ndarray:
+    converted = frame.apply(pd.to_numeric, errors="coerce")
+    unusable = (converted.isna() & frame.notna()).any().to_numpy()
+    if unusable.any():
+        offending = ", ".join(repr(str(column)) for column in frame.columns[unusable])
+        msg = (
+            f"The generator returned values that are not numbers in the '{step}' column(s) "
+            f"{offending}, so its output cannot be decoded back to the original data."
+        )
+        raise ValueError(msg)
+    return converted.to_numpy(dtype=float)
+
+
+def fits_integer_dtype(values: pd.Series, dtype: np.dtype) -> bool:
     """Return whether every value in a pandas Series can be safely casted to a given integer type."""
     numeric = values.to_numpy(dtype=float)
     info = np.iinfo(dtype)
@@ -240,7 +271,7 @@ def _restore_category_dtypes(inv_cols: pd.DataFrame, t_cols: list, categories: l
         if (
             dtype.kind in "iu"
             and pd.api.types.is_float_dtype(inv_cols[col])
-            and not _fits_integer_dtype(inv_cols[col], dtype)
+            and not fits_integer_dtype(inv_cols[col], dtype)
         ):
             log.warning("Could not restore dtype %s for column %s: the decoded values do not fit it.", dtype, col)
             continue
@@ -263,12 +294,15 @@ def inverse_transform_columns(
     elif isinstance(t, MinMaxScaler):
         values = t.inverse_transform(np.clip(slice_data, *t.feature_range))
     elif isinstance(t, OrdinalEncoder):
-        # Negative numbers mark unknown (-1) or missing (-2) labels. Remember their positions before limiting other
-        # numbers to the valid range, then use a number that scikit-learn changes back to a missing value.
-        codes = np.where(np.isnan(slice_data), -2, np.round(slice_data)).astype(int)
-        sentinels = codes < 0
-        codes = np.clip(codes, 0, [len(cats) - 1 for cats in t.categories_])
-        codes[sentinels] = t.unknown_value if t.handle_unknown == "use_encoded_value" else t.encoded_missing_value
+        # Negative and missing numbers use unknown (-1) or missing (-2) labels. Remember their
+        # positions, then use a number that scikit-learn changes back to a missing value.
+        rounded = np.round(slice_data)
+        negatives = np.isnan(rounded) | (rounded < 0)
+        # Clip before casting: an overshoot like 1e308 overflows int64 into a negative number,
+        # which would decode to missing instead of the last category.
+        upper = np.array([len(cats) - 1 for cats in t.categories_], dtype=float)
+        codes = np.clip(np.where(np.isnan(rounded), 0.0, rounded), 0, upper).astype(int)
+        codes[negatives] = t.unknown_value if t.handle_unknown == "use_encoded_value" else t.encoded_missing_value
         values = t.inverse_transform(codes)
     elif isinstance(t, OneHotEncoder):
         slice_data = np.clip(slice_data, 0, 1)
