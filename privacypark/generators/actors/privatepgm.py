@@ -18,6 +18,8 @@ from privacypark.generators.registry import register_provider
     cpu_pixi_env="env-privatepgm-cpu",
     # Prefer CUDA, but let JAX fall back to CPU instead of failing at import when there is no GPU
     env_vars={"JAX_PLATFORMS": "cuda,cpu"},
+    # When settings.deterministic is true, exclude nondeterministic XLA op implementations and disable autotuning
+    deterministic_env_vars={"XLA_FLAGS": "--xla_gpu_exclude_nondeterministic_ops=true --xla_gpu_autotune_level=0"},
     nominal_encoder="OrdinalEncoder",
     continuous_encoder="kbin",
     num_gpus=0.1,

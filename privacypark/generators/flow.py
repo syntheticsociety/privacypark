@@ -203,6 +203,8 @@ class SingleRunGenerator:
     def _worker_environment(self, seed: int | None) -> dict[str, str]:
         env = os.environ.copy()
         env.update(self.provider_config.env_vars)
+        if utils.random.STRICT_DETERMINISM:
+            env.update(self.provider_config.deterministic_env_vars)
         if seed is not None:
             env.setdefault("PYTHONHASHSEED", str(seed))
             env.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")

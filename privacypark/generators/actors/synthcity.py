@@ -9,6 +9,7 @@ import pandas as pd
 from privacypark.core.exceptions import ModelNotFoundError
 from privacypark.generators.actors.base import AbstractActor
 from privacypark.generators.registry import register_provider
+from privacypark.utils.random import derive_seed
 
 
 PRIVACY_PARAMS = ("epsilon", "delta", "dp_epsilon", "dp_delta")
@@ -58,9 +59,19 @@ class SynthCityActor(AbstractActor[SynthCityModelProtocol]):
             self._log_warning(
                 "PATEGAN ignores delta=%s and calculates it from the training data.", plugin_params["delta"]
             )
+        # Plugin.fit starts by calling enable_reproducible_results(self.random_state), which
+        # re-seeds random, numpy and torch from the plugin's own random_state (default 0),
+        # discarding whatever the worker seeded.
+        if self.seed is not None:
+            plugin_params.setdefault("random_state", self.seed)
         return super().build_model(data, **plugin_params)
 
     def generate(self, model: SynthCityModelProtocol, count: int, **gen_params: Any) -> pd.DataFrame:
+        # generate() re-seeds from its own random_state when given one
+        pinned = "random_state" in self._model_params or "random_state" in gen_params
+        if (seed := self.seed) is not None and not pinned:
+            gen_params["random_state"] = derive_seed("synthcity-generate", base=seed)
+
         df = model.generate(count, **gen_params).dataframe()
 
         if df.shape[0] == 0:

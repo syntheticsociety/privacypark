@@ -90,6 +90,7 @@ settings:
   num_cpus: null  # null auto-detects the available CPUs
   num_gpus: null  # null auto-detects CUDA GPUs; use 0 to disable GPU scheduling
   seed: 12345678
+  deterministic: false  # opt-in deterministic GPU kernels (slower)
   timeout: 3600  # seconds a generator may run once started (use null to wait forever)
   modules:
     - modules.generation
@@ -98,7 +99,9 @@ settings:
 - `num_cpus`: CPUs available to generator workers. Setting it to`null` uses all available CPUs.
 - `num_gpus`: CUDA GPUs available to generator workers. Setting it to `null` uses all GPUs; set to `0` to disable GPU
   scheduling, or an integer to override the detected count.
-- `seed`: Random seed for reproducibility
+- `seed`: Random seed for reproducibility. Use `null` to leave every run unseeded.
+- `deterministic`: Run GPU kernels deterministically (torch/cuDNN, and XLA for private-PGM), trading
+  speed for reproducibility. See [Reproducibility](#reproducibility).
 - `timeout`: Maximum duration (in seconds) a single generator may run for. Defaults to one hour. Set it to `null` to let generators run for as long as needed.
 - `modules`: List of modules to run. The code currently supports `modules.generation`.
 
@@ -222,6 +225,25 @@ generation/
 ```
 
 Sample files are symlinked to the source dataset when `sample_count` is `null`; otherwise a CSV sample is written. A small manifest file will be created in the output directory to record the configuration used for the run, to detect when the config has changed and prevent mixing results from different configurations.
+
+## Reproducibility
+
+Setting `settings.seed` gives every run a seed derived from the workflow seed, the repetition, the generator name, and the sample file, so two runs of the same workflow output the same synthetic files while repetitions stay independent.
+
+Some providers need more:
+
+- `numpy.random.seed` only seeds numpy's *legacy* global; a library calling
+  `numpy.random.default_rng()` (synthcity in
+  `plugins/core/distribution.py`, diffprivlib in several mechanisms).
+- synthcity's `Plugin.fit` re-seeds `random`, numpy and pytorch from the plugin's own `random_state`
+  (default `0`), so we also pass the run seed in as `random_state`.
+- diffprivlib, which is used by dpart's `dpsynthpop`, draws its DP noise from `secrets` (a better source of randomness for production use), which cannot be seeded. Because privacypark is a benchmark, our dpart actor replaces that noise with a PRNG derived from our seed.
+- SDV seeds its sampling from a hard-coded constant (`FIXED_RNG_SEED`) unless a random state is
+set. Every repetition would return the same rows and for GaussianCopula, whose fit is
+  deterministic, the entire run.
+
+GPU execution is an additional source of nondeterminism: parallel floating-point operations can
+accumulate in a different order on every run.. `settings.deterministic: true` selects deterministic torch/cuDNN kernels and, for private-PGM, excludes nondeterministic XLA ops and disables XLA autotuning. This leads to slower execution, but ensures that two runs of the same workflow produce the same synthetic files.
 
 ## Architecture
 

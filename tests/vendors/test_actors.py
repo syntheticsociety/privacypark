@@ -47,7 +47,6 @@ PROVIDERS = {
         "datasets": ["two_continuous", "two_categorical", "mixed_types", "many_categories"],
         "fits": "two_categorical",
     },
-    "synthcity": {"unseeded": ["marginal_distributions"]},
 }
 
 
@@ -83,7 +82,8 @@ def only(cases):
 
 PROVIDER_NAMES = sorted({provider for provider, *_ in CASES})
 MAIN_CASES = first_per_provider(CASES)  # One case per provider, for fast tests
-SEEDED_CASES = first_per_provider(c for c in CASES if c[1] not in quirks(c[0], "unseeded", ()))
+_WAS_UNSEEDED = {("dpart", "dpsynthpop"), ("synthcity", "marginal_distributions")}
+SEEDED_CASES = first_per_provider(CASES) + [c for c in CASES if c[:2] in _WAS_UNSEEDED]
 
 
 @pytest.fixture(params=CASES, ids=case_id)
@@ -164,6 +164,19 @@ def test_the_same_seed_generates_the_same_data(case, actor):
     second = actor.fit_and_generate(data, count=20, _random_seed=SEED)
 
     assert first.equals(second)
+
+
+@only(SEEDED_CASES)
+def test_a_different_seed_generates_different_data(case):
+    data = dataset(fit_dataset(case[0]))
+    provider, model, model_params, fit_params = case
+
+    def generate(seed):
+        actor = make_actor(provider, model, model_params, fit_params, seed=seed)
+        return actor.fit_and_generate(data, count=20, _random_seed=seed)
+
+    if generate(SEED).equals(generate(SEED + 1)):
+        pytest.fail(f"{case_id(case)} produced identical data for two different seeds")
 
 
 @only(MAIN_CASES)

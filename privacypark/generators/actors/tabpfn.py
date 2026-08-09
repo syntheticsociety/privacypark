@@ -82,7 +82,7 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
             )
         if data.shape[0] > max_rows:
             self._log_info("Subsampling data from %i to %i rows, TabPFN's limit", data.shape[0], max_rows)
-            data = data.sample(n=max_rows, replace=False)
+            data = data.sample(n=max_rows, replace=False, random_state=self.seed)
 
         self._log_info("Training with %i samples of %i features", data.shape[0], data.shape[1])
 

@@ -7,6 +7,7 @@ import pytest
 
 from privacypark.core.exceptions import UnknownParameterError
 from privacypark.generators.registry import GeneratorRegistry
+from privacypark.utils import random as pp_random
 
 from .helpers import MockModel
 
@@ -35,7 +36,10 @@ def test_dp_parameters_are_forwarded(
     actor_config: tuple[str, str, dict, dict],
     sample_dataframe: pd.DataFrame,
     mocker: Mock,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # Unseeded on purpose, so no actor injects seeding kwargs (covered in test_seeding.py)
+    monkeypatch.setattr(pp_random, "RANDOM_SEED", None)
     provider, model_name, model_params, fit_params = actor_config
     actor = actor_class(provider)(model_name, model_params=model_params, fit_params=fit_params)
     mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)

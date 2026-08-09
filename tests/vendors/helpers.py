@@ -46,7 +46,7 @@ def vendor_environments(provider):
     return {env.replace("env-", "env-tests-", 1) for env in owners} or {"env-tests"}
 
 
-def make_actor(provider, model, model_params=None, fit_params=None, gen_params=None):
+def make_actor(provider, model, model_params=None, fit_params=None, gen_params=None, *, seed=SEED):
     environments = vendor_environments(provider)
     if Path(sys.prefix).name not in environments:
         pytest.skip(f"{provider} runs in {' or '.join(sorted(environments))}; run `pixi run test-vendors`")
@@ -56,5 +56,5 @@ def make_actor(provider, model, model_params=None, fit_params=None, gen_params=N
         model_params=model_params or {},
         fit_params=fit_params or {},
         gen_params=gen_params or {},
-        seed=SEED,
+        seed=seed,
     )

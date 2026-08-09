@@ -13,9 +13,9 @@ from privacypark.utils import deterministic, seed_random
 
 
 @pytest.fixture(autouse=True)
-def setup_random() -> None:
-    """Setup random seeds for all tests."""
-    utils.random.RANDOM_SEED = 42
+def setup_random(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Setup random seeds for all tests, restoring the process-global afterwards."""
+    monkeypatch.setattr(utils.random, "RANDOM_SEED", 42)
     seed_random(1234)
 
 
