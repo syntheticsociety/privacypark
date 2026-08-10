@@ -79,16 +79,18 @@ def seeded_default_rng(seed: int | None, *, label: str = "") -> Iterator[None]:
         return
 
     original = np.random.default_rng
+    base_seed = seed
     draws: Counter[str] = Counter()
 
-    def default_rng(rng_seed=None):
-        if rng_seed is not None:
-            return original(rng_seed)
+    def default_rng(seed=None):
+        # Do not change this parameter name, same libraries like TabPFN calls ``default_rng(seed=...)
+        if seed is not None:
+            return original(seed)
         frame = sys._getframe(1)  # noqa: SLF001 - identifies the caller
         module = frame.f_globals.get("__name__") or Path(frame.f_code.co_filename).name
         site = f"{module}:{frame.f_lineno}"
         draws[site] += 1
-        return original(derive_seed(label, site, draws[site], base=seed))
+        return original(derive_seed(label, site, draws[site], base=base_seed))
 
     np.random.default_rng = default_rng
     try:
