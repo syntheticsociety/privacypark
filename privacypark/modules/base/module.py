@@ -10,7 +10,6 @@ from collections.abc import Awaitable
 from privacypark.core.exceptions import ExceptionGroup
 from privacypark.datatypes import WorkflowConfig
 from privacypark.modules.base.progress import TaskProgress
-from privacypark.ui.dispatch import dispatch
 
 
 if typing.TYPE_CHECKING:
@@ -38,16 +37,12 @@ class AbstractModule(ABC):
         Args:
             status: The new status ("inprogress", "complete", or "failed")
         """
-        if self.ui and self.ui.running_loop:
-            await dispatch(self.ui.running_loop, self.ui.update_status(self.name, status))
-        else:
+        if self.ui is None or not await self.ui.dispatch_update(self.ui.update_status(self.name, status)):
             self.logger.info("Module %s is %s", self.name, status)
 
     async def update_task(self, task: str, progress: TaskProgress):
         """Update a task's progress in the UI."""
-        if self.ui and self.ui.running_loop:
-            await dispatch(self.ui.running_loop, self.ui.update_task(self.name, task, progress))
-        else:
+        if self.ui is None or not await self.ui.dispatch_update(self.ui.update_task(self.name, task, progress)):
             self.logger.info("Module %s: %s [%s]", self.name, task, progress.format_status_plain())
 
     async def _collect_futures_with_progress(self, futures: list[Awaitable], task_name: str) -> list:

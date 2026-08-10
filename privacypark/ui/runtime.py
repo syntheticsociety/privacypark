@@ -158,11 +158,17 @@ class RuntimeMonitor:
 
 Row = list[Text]
 
+RESOURCE_COLUMNS = ("Resource", "Used", "Generator", "Sample", "Share", "Elapsed")
 
-def _table(columns: tuple[str, ...], rows: list[Row]) -> Table:
+
+def _table(columns: tuple[str, ...], *sections: list[Row]) -> Table:
+    """Render one table under a single header, ruling off each section; empty ones are left out."""
     table = Table(*columns, expand=True, show_edge=False)
-    for row in rows:
-        table.add_row(*row)
+    for rows in filter(None, sections):
+        if table.rows:
+            table.add_section()
+        for row in rows:
+            table.add_row(*row)
     return table
 
 
@@ -214,21 +220,30 @@ def render_runtime(snapshot: RuntimeSnapshot) -> Group:
     )
 
 
+def _usage(used: float) -> Text:
+    return Text(f"{used:.2f}/1.00")
+
+
+def _free_row(resource: str, used: float = 0.0) -> Row:
+    return [Text(resource), _usage(used), Text("free", style="dim"), Text("-"), Text("-"), Text("--")]
+
+
 def _gpu_rows(snapshot: RuntimeSnapshot) -> list[Row]:
     resources = snapshot.resources
     processes = {record.run_id: record for record in snapshot.processes}
     rows: list[Row] = []
     for gpu_id, used in enumerate(resources.gpu_usage):
+        resource = f"GPU {gpu_id}"
         assignments = [item for item in resources.assigned if item.gpu_id == gpu_id]
         if not assignments:
-            rows.append([Text(str(gpu_id)), Text(f"{used:.2f}/1.00"), Text("free", style="dim")])
+            rows.append(_free_row(resource, used))
         for index, assigned in enumerate(assignments):
             process = processes.get(assigned.run_id)
             elapsed = snapshot.now - assigned.assigned_at if process is None else process.runtime_seconds(snapshot.now)
             rows.append(
                 [
-                    Text(str(gpu_id) if index == 0 else ""),
-                    Text(f"{used:.2f}/1.00" if index == 0 else ""),
+                    Text(resource if index == 0 else ""),
+                    _usage(used) if index == 0 else Text(""),
                     Text(process.generator_name if process is not None else assigned.run_id),
                     Text(process.sample_name if process is not None else "-"),
                     Text(f"{assigned.gpu_count:.2f}"),
@@ -243,16 +258,20 @@ def _cpu_rows(snapshot: RuntimeSnapshot) -> list[Row]:
     resources_by_job = _resources_by_job(snapshot)
     rows: list[Row] = []
     for slot, run_id in enumerate(snapshot.resources.cpu_slots):
-        process = processes.get(run_id) if run_id is not None else None
-        assigned = resources_by_job.get(run_id) if run_id is not None else None
+        resource = f"CPU {slot}"
+        if run_id is None:
+            rows.append(_free_row(resource))
+            continue
+        process = processes.get(run_id)
+        assigned = resources_by_job.get(run_id)
         elapsed = None if assigned is None else snapshot.now - assigned.assigned_at
         rows.append(
             [
-                Text(str(slot)),
-                Text("free", style="dim")
-                if run_id is None
-                else Text(process.generator_name if process is not None else run_id),
+                Text(resource),
+                _usage(1.0),
+                Text(process.generator_name if process is not None else run_id),
                 Text(process.sample_name if process is not None else "-"),
+                Text("1.00"),
                 Text(format_elapsed(process.runtime_seconds(snapshot.now) if process is not None else elapsed)),
             ]
         )
@@ -268,10 +287,7 @@ def render_resources(snapshot: RuntimeSnapshot) -> Group:
             f"CPU slots in use={used_cpu}/{len(resources.cpu_slots)}",
             style="dim",
         ),
-        Text("GPUs", style="bold"),
-        _table(("GPU", "Used", "Generator", "Sample", "GPUs", "Elapsed"), _gpu_rows(snapshot)),
-        Text("CPU slots", style="bold"),
-        _table(("Slot", "Generator", "Sample", "Elapsed"), _cpu_rows(snapshot)),
+        _table(RESOURCE_COLUMNS, _gpu_rows(snapshot), _cpu_rows(snapshot)),
     )
 
 

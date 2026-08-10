@@ -1,12 +1,17 @@
 """Shared mock classes and utilities for testing."""
 
 import asyncio
+import threading
+
+from collections.abc import Coroutine
+from typing import Any
 
 import pytest
 
 from privacypark.datatypes import WorkflowConfig
 from privacypark.modules.base.module import AbstractModule
 from privacypark.modules.base.progress import TaskProgress
+from privacypark.ui.dispatch import dispatch
 
 
 class MockUI:
@@ -16,11 +21,18 @@ class MockUI:
         self.status_updates: list[tuple[str, str]] = []
         self.task_updates: list[tuple[str, str, TaskProgress]] = []
         self.callback_error: BaseException | None = None
+        self.closing = threading.Event()
         # Mirror TextualUI: no loop until one is actually running
         try:
             self.running_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
         except RuntimeError:
             self.running_loop = None
+
+    async def dispatch_update(self, update: Coroutine[Any, Any, None]) -> bool:
+        if self.running_loop is None or self.closing.is_set():
+            update.close()
+            return False
+        return await dispatch(self.running_loop, update)
 
     async def update_status(self, module_name: str, status: str) -> None:
         self.status_updates.append((module_name, status))

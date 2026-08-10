@@ -61,7 +61,28 @@ def test_resources_show_what_is_taken_and_what_is_free() -> None:
 
     assert "active=1  GPUs=1  CPU slots in use=1/2" in shown
     assert "0.50/1.00" in shown
+    assert "GPU 0" in shown
+    assert "CPU 0" in shown
     assert "free" in shown  # the second CPU slot
+
+
+def test_resources_line_up_gpus_and_cpu_slots_under_one_header() -> None:
+    shown = _shown(render_resources(_snapshot())).splitlines()
+    edges = ({index for index, char in enumerate(line) if char in "│┃"} for line in shown)
+    header, *rows = [line for line in edges if line]
+
+    assert len(rows) == 3  # GPU 0, and both CPU slots
+    assert all(row == header for row in rows)
+
+
+def test_resources_leave_out_the_gpu_table_when_there_is_no_gpu() -> None:
+    snapshot = _snapshot()
+    no_gpus = snapshot.resources._replace(gpu_usage=(), assigned=())
+
+    shown = _shown(render_resources(RuntimeSnapshot(now=NOW, processes=snapshot.processes, resources=no_gpus)))
+
+    assert "GPU 0" not in shown
+    assert "CPU 0" in shown
 
 
 def test_queue_shows_the_wait_of_a_process_that_has_not_started() -> None:
