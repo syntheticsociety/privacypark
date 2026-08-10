@@ -128,8 +128,8 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
         device = torch_device()
         self._log_info(f"Instantiating TabPFN with torch using {device}")
 
-        clf = TabPFNClassifier(device=device, ignore_pretraining_limits=False)
-        reg = TabPFNRegressor(device=device, ignore_pretraining_limits=False)
+        clf = TabPFNClassifier(device=device)
+        reg = TabPFNRegressor(device=device)
         model_factory = cast("Callable[..., TabPFNModelProtocol]", self._get_model_cls(self._model_name))
         return model_factory(tabpfn_clf=clf, tabpfn_reg=reg)
 
@@ -143,8 +143,6 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
 
         model.set_categorical_features(sorted(cast("int", data.columns.get_loc(col)) for col in cat_cols))
         model.fit(torch.tensor(data.to_numpy(), dtype=torch.float32))
-        self._columns = data.columns
-        self._dtypes = data.dtypes
         self._codes = {col: (data[col].min(), data[col].max()) for col in cat_cols}
 
     def generate(
@@ -160,8 +158,8 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
             synthetic_arr = np.nan_to_num(
                 synthetic_arr,
                 nan=0.0,
-                posinf=float(np.finfo(np.float32).max / 10),
-                neginf=float(np.finfo(np.float32).min / 10),
+                posinf=np.finfo(np.float32).max / 10,
+                neginf=np.finfo(np.float32).min / 10,
             )
 
         synthetic = pd.DataFrame(synthetic_arr, columns=self._columns)
@@ -171,4 +169,4 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
         # Round and clip them back so the the inverse transform maps them back correctly.
         for column, (low, high) in self._codes.items():
             synthetic[column] = synthetic[column].round().clip(low, high)
-        return synthetic.astype(self._dtypes)
+        return synthetic

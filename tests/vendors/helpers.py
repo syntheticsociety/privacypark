@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from privacypark.generators.preprocessing import infer_bounds
 from privacypark.generators.registry import GeneratorRegistry
 
 
@@ -46,15 +47,31 @@ def vendor_environments(provider):
     return {env.replace("env-", "env-tests-", 1) for env in owners} or {"env-tests"}
 
 
-def make_actor(provider, model, model_params=None, fit_params=None, gen_params=None, *, seed=SEED):
-    environments = vendor_environments(provider)
-    if Path(sys.prefix).name not in environments:
+def runs_here(provider):
+    """Return whether the active pixi environment runs this provider's models."""
+    return Path(sys.prefix).name in vendor_environments(provider)
+
+
+def skip_unless_active(provider):
+    """Skips a provider's tests outside its own environment."""
+    return pytest.mark.skipif(
+        not runs_here(provider),
+        reason=f"{provider} runs in {' or '.join(sorted(vendor_environments(provider)))}; run `pixi run test-vendors`",
+    )
+
+
+def make_actor(provider, model, model_params=None, fit_params=None, gen_params=None, *, seed=SEED, data=None):
+    if not runs_here(provider):
+        environments = vendor_environments(provider)
         pytest.skip(f"{provider} runs in {' or '.join(sorted(environments))}; run `pixi run test-vendors`")
     config, name = GeneratorRegistry.resolve_provider(f"{provider}:{model}")
-    return config.actor(
+    actor = config.actor(
         name,
         model_params=model_params or {},
         fit_params=fit_params or {},
         gen_params=gen_params or {},
         seed=seed,
     )
+    if config.needs_bounds and data is not None:
+        actor.set_bounds(infer_bounds(data))
+    return actor

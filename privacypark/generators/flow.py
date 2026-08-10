@@ -13,7 +13,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
-import numpy as np
 import pandas as pd
 
 from attrs import evolve
@@ -21,9 +20,8 @@ from attrs import evolve
 from privacypark import utils
 from privacypark.core.exceptions import BaseExceptionGroup, PrivacyParkError
 from privacypark.datatypes import DomainConfig, Generator, WorkflowConfig
-from privacypark.generators.columns import ensure_parquet_dtypes
+from privacypark.generators.columns import ensure_parquet_dtypes, restore_dtypes
 from privacypark.generators.preprocessing import (
-    fits_integer_dtype,
     get_bounds_from_preprocessor,
     inverse_transform_data,
     transform_data,
@@ -42,31 +40,6 @@ if TYPE_CHECKING:
 
 
 log = logging.getLogger(__name__)
-
-
-def _restore_source_dtypes(data: pd.DataFrame, dtypes: pd.Series) -> tuple[pd.DataFrame, list[str]]:
-    """Cast each column back to its original data type.
-
-    Integer and boolean columns are rounded first: encoders return floats, and
-    casting a value like 0.3 straight to bool would turn it into True instead
-    of the nearest original value, False. A column that cannot be cast (for
-    example an integer column that now contains NaN) keeps its current type.
-
-    Returns the DataFrame and the names of the columns that could not be cast.
-    """
-    failed_columns: list[str] = []
-    for column, dtype in dtypes.items():
-        try:
-            needs_rounding = pd.api.types.is_integer_dtype(dtype) or pd.api.types.is_bool_dtype(dtype)
-            values = data[column].round() if needs_rounding else data[column]
-            if pd.api.types.is_integer_dtype(dtype) and not fits_integer_dtype(values, np.dtype(dtype)):
-                # numpy silently wraps an overflow to int instead of raising an error
-                raise OverflowError  # noqa: TRY301
-            data[column] = values.astype(dtype)
-        except (OverflowError, TypeError, ValueError):  # noqa: PERF203
-            log.warning("Could not restore the original data type for column %s", column)
-            failed_columns.append(column)
-    return data, failed_columns
 
 
 class MissingDomainError(PrivacyParkError, FileNotFoundError):
@@ -403,9 +376,7 @@ class SingleRunGenerator:
             generated_data = pd.DataFrame(columns=list(preprocessor.get_feature_names_out()))
         else:
             generated_data = await self.generate_from_encoded_data(encoded_data, preprocessor)
-        result, failed_columns = _restore_source_dtypes(
-            inverse_transform_data(generated_data, preprocessor), sample_df.dtypes
-        )
+        result, failed_columns = restore_dtypes(inverse_transform_data(generated_data, preprocessor), sample_df.dtypes)
         if failed_columns:
             log.warning(
                 "[%s] Could not restore the original data types for column(s) %s; "

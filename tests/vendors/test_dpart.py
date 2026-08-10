@@ -1,14 +1,21 @@
+import pytest
+
+
+pytest.importorskip("sklearn", reason="dpart's tests need scikit-learn; run `pixi run -e env-tests-dpart pytest`")
+
 from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
-import pytest
 
 from sklearn.preprocessing import KBinsDiscretizer, OrdinalEncoder
 
 from privacypark.generators.preprocessing import get_bounds_from_preprocessor
 
-from .helpers import SEED, dataset, make_actor
+from .helpers import SEED, dataset, make_actor, skip_unless_active
+
+
+pytestmark = skip_unless_active("dpart")
 
 
 @pytest.mark.parametrize(

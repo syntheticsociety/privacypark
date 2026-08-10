@@ -28,22 +28,9 @@ pixi install --frozen
 ```
 
 > [!NOTE]
-> By default, this installs the CPU-only `default` environment. Pixi installs other environments when they are first used.
-> The available environments are:
-> - default: Core packages and built-in generators on CPU
-> - env-tests: First-party tests on CPU
-> - default-gpu: Core packages and GPU generators
-> - env-tests-gpu: First-party tests with GPU dependencies
-> - env-sdv: For SDV-based generators
-> - env-synthcity: For SynthCity-based generators
-> - env-dpart: For DPart-based generators
-> - env-ctabgan: For CTAB-GAN+ (CUDA)
-> - env-privatepgm: For Private-PGM models (CUDA)
-> - env-tablediffusion: For TableDiffusion models (CUDA)
-> - env-tabpfn: For TabPFN models (CUDA)
+> By default, this installs the CPU-only `default` environment. Pixi installs other environments when they are first used. Run `pixi info` to list every environment, and `pixi task list` to see the tasks each one provides.
 >
-> Each CUDA environment has a `-cpu` version (`env-ctabgan-cpu`, `env-privatepgm-cpu`, `env-tablediffusion-cpu`,
-> `env-tabpfn-cpu`) with CPU-only PyTorch or JAX. privacypark selects the best version automatically depending on GPU availability.
+> Each CUDA provider environment has a `-cpu` version with CPU-only PyTorch or JAX. PrivacyPark selects it automatically when no GPU is available.
 >
 > To install a specific environment ahead of time, run `pixi install --frozen -e <environment>`.
 
@@ -268,8 +255,7 @@ PrivacyPark follows a subprocess-based architecture:
 
 - **Supported systems:** The CPU environments support Linux x86-64 and ARM64. CUDA environments require Linux
   x86-64 and a CUDA 13-compatible driver.
-- **Environment compatibility:** The default and test environments use Python 3.14. Most provider environments use
-  Python 3.10.
+- **Environment compatibility:** Provider environments target a range of Python versions (3.10–3.14). The default and test environments use Python 3.14.
 - **CUDA Issues:** If you encounter CUDA errors, check the compatibility of PyTorch/TensorFlow with your CUDA version
   and test that the CUDA version is correctly installed. You can test CUDA with the following command:
   ```bash

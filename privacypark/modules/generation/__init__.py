@@ -117,10 +117,12 @@ class GenerationModule(AbstractModule):
         await self._collect_futures_with_progress(futures, "preparation")
 
         # 2. Generate a synthetic dataset for each repetition, model, etc.
-        self.logger.info("Generating synthetic data for module generation")
+        self.logger.info(
+            "Generating synthetic data: %d generator(s) over %d repetition(s)", len(self.cfg.generators), self.reps
+        )
         await GeneratorFlow(self.name, self.cfg, self.ui).run()
 
-        self.logger.info("Start the generation")
+        self.logger.info("Wrote synthetic data to %s", self.output_path)
 
 
 # Module entry point

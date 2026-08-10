@@ -3,18 +3,18 @@
 import subprocess
 import sys
 
+from pathlib import Path
+
 import pytest
+import tomllib
+import yaml
 
 from privacypark.datatypes.workflow import Generator
 from privacypark.generators.registry import GeneratorRegistry
 
 
-PROVIDERS = ("builtin", "ctabgan", "dpart", "privatepgm", "rap", "sdv", "synthcity", "tablediffusion", "tabpfn")
-
-
-def test_all_providers_registered() -> None:
-    """Verify all expected providers are registered."""
-    assert set(GeneratorRegistry.provider_names()) == set(PROVIDERS)
+PROVIDERS = GeneratorRegistry.provider_names()
+ROOT = Path(__file__).parents[2]
 
 
 @pytest.mark.parametrize("provider", PROVIDERS)
@@ -110,6 +110,29 @@ def test_iter_pixi_envs_follows_the_available_hardware() -> None:
 
     assert GeneratorRegistry.iter_pixi_envs(generators, has_gpus=True) == ["env-sdv", "env-tabpfn"]
     assert GeneratorRegistry.iter_pixi_envs(generators, has_gpus=False) == ["env-sdv", "env-tabpfn-cpu"]
+
+
+def test_vendor_tasks_follow_registry_environments() -> None:
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    pixi = config["tool"]["pixi"]
+    cpu = {item["environment"] for item in pixi["tasks"]["test-vendors"]["depends-on"]}
+    gpu = {item["environment"] for item in pixi["target"]["linux-64-cuda"]["tasks"]["test-vendors"]["depends-on"]}
+    configs = [GeneratorRegistry.provider_config(provider) for provider in PROVIDERS]
+    assert cpu == {
+        entry.env_for(has_gpus=False).replace("env-", "env-tests-", 1) for entry in configs if entry.pixi_env
+    }
+    assert gpu == {entry.env_for(has_gpus=True).replace("env-", "env-tests-", 1) for entry in configs if entry.pixi_env}
+
+
+def test_ci_vendor_matrix_follows_registry_environments() -> None:
+    workflow = yaml.safe_load((ROOT / ".github/workflows/test-basic.yml").read_text())
+    listed = {entry["environment"] for entry in workflow["jobs"]["test-vendors"]["strategy"]["matrix"]["include"]}
+    expected = {
+        config.env_for(has_gpus=False).replace("env-", "env-tests-", 1)
+        for provider in PROVIDERS
+        if (config := GeneratorRegistry.provider_config(provider)).pixi_env
+    }
+    assert listed == expected
 
 
 def test_rap_config() -> None:

@@ -1,6 +1,9 @@
 import pytest
 
-from .helpers import make_actor
+from .helpers import make_actor, skip_unless_active
+
+
+pytestmark = skip_unless_active("tablediffusion")
 
 
 @pytest.mark.parametrize("model_name", ["dpattentionvae", "dpattentiongan", "dpautogan", "pategan", "tablediffusion"])

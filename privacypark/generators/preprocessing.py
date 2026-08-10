@@ -15,7 +15,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import FunctionTransformer, KBinsDiscretizer, MinMaxScaler, OneHotEncoder, OrdinalEncoder
 
 from privacypark.datatypes import ContinuousEncoderType, DomainConfig, FeatureType, NominalEncoderType
-from privacypark.generators.columns import Prefixes
+from privacypark.generators.columns import Prefixes, fits_integer_dtype
 
 
 log = logging.getLogger(__name__)
@@ -67,9 +67,7 @@ class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
                 self.bin_edges_[index] = distinct if distinct.size > 1 else np.array([-np.inf, np.inf])
                 self.n_bins_[index] = max(distinct.size - 1, 1)
         self.constant_values_ = {
-            index: values[~mask[:, index], index][0]
-            for index, bin_count in enumerate(self.n_bins_)
-            if bin_count == 1
+            index: values[~mask[:, index], index][0] for index, bin_count in enumerate(self.n_bins_) if bin_count == 1
         }
         return fitted
 
@@ -249,14 +247,6 @@ def _as_numeric_array(frame: pd.DataFrame, step: str) -> np.ndarray:
     return converted.to_numpy(dtype=float)
 
 
-def fits_integer_dtype(values: pd.Series, dtype: np.dtype) -> bool:
-    """Return whether every value in a pandas Series can be safely casted to a given integer type."""
-    numeric = values.to_numpy(dtype=float)
-    info = np.iinfo(dtype)
-    in_range = (numeric >= float(info.min)) & (numeric < float(info.max) + 1.0)
-    return bool(np.all(in_range & (numeric == np.round(numeric))))
-
-
 def _restore_category_dtypes(inv_cols: pd.DataFrame, t_cols: list, categories: list[np.ndarray]) -> None:
     """Change restored category columns back to their original data types.
 
@@ -341,15 +331,15 @@ def inverse_transform_columns(
 
 
 def _infer_dpart_bound(column: pd.Series) -> DPartBound:
-    """Infer a JSON-serializable DPart bound from one prepared column's allowed values."""
+    """Infer a JSON-serializable bound from one prepared column's allowed values."""
     if column.isna().any():
-        msg = f"Encoded column {column.name!r} contains missing values; impute or drop them before fitting DPart."
+        msg = f"Encoded column {column.name!r} contains missing values; impute or drop them before fitting."
         raise ValueError(msg)
 
     if pd.api.types.is_numeric_dtype(column) and not pd.api.types.is_bool_dtype(column):
         lower, upper = float(column.min()), float(column.max())
         if not np.isfinite([lower, upper]).all():
-            msg = f"Encoded column {column.name!r} contains non-finite values, which DPart does not support."
+            msg = f"Encoded column {column.name!r} contains non-finite values."
             raise ValueError(msg)
         return {"min": lower, "max": upper}
 
@@ -357,20 +347,20 @@ def _infer_dpart_bound(column: pd.Series) -> DPartBound:
     for value in column.unique():
         category = value.item() if isinstance(value, np.generic) else value
         if isinstance(category, float) and not np.isfinite(category):
-            msg = f"Encoded column {column.name!r} contains non-finite values, which DPart does not support."
+            msg = f"Encoded column {column.name!r} contains non-finite values."
             raise ValueError(msg)
         categories.append(category)
 
     all_strings = all(isinstance(value, str) for value in categories)
     all_numbers = all(isinstance(value, int | float | bool) for value in categories)
     if not all_strings and not all_numbers:
-        msg = f"Encoded categorical column {column.name!r} mixes strings and numbers, which DPart does not support."
+        msg = f"Encoded categorical column {column.name!r} mixes strings and numbers."
         raise TypeError(msg)
     return {"categories": sorted(categories)}  # ordered for scikit-learn
 
 
 def _prepare_dpart_range(column: pd.Series, bound: DPartBound) -> DPartBound:
-    """Validate a numeric bound against its data and make it safe for DPart."""
+    """Validate a numeric bound against its data."""
     lower, upper = float(bound["min"]), float(bound["max"])
     values = column.to_numpy(dtype=float)
     # Rounding can put a converted value just beyond the stated range. For
@@ -380,7 +370,7 @@ def _prepare_dpart_range(column: pd.Series, bound: DPartBound) -> DPartBound:
     if outside.any():
         invalid_values = sorted(np.unique(values[outside]).tolist())
         msg = (
-            f"Encoded column {column.name!r} contains values {invalid_values} outside its DPart bounds "
+            f"Encoded column {column.name!r} contains values {invalid_values} outside its bounds "
             f"[{lower}, {upper}]; impute or drop missing and unknown values before fitting."
         )
         raise ValueError(msg)
@@ -419,20 +409,20 @@ def _is_constant(column: pd.Series) -> bool:
     return bool(values.size) and bool((values == values[0]).all())
 
 
-def get_bounds_from_preprocessor(
-    encoded_data: pd.DataFrame, preprocessor: ColumnTransformer
-) -> dict[str, DPartBound]:
-    """Return bounds for DPart, one per encoded output column.
+def get_bounds_from_preprocessor(encoded_data: pd.DataFrame, preprocessor: ColumnTransformer) -> dict[str, DPartBound]:
+    """Return one bound per encoded output column, for providers that declare ``needs_bounds``.
 
     A numeric column gets ``{"min", "max"}``, while a passthrough category column gets
     ``{"categories"}``. A fitted converter's known range takes priority over the values present
-    in the sample, because a small sample may not contain every allowed value.
+    in the sample, because a small sample may not contain every allowed value. Encoded columns
+    must not contain missing values: bounds cannot describe them, so impute or drop missing
+    values before fitting a provider that needs bounds.
 
     A column holding a single repeated value is always described as one category. DPart bins
     numeric columns with scikit-learn's KBinsDiscretizer, which reports the edges
     ``[-inf, inf]`` for a constant column; sampling then draws ``np.random.uniform(-inf, inf)``
-    and fails with "Range exceeds valid bounds". One category carries the same information and
-    round-trips through DPart's OrdinalEncoder instead.
+    and fails with "Range exceeds valid bounds". One category has the same information and
+    round-trips correctly through DPart's OrdinalEncoder instead.
     """
     output_columns = list(preprocessor.get_feature_names_out())
     bounds = {column: _infer_dpart_bound(encoded_data[column]) for column in output_columns}
@@ -460,12 +450,28 @@ def get_bounds_from_preprocessor(
             }
         )
 
+    return _finalize_bounds(encoded_data, bounds)
+
+
+def _finalize_bounds(encoded_data: pd.DataFrame, bounds: dict[str, DPartBound]) -> dict[str, DPartBound]:
+    """Validate numeric ranges and describe every constant column as a single category."""
     for column, bound in bounds.items():
         if "min" in bound:
             bounds[column] = _prepare_dpart_range(encoded_data[column], bound)
 
-    for column in output_columns:
+    for column in bounds:
         if _is_constant(encoded_data[column]):
             bounds[column] = {"categories": [_as_python_scalar(encoded_data[column].iloc[0])]}
 
     return bounds
+
+
+def infer_bounds(encoded_data: pd.DataFrame) -> dict[str, DPartBound]:
+    """Return one bound per column of an already-encoded dataframe, without a fitted converter.
+
+    ``get_bounds_from_preprocessor`` should be preferred: a fitted converter knows the full allowed
+    range, while a sample may not contain every value. Use this only when encoded data is available
+    but its converter is not.
+    """
+    bounds = {column: _infer_dpart_bound(encoded_data[column]) for column in encoded_data.columns}
+    return _finalize_bounds(encoded_data, bounds)
