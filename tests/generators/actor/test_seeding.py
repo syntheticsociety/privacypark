@@ -6,7 +6,10 @@ import pandas as pd
 import pytest
 
 from privacypark.generators.actors.synthcity import SynthCityActor
+from privacypark.generators.registry import GeneratorRegistry
 from privacypark.utils import random as pp_random
+
+from .helpers import MockModel
 
 
 class _StubData:
@@ -77,3 +80,41 @@ def test_falls_back_to_the_process_global_seed(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(pp_random, "RANDOM_SEED", 777)
     model = _run(_StubActor("stub", seed=None))
     assert model.random_state == 777
+
+
+CONSTRUCTOR_SEEDED = [
+    ("synthcity", "marginal_distributions", "random_state"),
+]
+
+
+def _model_instance(provider: str, model: str, mocker, model_params=None, *, seed: int | None):
+    actor = GeneratorRegistry.provider_config(provider).actor(model, model_params=model_params or {}, seed=seed)
+    mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
+    return actor.get_model_instance()
+
+
+@pytest.mark.parametrize(("provider", "model", "kwarg"), CONSTRUCTOR_SEEDED)
+def test_the_run_seed_reaches_the_constructor(provider: str, model: str, kwarg: str, mocker) -> None:
+    assert _model_instance(provider, model, mocker, seed=4242).init_kwargs[kwarg] == 4242
+
+
+@pytest.mark.parametrize(("provider", "model", "kwarg"), CONSTRUCTOR_SEEDED)
+def test_a_pinned_seed_wins_over_the_run_seed(provider: str, model: str, kwarg: str, mocker) -> None:
+    instance = _model_instance(provider, model, mocker, {kwarg: 99}, seed=4242)
+
+    assert instance.init_kwargs[kwarg] == 99
+
+
+@pytest.mark.parametrize(("provider", "model", "kwarg"), CONSTRUCTOR_SEEDED)
+def test_an_unseeded_run_passes_no_seed(provider: str, model: str, kwarg: str, mocker) -> None:
+    assert kwarg not in _model_instance(provider, model, mocker, seed=None).init_kwargs
+
+
+@pytest.mark.parametrize(("provider", "model", "kwarg"), CONSTRUCTOR_SEEDED)
+def test_a_pinned_seed_survives_the_whole_fit(provider: str, model: str, kwarg: str, mocker) -> None:
+    actor = GeneratorRegistry.provider_config(provider).actor(model, model_params={kwarg: 99}, seed=4242)
+    mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
+
+    fitted = actor.fit_model(pd.DataFrame({"a": [1.0, 2.0, 3.0], "b": [0, 1, 0]}))
+
+    assert fitted.init_kwargs[kwarg] == 99

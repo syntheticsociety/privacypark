@@ -2,7 +2,10 @@ import logging
 
 import pytest
 
-from .helpers import make_actor
+from .helpers import make_actor, skip_unless_active
+
+
+pytestmark = skip_unless_active("synthcity")
 
 
 @pytest.mark.parametrize(
@@ -28,7 +31,6 @@ def test_models_store_privacy_parameters(model_name, model_params, target, expec
 
 
 class TestUnconfiguredPrivacyBudget:
-
     def test_a_private_plugin_without_a_budget_says_which_default_it_will_use(self, caplog) -> None:
         actor = make_actor("synthcity", "privbayes")
 

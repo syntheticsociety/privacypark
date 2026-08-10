@@ -79,11 +79,8 @@ class SynthCityActor(AbstractActor[SynthCityModelProtocol]):
             self._log_warning(
                 "PATEGAN ignores delta=%s and calculates it from the training data.", plugin_params["delta"]
             )
-        # Plugin.fit starts by calling enable_reproducible_results(self.random_state), which
-        # re-seeds random, numpy and torch from the plugin's own random_state (default 0),
-        # discarding whatever the worker seeded.
-        if self.seed is not None:
-            plugin_params.setdefault("random_state", self.seed)
+        # The plugin replaces the process seed with its own value during fit.
+        self._set_seed(plugin_params, "random_state")
         return super().build_model(data, **plugin_params)
 
     def generate(self, model: SynthCityModelProtocol, count: int, **gen_params: Any) -> pd.DataFrame:

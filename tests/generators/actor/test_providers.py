@@ -59,7 +59,7 @@ def test_ctabgan_fits(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
     model = actor.fit_model(sample_dataframe)
 
     assert model.init_kwargs == {}
-    assert model.fit_kwargs == {"categorical": [], "mixed": {}, "general": [], "non_categorical": []}
+    assert model.fit_kwargs == {}
 
 
 def test_dpart_rejects_fit_params() -> None:
@@ -213,13 +213,9 @@ def test_tablediffusion_refuses_to_fit_without_a_configured_budget(
         actor.fit_model(sample_dataframe)
 
 
-def test_tablediffusion_accepts_an_explicitly_disabled_budget(
-    sample_dataframe: pd.DataFrame, mocker: Mock
-) -> None:
+def test_tablediffusion_accepts_an_explicitly_disabled_budget(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
     """`epsilon_target: null` is the documented opt-out for the non-private baselines."""
-    actor = actor_class("tablediffusion")(
-        "tablediffusion", model_params={"epoch_target": 2, "epsilon_target": None}
-    )
+    actor = actor_class("tablediffusion")("tablediffusion", model_params={"epoch_target": 2, "epsilon_target": None})
     mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
 
     model = actor.fit_model(sample_dataframe)

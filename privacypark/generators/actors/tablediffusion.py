@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from privacypark.generators.actors.base import AbstractActor, reject_missing_values
+from privacypark.generators.columns import identify_discrete_columns
 from privacypark.generators.devices import cuda_available
 from privacypark.generators.registry import register_provider
 
@@ -36,8 +37,6 @@ class TableDiffusionModelProtocol(Protocol):
 class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
     """Run TableDiffusion models."""
 
-    COL_NUNIQUE_THRESHOLD = 50
-
     @classmethod
     def _load_models(cls) -> Mapping[str, type[Any]]:
         tablediffusion_file = __import__("tablediffusion").__file__
@@ -59,20 +58,6 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
     def prepare_data(self, data: pd.DataFrame) -> pd.DataFrame:
         reject_missing_values(data, "TableDiffusion")
         return super().prepare_data(data)
-
-    def get_discrete_columns(self, data: pd.DataFrame) -> list[str]:
-        return [
-            column
-            for column in data.columns
-            if (
-                data[column].dtype in ("object", "category")
-                or pd.api.types.is_bool_dtype(data[column])
-                or (
-                    pd.api.types.is_integer_dtype(data[column])
-                    and data[column].nunique() < type(self).COL_NUNIQUE_THRESHOLD
-                )
-            )
-        ]
 
     def build_model(
         self,
@@ -101,7 +86,7 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
         self._log_info(f"Training TableDiffusion with epsilon={self._epsilon_target}, epochs={self._epoch_target}")
 
         kwargs: dict[str, Any] = {"n_epochs": self._epoch_target, "epsilon": self._epsilon_target}
-        discrete_cols = self.get_discrete_columns(data) if "discrete_columns" in fit_signature else []
+        discrete_cols = identify_discrete_columns(data) if "discrete_columns" in fit_signature else []
         self._added_dummy = False
 
         if "discrete_columns" in fit_signature and not discrete_cols:
@@ -122,16 +107,16 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
         else:
             model.fit(data.to_numpy(), **kwargs)
 
-        self._columns = data.columns
+        self._model_columns = data.columns
 
     def generate(self, model: TableDiffusionModelProtocol, count: int) -> pd.DataFrame:
         self._log_info("Generating %d samples with TableDiffusion", count)
         sampled_data = model.sample(n=count)
 
         if isinstance(sampled_data, np.ndarray):
-            sampled_data = pd.DataFrame(sampled_data, columns=self._columns)
+            sampled_data = pd.DataFrame(sampled_data, columns=self._model_columns)
 
         if self._added_dummy:
             self._log_info("Removing dummy categorical column from synthetic data")
-            return sampled_data.drop(columns=["_tablediffusion_dummy_"])
+            sampled_data = sampled_data.drop(columns=["_tablediffusion_dummy_"])
         return sampled_data

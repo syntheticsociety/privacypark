@@ -28,14 +28,7 @@ def _privacy_warning_categories() -> tuple[type[Warning], ...]:
 
 @contextlib.contextmanager
 def _seeded_diffprivlib(seed: int | None) -> Iterator[None]:
-    """Replaces diffprivlib's DP noise source, ``secrets.SystemRandom``, with a seeded PRNG.
-
-    dpart's own noise comes from numpy's global generator, which the worker seeds correctly. But the
-    diffprivlib library draws its DP noise from ``secrets.SystemRandom`` and from an unseeded
-    ``np.random.default_rng()``, both unpredictable sources of entropy that are very useful for
-    production use. As a benchmark, privacypark needs reproducibility so we replace both sources
-    with seeded PRNGs, derived from the run seed.
-    """
+    """Use reproducible noise sources during benchmarks."""
     if seed is None:
         yield
         return
@@ -101,7 +94,7 @@ class DPartActor(AbstractActor[DPartModelProtocol]):
 
     def _reject_constant_columns(self, data: pd.DataFrame) -> None:
         """Reject constant columns, which DPsynthpop fails on anyway."""
-        constant = [column for column in data.columns if data[column].nunique(dropna=False) <= 1]
+        constant = [column for column in data.columns if data[column].drop_duplicates().size <= 1]
         if not constant:
             return
         listed = ", ".join(repr(column) for column in constant)
@@ -141,4 +134,5 @@ class DPartActor(AbstractActor[DPartModelProtocol]):
             self._log_warning("DPart reported a privacy issue: %s", entry.message)
 
     def generate(self, model: DPartModelProtocol, count: int) -> pd.DataFrame:
+        """Sample ``count`` rows."""
         return model.sample(count)

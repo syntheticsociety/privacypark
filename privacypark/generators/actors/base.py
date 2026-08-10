@@ -13,6 +13,7 @@ import pandas as pd
 
 from privacypark import utils
 from privacypark.core.exceptions import ModelNotFoundError, UnknownParameterError
+from privacypark.generators.columns import ensure_numpy_dtypes
 from privacypark.utils import deterministic
 from privacypark.utils.random import seeded_default_rng
 
@@ -75,6 +76,8 @@ class AbstractActor(Generic[ModelT]):
     any keys and passes them to the underlying library. Unknown keys are rejected when the actor
     is created, before a worker starts.
     """
+
+    _columns: list[Any] | None = None
 
     def __init__(
         self,
@@ -141,6 +144,11 @@ class AbstractActor(Generic[ModelT]):
     def seed_model(self, model: ModelT, seed: int) -> None:
         """Set the random seed on models that support it; otherwise do nothing."""
 
+    def _set_seed(self, params: dict[str, Any], key: str) -> None:
+        """Add the run seed unless the user set one."""
+        if (seed := self.seed) is not None:
+            params.setdefault(key, seed)
+
     def fit(self, model: ModelT, data: pd.DataFrame, **fit_params: Any) -> None:
         """Fit the model; keyword-only arguments declare the accepted ``fit_params``."""
         cast("ModelProtocol", model).fit(data, **fit_params)
@@ -154,6 +162,7 @@ class AbstractActor(Generic[ModelT]):
         return self.build_model(pd.DataFrame(), **self._model_params)
 
     def fit_model(self, data: pd.DataFrame) -> ModelT:
+        self._columns = list(data.columns)
         data = self.prepare_data(data)
         model = self.build_model(data, **self._model_params)
         if (seed := self.seed) is not None:
@@ -166,7 +175,7 @@ class AbstractActor(Generic[ModelT]):
         self._log_debug("Generating %d samples with parameters %s", count, self._gen_params)
         generated = self.generate(model, count, **self._gen_params)
 
-        # Several models return fewer rows than asked
+        # Several models return fewer rows than asked.
         if len(generated) != count:
             self._log_warning(
                 "%s returned %d row(s), instead of %d requested.",
@@ -174,7 +183,9 @@ class AbstractActor(Generic[ModelT]):
                 len(generated),
                 count,
             )
-        return generated
+
+        columns = self._columns or list(generated.columns)
+        return ensure_numpy_dtypes(generated.iloc[:count].reset_index(drop=True)[columns])
 
     @deterministic
     def fit_and_generate(self, data: Path | pd.DataFrame, count: int | None = None) -> pd.DataFrame:

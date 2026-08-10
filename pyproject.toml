@@ -127,6 +127,7 @@ pytest = "*"
 pytest-mock = "*"
 hypothesis = "*"
 pytest-asyncio = "*"
+pyyaml = "*"
 
 [tool.pixi.feature.tests.tasks]
 pytest = {cmd= ["python", "-m", "pytest"]}
@@ -152,12 +153,8 @@ pytorch = {version = "==2.1.0", channel="pytorch"}
 pytorch-cpu = "==2.1.0"
 
 [tool.pixi.feature.dpart.dependencies]
-numpy = "==1.22.3"
-pandas = "==1.4.2"
-scikit-learn = "==1.0.2"
-diffprivlib = "==0.5.1"
 tqdm = ">=4.67.1,<4.68"
-pyarrow = "*"
+pyarrow = "*"  # parquet engine
 
 [tool.pixi.feature.dpart.pypi-dependencies]
 dpart = ">=0.1.2,<0.2"

@@ -48,9 +48,7 @@ class CTABGANActor(AbstractActor[CTABGANModelProtocol]):
         if infer_column_types:
             model.fit(data, **ctabgan_utils.infer_column_types(data))
         else:
-            model.fit(data, categorical=[], mixed={}, general=[], non_categorical=[])
-
-        self._columns = data.columns
+            model.fit(data)
 
     def generate(self, model: CTABGANModelProtocol, count: int) -> pd.DataFrame:
         return pd.DataFrame(model.sample(count), columns=self._columns)

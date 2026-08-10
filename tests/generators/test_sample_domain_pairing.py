@@ -13,12 +13,8 @@ import pytest
 from privacypark.core.exceptions import ExceptionGroup
 from privacypark.datatypes.domain import DomainConfig
 from privacypark.datatypes.workflow import Dataset, GenerationModule, Generator, Modules, WorkflowConfig
-from privacypark.generators.flow import (
-    GeneratorFlow,
-    MissingDomainError,
-    SingleRunGenerator,
-    _restore_source_dtypes,
-)
+from privacypark.generators.columns import restore_dtypes
+from privacypark.generators.flow import GeneratorFlow, MissingDomainError, SingleRunGenerator
 from privacypark.generators.preprocessing import inverse_transform_data, transform_data
 from privacypark.modules.generation import GenerationModule as GenerationModuleRunner
 from privacypark.modules.generation import SingleColumnDatasetError
@@ -289,12 +285,12 @@ async def test_a_synth_count_of_zero_writes_an_empty_csv_without_starting_a_gene
     assert len(output) == 0
 
 
-def test_restore_source_dtypes_continues_after_invalid_column(caplog) -> None:
+def test_restore_dtypes_continues_after_invalid_column(caplog) -> None:
     data = pd.DataFrame({"count": [np.nan], "score": [2]})
     dtypes = pd.Series({"count": np.dtype("int64"), "score": np.dtype("float64")})
 
     with caplog.at_level(logging.WARNING):
-        result, failed_columns = _restore_source_dtypes(data, dtypes)
+        result, failed_columns = restore_dtypes(data, dtypes)
 
     assert result["count"].dtype == np.dtype("float64")
     assert result["score"].dtype == np.dtype("float64")
@@ -302,7 +298,7 @@ def test_restore_source_dtypes_continues_after_invalid_column(caplog) -> None:
     assert "Could not restore the original data type for column count" in caplog.text
 
 
-def test_restore_source_dtypes_survives_minmax_round_trip() -> None:
+def test_restore_dtypes_survives_minmax_round_trip() -> None:
     """Every original dtype should come back as-is after a minmax encode/decode, with booleans rounded to the nearest value."""
     source = pd.DataFrame(
         {
@@ -320,7 +316,7 @@ def test_restore_source_dtypes_survives_minmax_round_trip() -> None:
     # Generators return arbitrary floats in the encoded [0, 1] space. 0.3 must come back as False, not True!
     encoded["minmax__active"] = [0.3, 0.7, 0.9]
 
-    result, failed_columns = _restore_source_dtypes(inverse_transform_data(encoded, preprocessor), source.dtypes)
+    result, failed_columns = restore_dtypes(inverse_transform_data(encoded, preprocessor), source.dtypes)
 
     assert failed_columns == []
     pd.testing.assert_series_equal(result.dtypes, source.dtypes)

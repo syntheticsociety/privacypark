@@ -15,9 +15,12 @@ log = logging.getLogger(__name__)
 
 
 def ensure_numpy_dtypes(df: pd.DataFrame) -> pd.DataFrame:
-    """Return a copy whose text, category, and nullable-boolean columns use numpy's ``object`` type.
+    """Return a copy with no pandas extension dtype, only numpy ones.
 
-    Missing values become ``numpy.nan``, not ``pandas.NA``, which numpy functions cannot handle.
+    Text, category, and nullable-boolean columns become ``object``. Nullable numeric columns
+    (``Int64``, ``Float64``, ...) become the corresponding numpy dtype, and ``float64`` when any
+    value is missing. Missing values become ``numpy.nan``, not ``pandas.NA``, which numpy functions
+    cannot handle.
     """
     df = df.copy()
     for col in df.columns:
@@ -29,7 +32,54 @@ def ensure_numpy_dtypes(df: pd.DataFrame) -> pd.DataFrame:
         ):
             converted = series.astype(object)
             df[col] = converted.where(converted.notna(), np.nan) if converted.isna().any() else converted
+        elif isinstance(series.dtype, pd.api.extensions.ExtensionDtype) and pd.api.types.is_numeric_dtype(series.dtype):
+            # An Int64 column with missing values cannot be easily converted to a numpy integer:
+            # pandas falls back to float64, which keeps the missing values as nan.
+            df[col] = series.to_numpy(dtype=float, na_value=np.nan) if series.isna().any() else series.to_numpy()
     return df
+
+
+def fits_integer_dtype(values: pd.Series, dtype: np.dtype) -> bool:
+    """Return whether every value in a pandas Series can be safely cast to a given integer type."""
+    numeric = values.to_numpy(dtype=float)
+    info = np.iinfo(dtype)
+    # float(info.max) rounds up to 2**63 for int64, so "<= info.max" would let that
+    # overflow go through. We use "< max + 1" to keep the comparison exact in float64.
+    in_range = (numeric >= float(info.min)) & (numeric < float(info.max) + 1.0)
+    return bool(np.all(in_range & (numeric == np.round(numeric))))
+
+
+def restore_dtypes(data: pd.DataFrame, dtypes: pd.Series) -> tuple[pd.DataFrame, list[str]]:
+    """Cast each column back to a recorded data type.
+
+    Integer and boolean columns are rounded first: generators return floats, and casting a value
+    like 0.3 straight to bool would turn it into True instead of the nearest original value,
+    False. A column that cannot be cast (for example an integer column that now contains NaN, or
+    a value too large for its type) keeps its current type.
+
+    Returns the DataFrame and the names of the columns that could not be cast.
+    """
+    failed_columns: list[str] = []
+    for column, dtype in dtypes.items():
+        try:
+            values = data[column]
+            if isinstance(values.dtype, pd.CategoricalDtype):
+                values = values.astype(values.cat.categories.dtype)
+            if isinstance(dtype, pd.CategoricalDtype):
+                invalid = values.notna() & ~values.isin(dtype.categories)
+                if invalid.any():
+                    raise ValueError  # noqa: TRY301
+            needs_rounding = pd.api.types.is_integer_dtype(dtype) or pd.api.types.is_bool_dtype(dtype)
+            if needs_rounding:
+                values = pd.to_numeric(values, errors="raise").round()
+            if pd.api.types.is_integer_dtype(dtype) and not fits_integer_dtype(values, np.dtype(dtype)):
+                # numpy casts an overflow to int instead of raising an error
+                raise OverflowError  # noqa: TRY301
+            data[column] = values.astype(dtype)
+        except (OverflowError, TypeError, ValueError):  # noqa: PERF203
+            log.warning("Could not restore the original data type for column %s", column)
+            failed_columns.append(str(column))
+    return data, failed_columns
 
 
 def ensure_parquet_dtypes(df: pd.DataFrame) -> pd.DataFrame:
@@ -84,7 +134,6 @@ PREFIX_KINDS: dict[Prefixes, ColumnKind] = {
     Prefixes.PASSTHROUGH_EXTRA: "continuous",
 }
 
-
 # Longest first: "passthrough_extra__x" also starts with "passthrough"
 _PREFIXES_LONGEST_FIRST = sorted(PREFIX_KINDS.items(), key=lambda item: -len(item[0].value))
 
@@ -131,3 +180,17 @@ def identify_continuous(df: pd.DataFrame) -> list[str]:
 def identify_categorical(df: pd.DataFrame) -> list[str]:
     """Return columns that were likely encoded as categorical features (nominal or ordinal)."""
     return identify_column_types(df)[1]
+
+
+def identify_discrete_columns(df: pd.DataFrame, *, nunique_threshold: int = 50) -> list[str]:
+    """Return columns that common tabular models should treat as discrete."""
+    return [
+        column
+        for column in df.columns
+        if (
+            isinstance(df[column].dtype, pd.CategoricalDtype)
+            or pd.api.types.is_string_dtype(df[column].dtype)
+            or pd.api.types.is_bool_dtype(df[column])
+            or (pd.api.types.is_integer_dtype(df[column]) and df[column].nunique() < nunique_threshold)
+        )
+    ]
