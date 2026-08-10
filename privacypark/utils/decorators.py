@@ -10,7 +10,8 @@ from typing import Any, ClassVar, ParamSpec, TypeVar
 
 import pandas as pd
 
-from privacypark.utils import random as pp_random
+import privacypark.utils.random as pp_random
+
 from privacypark.utils.random import seed_random
 
 
