@@ -88,6 +88,7 @@ CONSTRUCTOR_SEEDED = [
     ("realtabformer", "tabular", "random_state"),
     ("synthyverse", "univariate", "random_state"),
     ("begreat", "great", "seed"),
+    ("rappp", "rappp", "seed"),
 ]
 
 

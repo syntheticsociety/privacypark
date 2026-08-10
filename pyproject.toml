@@ -45,6 +45,7 @@ test-vendors = {depends-on = [
     {task = "pytest-dir", environment = "env-tests-mostlyai-cpu", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-begreat-cpu", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-realtabformer-cpu", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-rappp-cpu", args = ["tests/vendors"]},
 ]}
 
 [tool.pixi.target.linux-64-cuda.tasks]
@@ -61,6 +62,7 @@ test-vendors = {depends-on = [
     {task = "pytest-dir", environment = "env-tests-mostlyai", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-begreat", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-realtabformer", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-rappp", args = ["tests/vendors"]},
 ]}
 
 [tool.pixi.dependencies]
@@ -122,6 +124,10 @@ env-synthyverse-cpu = {features = ["portable", "cpu", "synthyverse", "min-reqs",
 env-tests-synthyverse-cpu = {features = ["portable", "cpu", "synthyverse", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "synthyverse-cpu"}
 env-dpmm = {features = ["portable", "dpmm", "min-reqs", "py311"], no-default-feature = true, solve-group = "dpmm"}
 env-tests-dpmm = {features = ["portable", "dpmm", "min-reqs", "py311", "tests"], no-default-feature = true, solve-group = "dpmm"}
+env-rappp = {features = ["cuda", "rappp", "rappp-gpu", "min-reqs", "py312"], no-default-feature = true, solve-group = "rappp"}
+env-tests-rappp = {features = ["cuda", "rappp", "rappp-gpu", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "rappp"}
+env-rappp-cpu = {features = ["portable", "rappp", "rappp-cpu", "min-reqs", "py312"], no-default-feature = true, solve-group = "rappp-cpu"}
+env-tests-rappp-cpu = {features = ["portable", "rappp", "rappp-cpu", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "rappp-cpu"}
 
 [tool.pixi.feature.py314.dependencies]
 python = "3.14.*"
@@ -292,6 +298,19 @@ pyarrow = "*"  # parquet engine
 [tool.pixi.feature.dpmm.pypi-dependencies]
 dpmm = ">=0.1.9,<0.2"
 
+[tool.pixi.feature.rappp.dependencies]
+numpy = "*"
+scipy = "*"
+pandas = "*"
+tqdm = "*"
+fastparquet = "*"
+
+[tool.pixi.feature.rappp-gpu.pypi-dependencies]
+jax = {version = "==0.6.2", extras = ["cuda12"]}
+
+[tool.pixi.feature.rappp-cpu.pypi-dependencies]
+jax = "==0.6.2"
+
 [tool.black]
 line-length = 120
 
@@ -398,6 +417,7 @@ site-package-path = [
     ".pixi/envs/env-mostlyai-cpu/lib/python3.12/site-packages",
     ".pixi/envs/env-begreat-cpu/lib/python3.12/site-packages",
     ".pixi/envs/env-realtabformer-cpu/lib/python3.12/site-packages",
+    ".pixi/envs/env-rappp-cpu/lib/python3.12/site-packages",
 ]
 
 # Cannot be installed on a CPU-only machine
