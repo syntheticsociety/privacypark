@@ -93,6 +93,7 @@ def test_privatepgm_config() -> None:
         ("privatepgm", "env-privatepgm", "env-privatepgm-cpu"),
         ("tablediffusion", "env-tablediffusion", "env-tablediffusion-cpu"),
         ("tabpfn", "env-tabpfn", "env-tabpfn-cpu"),
+        ("rappp", "env-rappp", "env-rappp-cpu"),
         ("mostlyai", "env-mostlyai", "env-mostlyai-cpu"),
         ("begreat", "env-begreat", "env-begreat-cpu"),
         ("realtabformer", "env-realtabformer", "env-realtabformer-cpu"),

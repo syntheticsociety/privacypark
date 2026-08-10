@@ -16,6 +16,9 @@ from privacypark.generators.registry import GeneratorRegistry
 from .helpers import DATASETS, SEED, dataset, make_actor, runs_here
 
 
+# Small config to keep test suite fast
+RAPPP_FAST = {"num_random_projections": 200, "projection_epochs": 2, "marginal_epochs": 2}
+
 # provider, model, model_params, fit_params
 ALL_CASES = [
     ("ctabgan", "ctabganplus", {"epochs": 5, "batch_size": 50}, {"infer_column_types": True}),
@@ -51,6 +54,7 @@ ALL_CASES = [
     ("synthyverse", "synthpop", {}, {}),
     ("synthyverse", "ctgan", {"epochs": 1, "batch_size": 50}, {}),
     ("synthyverse", "tvae", {"epochs": 1, "batch_size": 50}, {}),
+    ("rappp", "rappp", RAPPP_FAST, {"epsilon": 1.0}),
 ]
 
 PROVIDERS = {
@@ -59,6 +63,7 @@ PROVIDERS = {
         "datasets": ["two_continuous", "two_categorical", "mixed_types", "many_categories"],
         "fits": "two_categorical",
     },
+    "rappp": {"datasets": ["mixed_types"], "fits": "mixed_types", "params": RAPPP_FAST},
     "synthyverse": {"datasets": ["mixed_types", "two_continuous"], "fits": "mixed_types"},
     "dpmm": {"params": {"epsilon": 1.0}},
     "mostlyai": {"params": {"max_training_time": 0.2}},

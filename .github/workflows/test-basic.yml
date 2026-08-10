@@ -72,6 +72,8 @@ jobs:
           - provider: realtabformer
             environment: env-tests-realtabformer-cpu
             timeout: 60
+          - provider: rappp
+            environment: env-tests-rappp-cpu
 
     steps:
       - name: Checkout repository

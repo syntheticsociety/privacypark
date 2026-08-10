@@ -23,6 +23,7 @@ PROVIDERS = [
     "dpart",
     "dpmm",
     "rap",
+    "rappp",
     "ctabgan",
     "privatepgm",
     "tablediffusion",
@@ -142,6 +143,14 @@ def test_rap_rejects_the_unknown_code_the_encoder_writes(mocker: Mock) -> None:
 
     with pytest.raises(ValueError, match=r"RAP cannot encode.*'age' contains \[-1\.0\]"):
         actor.fit_model(pd.DataFrame({"age": [-1, 0, 1]}))
+
+
+@pytest.mark.parametrize("epsilon", [None, 1.0])
+def test_rappp_rejects_a_delta_below_its_fixed_value(epsilon: float | None) -> None:
+    actor = actor_class("rappp")("rappp")
+
+    with pytest.raises(ValueError, match="fixes delta"):
+        actor.fit(Mock(), pd.DataFrame({"x": range(100)}), epsilon=epsilon, delta=1e-9)
 
 
 def tabpfn_actor(mocker: Mock, *, max_rows: int, max_features: int):

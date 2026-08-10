@@ -187,6 +187,7 @@ generators:
 | dpmm | AIM | dpmm:aim | epsilon, delta (model_params) |
 | dpmm | MST | dpmm:mst | epsilon, delta (model_params) |
 | dpmm | PrivBayes | dpmm:privbayes | epsilon, delta (model_params) |
+| RAP++ | RAP++ | rappp:rappp | epsilon (fit_params) |
 | Synthyverse | arf, cdtd, ctgan, smote, synthpop, tabcascade, tabddpm, tabdiff, tabsyn, tvae, univariate, xgbddpm, xgbdiffusion | synthyverse:<model> | - |
 | MOSTLY AI | TabularARGN | mostlyai:argn | differential_privacy (model_params) |
 | MOSTLY AI | LanguageModel | mostlyai:lm | differential_privacy (model_params) |
