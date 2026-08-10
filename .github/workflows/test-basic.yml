@@ -96,5 +96,11 @@ jobs:
           path: ~/.cache/tabpfn
           key: tabpfn-models-${{ matrix.environment }}
 
+      - name: Cache Hugging Face models
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/huggingface
+          key: huggingface-models-${{ matrix.environment }}
+
       - name: Run ${{ matrix.provider }} tests
         run: pixi run -e ${{ matrix.environment }} pytest-dir tests/vendors
