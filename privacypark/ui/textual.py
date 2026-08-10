@@ -8,7 +8,8 @@ import re
 import sys
 import threading
 
-from typing import ClassVar
+from collections.abc import Coroutine
+from typing import Any, ClassVar
 
 from textual.app import App
 from textual.binding import Binding, BindingType
@@ -17,6 +18,7 @@ from textual.events import Print
 from textual.widgets import Footer, Header, RichLog, Static, TabbedContent, TabPane, Tree
 
 from privacypark.modules.base.progress import TaskProgress
+from privacypark.ui.dispatch import dispatch
 from privacypark.ui.runtime import render_queue, render_resources, render_runtime
 
 
@@ -81,14 +83,21 @@ class TextualUI(App):
     """Terminal interface."""
 
     CSS = """
+    TabbedContent {
+        height: 1fr;
+    }
+    TabPane {
+        height: 1fr;
+    }
     #activity-view {
-        height: 100%;
+        height: 1fr;
     }
     """
 
     TITLE = "🦕 PrivacyPark 🦖"
     JOIN_TIMEOUT = 15.0
     JOIN_GRACE = 15.0
+    UPDATE_TIMEOUT = 5.0
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("q", "quit", "Quit"),
         Binding("ctrl+c", "quit", "Quit"),
@@ -105,11 +114,13 @@ class TextualUI(App):
         self.running_loop = None
         self.monitor = monitor
         self.callback_error: BaseException | None = None
+        self.closing = threading.Event()
 
     def _cleanup_event_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         pending_tasks = asyncio.all_tasks(loop)
         if pending_tasks:
-            log.warning("Cancelling %d pending tasks before shutting down", len(pending_tasks))
+            report = log.debug if self.closing.is_set() else log.warning
+            report("Cancelling %d pending tasks before shutting down", len(pending_tasks))
             for task in pending_tasks:
                 task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -161,6 +172,7 @@ class TextualUI(App):
         self.callback_thread.start()
 
     def _cancel_callback(self) -> None:
+        self.closing.set()
         loop = self.callback_loop
         task = self.callback_task
         if loop is not None and task is not None and not loop.is_closed():
@@ -225,6 +237,13 @@ class TextualUI(App):
     def on_unmount(self) -> None:
         self.running_loop = None
         self._cancel_callback()
+
+    async def dispatch_update(self, update: Coroutine[Any, Any, None]) -> bool:
+        loop = self.running_loop
+        if loop is None or self.closing.is_set():
+            update.close()
+            return False
+        return await dispatch(loop, update, timeout=self.UPDATE_TIMEOUT)
 
     async def update_status(self, module: str, status: str) -> None:
         await self.module_progress.update_status(module, status)

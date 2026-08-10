@@ -13,9 +13,9 @@ from typing import TYPE_CHECKING
 from rich.logging import RichHandler
 
 from privacypark import utils
+from privacypark.core.exceptions import BaseExceptionGroup
 from privacypark.core.manifest import check_workflow_manifest
 from privacypark.datatypes import WorkflowConfig
-from privacypark.ui.dispatch import dispatch
 from privacypark.ui.runtime import RuntimeMonitor
 
 
@@ -27,10 +27,16 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-async def _update_status(ui: TextualUI, module: str, status: str) -> None:
-    if ui.running_loop is None:
-        raise RuntimeError("UI event loop is not running")
-    await dispatch(ui.running_loop, ui.update_status(module, status))
+async def _update_status(ui: TextualUI, module: str, status: str) -> bool:
+    return await ui.dispatch_update(ui.update_status(module, status))
+
+
+def _is_cancellation(error: BaseException) -> bool:
+    if isinstance(error, asyncio.CancelledError):
+        return True
+    if isinstance(error, BaseExceptionGroup):
+        return bool(error.exceptions) and all(_is_cancellation(nested) for nested in error.exceptions)
+    return False
 
 
 async def run_modules(cfg: WorkflowConfig, ui: TextualUI | None = None) -> None:
@@ -56,13 +62,13 @@ async def run_modules(cfg: WorkflowConfig, ui: TextualUI | None = None) -> None:
 
         try:
             await mod.run(cfg, ui)
-        except BaseException:  # BaseException to also catch cancelled run
+        except BaseException as error:  # BaseException to also catch cancelled run
+            if _is_cancellation(error):  # Nothing failed, interface closed or run interrupted
+                log.info("Module %s was cancelled", modpath)
+                raise
             log.exception("Module %s failed", modpath)
             if ui:
-                try:
-                    await _update_status(ui, mod.__name__, "failed")
-                except RuntimeError:
-                    log.warning("Could not report failed status for %s to the UI", mod.__name__)
+                await _update_status(ui, mod.__name__, "failed")
             raise
         else:
             if ui:

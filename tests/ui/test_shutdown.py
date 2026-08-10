@@ -11,9 +11,13 @@ import pytest
 from textual.widgets import TabbedContent
 
 from privacypark.core.exceptions import BaseExceptionGroup
+from privacypark.core.workflow import run_modules
 from privacypark.generators.flow import terminate_process
+from privacypark.modules.base.module import AbstractModule
 from privacypark.ui.runtime import RuntimeMonitor
 from privacypark.ui.textual import TextualUI
+
+from tests.fixtures import workflow_config  # noqa: F401
 
 
 @pytest.mark.asyncio
@@ -123,8 +127,40 @@ async def test_activity_captures_logs_and_prints() -> None:
         activity = "\n".join(line.text for line in ui.activity_view.lines)
         assert "logged" in activity
         assert "printed" in activity
+        assert ui.activity_view.size.height > 0
 
     await ui.wait_for_callback()
+
+
+class _ReportingModule(AbstractModule):
+    started = threading.Event()
+
+    async def run(self) -> None:
+        self.started.set()
+        try:
+            await asyncio.sleep(60)
+        finally:
+            await self.update_status("failed")
+
+
+@pytest.mark.asyncio
+async def test_closing_the_interface_does_not_report_a_failure(mocker, workflow_config, caplog) -> None:
+    _ReportingModule.started.clear()
+    module = Mock(run=lambda cfg, ui: _ReportingModule("test.module", cfg, ui).run())
+    module.__name__ = "privacypark.modules.test"
+    mocker.patch("importlib.import_module", return_value=module)
+    ui = TextualUI(lambda: run_modules(workflow_config, ui))
+
+    with caplog.at_level(logging.DEBUG):
+        async with ui.run_test():
+            # Off-thread: the module only starts once the UI loop has shown its first update
+            assert await asyncio.to_thread(_ReportingModule.started.wait, 5)
+            ui.exit()
+        await ui.wait_for_callback()
+
+    assert ui.callback_error is None  # a run someone stopped is not a failed run
+    assert "Module test.module was cancelled" in caplog.text
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
 
 
 async def _no_work() -> None:
