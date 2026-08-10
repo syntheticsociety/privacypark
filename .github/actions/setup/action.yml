@@ -1,22 +1,18 @@
-name: Setup
+name: Setup pixi environments
 description: Install pixi and cache the project environments
 
 runs:
   using: composite
   steps:
     - name: Setup pixi
-      uses: prefix-dev/setup-pixi@v0.9.6
+      uses: prefix-dev/setup-pixi@f00437f565399d418b0acc85936d12c1fb668347  # v0.10.1
       with:
-        pixi-version: v0.75.0
+        pixi-version: ${{ env.PIXI_VERSION }}
         cache: true
         frozen: true
-        environments: default env-tests
+        environments: env-tests
         global-environments: ruff
         global-cache: false  # fail to install ruff otherwise
-
-    - name: Verify default environment
-      run: pixi run -e default python --version
-      shell: bash
 
     - name: Verify env-tests environment
       run: pixi run -e env-tests python --version
