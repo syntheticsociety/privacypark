@@ -40,6 +40,17 @@ ALL_CASES = [
     ("tablediffusion", "tablediffusion", {"epoch_target": 2, "epsilon_target": 1.0}, {}),
     ("tablediffusion", "tablediffusion", {"epoch_target": 2, "epsilon_target": 1000.0}, {}),
     ("tabpfn", "tabpfn_unsupervised", {}, {}),
+    ("dpmm", "aim", {"epsilon": 1.0}, {}),
+    ("dpmm", "mst", {"epsilon": 1.0}, {}),
+    ("dpmm", "privbayes", {"epsilon": 10.0}, {}),
+    ("mostlyai", "argn", {"max_training_time": 0.2}, {}),
+    ("begreat", "great", {"epochs": 3}, {}),
+    ("realtabformer", "tabular", {"epochs": 3}, {}),
+    ("synthyverse", "univariate", {}, {}),
+    ("synthyverse", "arf", {}, {}),
+    ("synthyverse", "synthpop", {}, {}),
+    ("synthyverse", "ctgan", {"epochs": 1, "batch_size": 50}, {}),
+    ("synthyverse", "tvae", {"epochs": 1, "batch_size": 50}, {}),
 ]
 
 PROVIDERS = {
@@ -48,6 +59,11 @@ PROVIDERS = {
         "datasets": ["two_continuous", "two_categorical", "mixed_types", "many_categories"],
         "fits": "two_categorical",
     },
+    "synthyverse": {"datasets": ["mixed_types", "two_continuous"], "fits": "mixed_types"},
+    "dpmm": {"params": {"epsilon": 1.0}},
+    "mostlyai": {"params": {"max_training_time": 0.2}},
+    "begreat": {"datasets": ["mixed_types"], "fits": "mixed_types", "params": {"epochs": 3}},
+    "realtabformer": {"datasets": ["mixed_types"], "fits": "mixed_types", "params": {"epochs": 3}},
 }
 
 
@@ -80,6 +96,12 @@ def only(cases):
     """Run a test on these cases instead of all of them."""
     return pytest.mark.parametrize("case", cases, ids=case_id, indirect=True)
 
+
+UNSEEDABLE_PROVIDERS = {
+    # dpmm draws every DP noise sample through opendp, which reads the OS entropy source and
+    # has no configurable seed. It cannot be made reproducible.
+    "dpmm",
+}
 
 PROVIDER_NAMES = sorted({provider for provider, *_ in ALL_CASES})
 
@@ -157,7 +179,7 @@ def test_training_data_can_be_read_from_a_file(case, suffix, tmp_path):
     assert generated.columns.tolist() == data.columns.tolist()
 
 
-@only(SEEDED_CASES)
+@only([case for case in SEEDED_CASES if case[0] not in UNSEEDABLE_PROVIDERS])
 def test_the_same_seed_generates_the_same_data(case):
     data = dataset(fit_dataset(case[0]))
     actor = make_actor(*case, data=data)
@@ -168,7 +190,7 @@ def test_the_same_seed_generates_the_same_data(case):
     assert first.equals(second)
 
 
-@only(SEEDED_CASES)
+@only([case for case in SEEDED_CASES if case[0] not in UNSEEDABLE_PROVIDERS])
 def test_a_different_seed_generates_different_data(case):
     data = dataset(fit_dataset(case[0]))
     provider, model, model_params, fit_params = case

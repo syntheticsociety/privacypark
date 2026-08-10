@@ -14,7 +14,23 @@ from privacypark.utils import random as pp_random
 from .helpers import MockModel
 
 
-PROVIDERS = ["builtin", "sdv", "synthcity", "dpart", "rap", "ctabgan", "privatepgm", "tablediffusion"]
+# TODO: we do not yet include TabPFN as its model weights to be downloaded first from HuggingFace.abs
+# Consider adding them to the CI cache, with a relaxed local test on mock weights.
+PROVIDERS = [
+    "builtin",
+    "sdv",
+    "synthcity",
+    "dpart",
+    "dpmm",
+    "rap",
+    "ctabgan",
+    "privatepgm",
+    "tablediffusion",
+    "mostlyai",
+    "begreat",
+    "realtabformer",
+    "synthyverse",
+]
 
 
 def actor_class(provider: str) -> type:
@@ -252,8 +268,14 @@ def test_sdv_actor_sets_column_types_without_guessing(mocker: Mock) -> None:
     metadata_class.detect_from_dataframe.assert_not_called()
 
 
-BUILD_DEFAULTS = {"tablediffusion": {"epoch_target": 100, "mlflow_logging": False}}
-MODEL_PARAMS = {"privatepgm": {"epsilon": 1.0, "delta": 1e-9}}
+BUILD_DEFAULTS = {
+    "tablediffusion": {"epoch_target": 100, "mlflow_logging": False},
+    "begreat": {"llm": "distilgpt2", "save_strategy": "no"},
+    "realtabformer": {"epochs": 100, "save_total_limit": 1, "model_type": "mock_model", "save_strategy": "no"},
+    "mostlyai": {"max_training_time": 360.0},
+    "dpmm": {"epsilon": 0.9, "proc_epsilon": 0.1, "delta": 1e-5, "n_jobs": 2},
+}
+MODEL_PARAMS = {"privatepgm": {"epsilon": 1.0, "delta": 1e-9}, "dpmm": {"epsilon": 1.0}}
 
 
 @pytest.mark.parametrize("provider", PROVIDERS)

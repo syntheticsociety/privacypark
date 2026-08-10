@@ -40,6 +40,11 @@ test-vendors = {depends-on = [
     {task = "pytest-dir", environment = "env-tests-privatepgm-cpu", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-tablediffusion-cpu", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-tabpfn-cpu", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-dpmm", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-synthyverse-cpu", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-mostlyai-cpu", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-begreat-cpu", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-realtabformer-cpu", args = ["tests/vendors"]},
 ]}
 
 [tool.pixi.target.linux-64-cuda.tasks]
@@ -51,6 +56,11 @@ test-vendors = {depends-on = [
     {task = "pytest-dir", environment = "env-tests-privatepgm", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-tablediffusion", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-tabpfn", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-dpmm", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-synthyverse", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-mostlyai", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-begreat", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-realtabformer", args = ["tests/vendors"]},
 ]}
 
 [tool.pixi.dependencies]
@@ -93,9 +103,34 @@ env-tests-ctabgan-cpu = {features = ["portable", "ctabgan", "ctabgan-cpu", "min-
 env-tests-tabpfn-cpu = {features = ["portable", "cpu", "tabpfn", "min-reqs", "py314", "tests"], no-default-feature = true, solve-group = "tabpfn-cpu"}
 env-tests-privatepgm-cpu = {features = ["portable", "privatepgm", "privatepgm-cpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "privatepgm-cpu"}
 env-tests-tablediffusion-cpu = {features = ["portable", "tablediffusion", "tablediffusion-cpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "tablediffusion-cpu"}
+# Torch providers use CPU or CUDA conda builds instead of CUDA-heavy PyPI wheels.
+env-mostlyai = {features = ["cuda", "gpu", "mostlyai", "min-reqs", "py312"], no-default-feature = true, solve-group = "mostlyai"}
+env-tests-mostlyai = {features = ["cuda", "gpu", "mostlyai", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "mostlyai"}
+env-mostlyai-cpu = {features = ["portable", "cpu", "mostlyai", "min-reqs", "py312"], no-default-feature = true, solve-group = "mostlyai-cpu"}
+env-tests-mostlyai-cpu = {features = ["portable", "cpu", "mostlyai", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "mostlyai-cpu"}
+env-begreat = {features = ["cuda", "gpu", "begreat", "min-reqs", "py312"], no-default-feature = true, solve-group = "begreat"}
+env-tests-begreat = {features = ["cuda", "gpu", "begreat", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "begreat"}
+env-begreat-cpu = {features = ["portable", "cpu", "begreat", "min-reqs", "py312"], no-default-feature = true, solve-group = "begreat-cpu"}
+env-tests-begreat-cpu = {features = ["portable", "cpu", "begreat", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "begreat-cpu"}
+env-realtabformer = {features = ["cuda", "gpu", "realtabformer", "min-reqs", "py312"], no-default-feature = true, solve-group = "realtabformer"}
+env-tests-realtabformer = {features = ["cuda", "gpu", "realtabformer", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "realtabformer"}
+env-realtabformer-cpu = {features = ["portable", "cpu", "realtabformer", "min-reqs", "py312"], no-default-feature = true, solve-group = "realtabformer-cpu"}
+env-tests-realtabformer-cpu = {features = ["portable", "cpu", "realtabformer", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "realtabformer-cpu"}
+env-synthyverse = {features = ["cuda", "gpu", "synthyverse", "min-reqs", "py312"], no-default-feature = true, solve-group = "synthyverse"}
+env-tests-synthyverse = {features = ["cuda", "gpu", "synthyverse", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "synthyverse"}
+env-synthyverse-cpu = {features = ["portable", "cpu", "synthyverse", "min-reqs", "py312"], no-default-feature = true, solve-group = "synthyverse-cpu"}
+env-tests-synthyverse-cpu = {features = ["portable", "cpu", "synthyverse", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "synthyverse-cpu"}
+env-dpmm = {features = ["portable", "dpmm", "min-reqs", "py311"], no-default-feature = true, solve-group = "dpmm"}
+env-tests-dpmm = {features = ["portable", "dpmm", "min-reqs", "py311", "tests"], no-default-feature = true, solve-group = "dpmm"}
 
 [tool.pixi.feature.py314.dependencies]
 python = "3.14.*"
+
+[tool.pixi.feature.py312.dependencies]
+python = "3.12.*"
+
+[tool.pixi.feature.py311.dependencies]
+python = "3.11.*"
 
 [tool.pixi.feature.py310.dependencies]
 python = "3.10.*"
@@ -220,6 +255,43 @@ platforms = ["linux-64"]
 [tool.pixi.feature.tablediffusion-cpu.dependencies]
 pytorch-cpu = ">=1.13.0,<2.0"
 
+[tool.pixi.feature.mostlyai.dependencies]
+pytorch = ">=2.11,<2.12"
+torchvision = ">=0.26,<0.27"
+torchaudio = ">=2.11,<2.12"
+pandas = ">=2.2,<3"  # we add <3 as mostlyai-engine doesn't pin an upper bound
+fastparquet = "*"
+fsspec = "<=2026.6.0"
+[tool.pixi.feature.mostlyai.pypi-dependencies]
+mostlyai-engine = ">=2.6.2,<2.7"
+
+[tool.pixi.feature.begreat.dependencies]
+pandas = ">=2,<3"
+fastparquet = "*"
+fsspec = "<=2026.6.0"
+[tool.pixi.feature.begreat.pypi-dependencies]
+be-great = {version = ">=0.0.14,<0.1", extras = ["lora"]}
+
+[tool.pixi.feature.realtabformer.dependencies]
+pandas = ">=2,<3"
+fastparquet = "*"
+fsspec = "<=2026.6.0"
+[tool.pixi.feature.realtabformer.pypi-dependencies]
+realtabformer = ">=0.2.4,<0.3"
+transformers = {version = ">=4.46,<5", extras = ["sentencepiece", "torch"]}
+
+[tool.pixi.feature.synthyverse.dependencies]
+pandas = ">=2,<3"  # we add <3 as synthyverse doesn't pin an upper bound
+fastparquet = "*"
+[tool.pixi.feature.synthyverse.pypi-dependencies]
+synthyverse = {version = ">=0.2.5,<0.3", extras = ["ctgan"]}
+
+[tool.pixi.feature.dpmm.dependencies]
+joblib = "*"  # multiprocessing
+pyarrow = "*"  # parquet engine
+[tool.pixi.feature.dpmm.pypi-dependencies]
+dpmm = ">=0.1.9,<0.2"
+
 [tool.black]
 line-length = 120
 
@@ -321,6 +393,11 @@ site-package-path = [
     ".pixi/envs/env-ctabgan-cpu/lib/python3.10/site-packages",
     ".pixi/envs/env-tabpfn-cpu/lib/python3.10/site-packages",
     ".pixi/envs/env-privatepgm-cpu/lib/python3.10/site-packages",
+    ".pixi/envs/env-dpmm/lib/python3.11/site-packages",
+    ".pixi/envs/env-synthyverse-cpu/lib/python3.12/site-packages",
+    ".pixi/envs/env-mostlyai-cpu/lib/python3.12/site-packages",
+    ".pixi/envs/env-begreat-cpu/lib/python3.12/site-packages",
+    ".pixi/envs/env-realtabformer-cpu/lib/python3.12/site-packages",
 ]
 
 # Cannot be installed on a CPU-only machine
@@ -330,3 +407,23 @@ replace-imports-with-any = [
     "tablediffusion",
     "tablediffusion.models",
 ]
+
+[[tool.pyrefly.sub-config]]
+matches = "privacypark/generators/actors/dpmm.py"
+replace-imports-with-any = ["dpmm", "dpmm.pipelines"]
+
+[[tool.pyrefly.sub-config]]
+matches = "privacypark/generators/actors/synthyverse.py"
+replace-imports-with-any = ["synthyverse", "synthyverse.generators"]
+
+[[tool.pyrefly.sub-config]]
+matches = "privacypark/generators/actors/mostlyai.py"
+replace-imports-with-any = ["mostlyai", "mostlyai.engine", "mostlyai.engine.domain"]
+
+[[tool.pyrefly.sub-config]]
+matches = "privacypark/generators/actors/begreat.py"
+replace-imports-with-any = ["be_great"]
+
+[[tool.pyrefly.sub-config]]
+matches = "privacypark/generators/actors/realtabformer.py"
+replace-imports-with-any = ["realtabformer"]

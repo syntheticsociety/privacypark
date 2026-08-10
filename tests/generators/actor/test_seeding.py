@@ -84,6 +84,10 @@ def test_falls_back_to_the_process_global_seed(monkeypatch: pytest.MonkeyPatch) 
 
 CONSTRUCTOR_SEEDED = [
     ("synthcity", "marginal_distributions", "random_state"),
+    ("mostlyai", "argn", "random_state"),
+    ("realtabformer", "tabular", "random_state"),
+    ("synthyverse", "univariate", "random_state"),
+    ("begreat", "great", "seed"),
 ]
 
 
@@ -118,3 +122,30 @@ def test_a_pinned_seed_survives_the_whole_fit(provider: str, model: str, kwarg: 
     fitted = actor.fit_model(pd.DataFrame({"a": [1.0, 2.0, 3.0], "b": [0, 1, 0]}))
 
     assert fitted.init_kwargs[kwarg] == 99
+
+
+class _StubPipeline:
+    def __init__(self) -> None:
+        self.fit_kwargs: dict[str, Any] = {}
+        self.generate_kwargs: dict[str, Any] = {}
+
+    def fit(self, data: pd.DataFrame, **kwargs: Any) -> _StubPipeline:
+        self.fit_kwargs = kwargs
+        return self
+
+    def generate(self, n_records: int, **kwargs: Any) -> pd.DataFrame:
+        self.generate_kwargs = kwargs
+        return pd.DataFrame({"a": range(n_records)})
+
+
+def test_dpmm_seeds_both_fit_and_generate() -> None:
+    from privacypark.generators.actors.dpmm import DPMMActor
+
+    actor = DPMMActor("mst", seed=4242)
+    model = _StubPipeline()
+
+    actor.fit(model, pd.DataFrame({"a": [1.0]}))
+    actor.generate(model, 3)
+
+    assert model.fit_kwargs["random_state"] == 4242
+    assert model.generate_kwargs["random_state"] == 4242
