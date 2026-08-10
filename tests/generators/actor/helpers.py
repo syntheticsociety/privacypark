@@ -4,7 +4,8 @@ import pandas as pd
 
 
 class MockModel:
-    def __init__(self, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self.init_args = args
         self.init_kwargs = kwargs
         self.fit_kwargs = {}
 

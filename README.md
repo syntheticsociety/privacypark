@@ -184,6 +184,14 @@ generators:
 | CTAB-GAN | CTAB-GAN+ | ctabgan:ctabganplus | - |
 | TableDiffusion | TableDiffusion | tablediffusion:tablediffusion | epsilon_target, delta (model_params) |
 | TabPFN | TabPFN | tabpfn:tabpfn_unsupervised | - |
+| dpmm | AIM | dpmm:aim | epsilon, delta (model_params) |
+| dpmm | MST | dpmm:mst | epsilon, delta (model_params) |
+| dpmm | PrivBayes | dpmm:privbayes | epsilon, delta (model_params) |
+| Synthyverse | arf, cdtd, ctgan, smote, synthpop, tabcascade, tabddpm, tabdiff, tabsyn, tvae, univariate, xgbddpm, xgbdiffusion | synthyverse:<model> | - |
+| MOSTLY AI | TabularARGN | mostlyai:argn | differential_privacy (model_params) |
+| MOSTLY AI | LanguageModel | mostlyai:lm | differential_privacy (model_params) |
+| be-great | GReaT | begreat:great | - |
+| REaLTabFormer | REaLTabFormer | realtabformer:tabular | - |
 
 ### Modules Configuration
 
@@ -239,6 +247,11 @@ GPU execution is an additional source: parallel floating-point operations can ac
 different order on every run. `settings.deterministic: true` selects deterministic torch/cuDNN
 kernels and, for private-PGM, excludes nondeterministic XLA ops and disables XLA autotuning. This
 is slower, but two runs of the same workflow then produce the same synthetic files.
+
+`dpmm` draws DP noise samples through [opendp](https://github.com/opendp/opendp), which reads
+the operating system's entropy source. The model pipeline itself accepts ``random_state``, but
+the DP noise samples cannot be seeded, so two runs of dpmm will always differ.
+
 
 ## Architecture
 

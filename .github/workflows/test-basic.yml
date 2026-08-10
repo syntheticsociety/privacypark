@@ -37,7 +37,7 @@ jobs:
   test-vendors:
     name: Run ${{ matrix.provider }} Tests
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: ${{ matrix.timeout || 30 }}
     permissions:
       contents: read
       actions: write
@@ -60,6 +60,18 @@ jobs:
             environment: env-tests-tablediffusion-cpu
           - provider: tabpfn
             environment: env-tests-tabpfn-cpu
+          - provider: dpmm
+            environment: env-tests-dpmm
+          - provider: synthyverse
+            environment: env-tests-synthyverse-cpu
+          - provider: mostlyai
+            environment: env-tests-mostlyai-cpu
+          - provider: begreat
+            environment: env-tests-begreat-cpu
+            timeout: 90
+          - provider: realtabformer
+            environment: env-tests-realtabformer-cpu
+            timeout: 60
 
     steps:
       - name: Checkout repository

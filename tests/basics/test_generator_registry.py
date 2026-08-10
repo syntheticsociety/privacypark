@@ -29,6 +29,9 @@ assert config.actor.__module__ == "privacypark.generators.actors.{provider}"
 
 def test_provider_behavior_flags() -> None:
     assert GeneratorRegistry.provider_config("dpart").needs_bounds
+    dpmm = GeneratorRegistry.provider_config("dpmm")
+    assert dpmm.needs_bounds
+    assert dpmm.nominal_encoder == "OrdinalEncoder"
     assert not GeneratorRegistry.provider_config("tabpfn").needs_bounds
 
 
@@ -90,6 +93,10 @@ def test_privatepgm_config() -> None:
         ("privatepgm", "env-privatepgm", "env-privatepgm-cpu"),
         ("tablediffusion", "env-tablediffusion", "env-tablediffusion-cpu"),
         ("tabpfn", "env-tabpfn", "env-tabpfn-cpu"),
+        ("mostlyai", "env-mostlyai", "env-mostlyai-cpu"),
+        ("begreat", "env-begreat", "env-begreat-cpu"),
+        ("realtabformer", "env-realtabformer", "env-realtabformer-cpu"),
+        ("synthyverse", "env-synthyverse", "env-synthyverse-cpu"),
     ],
 )
 def test_cuda_providers_declare_a_cpu_environment(provider: str, gpu_env: str, cpu_env: str) -> None:
@@ -98,7 +105,10 @@ def test_cuda_providers_declare_a_cpu_environment(provider: str, gpu_env: str, c
     assert config.env_for(has_gpus=False) == cpu_env
 
 
-@pytest.mark.parametrize("provider", ["builtin", "dpart", "rap", "sdv", "synthcity"])
+@pytest.mark.parametrize(
+    "provider",
+    ["builtin", "dpart", "dpmm", "rap", "sdv", "synthcity"],
+)
 def test_providers_without_a_cpu_variant_keep_one_environment(provider: str) -> None:
     config = GeneratorRegistry.provider_config(provider)
     assert config.cpu_pixi_env is None
@@ -153,7 +163,7 @@ def test_gpu_providers() -> None:
 
 def test_cpu_only_providers() -> None:
     """Verify CPU-only providers have no GPU allocation."""
-    cpu_providers = ["builtin", "dpart"]
+    cpu_providers = ["builtin", "dpart", "dpmm"]
     for provider in cpu_providers:
         config = GeneratorRegistry.provider_config(provider)
         assert config.num_gpus == 0, f"{provider} should be CPU-only"
