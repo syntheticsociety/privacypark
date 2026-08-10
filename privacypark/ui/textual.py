@@ -98,6 +98,7 @@ class TextualUI(App):
     JOIN_TIMEOUT = 15.0
     JOIN_GRACE = 15.0
     UPDATE_TIMEOUT = 5.0
+    MAX_ACTIVITY_LINES = 2_000
     BINDINGS: ClassVar[list[BindingType]] = [
         Binding("q", "quit", "Quit"),
         Binding("ctrl+c", "quit", "Quit"),
@@ -197,13 +198,16 @@ class TextualUI(App):
         yield Header()
 
         self.module_progress = ModuleProgress(id="module-progress")
-        self.activity_view = ActivityView(id="activity-view", wrap=True, auto_scroll=True, markup=False)
+        self.activity_view = ActivityView(
+            id="activity-view", wrap=True, auto_scroll=True, markup=False, max_lines=self.MAX_ACTIVITY_LINES
+        )
 
         self.runtime_view = Static(id="runtime-view")
         self.resource_view = Static(id="resource-view")
         self.queue_view = Static(id="queue-view")
 
-        with TabbedContent():
+        self.tabs = TabbedContent()
+        with self.tabs:
             with TabPane("Progress", id="tab-progress"):
                 yield self.module_progress
             with TabPane("Runtime", id="tab-runtime"), VerticalScroll():
@@ -229,10 +233,19 @@ class TextualUI(App):
     def _refresh_runtime(self) -> None:
         if self.monitor is None:
             return
-        snapshot = self.monitor.snapshot()
-        self.runtime_view.update(render_runtime(snapshot))
-        self.resource_view.update(render_resources(snapshot))
-        self.queue_view.update(render_queue(snapshot))
+        views = {
+            "tab-runtime": (self.runtime_view, render_runtime),
+            "tab-resources": (self.resource_view, render_resources),
+            "tab-queue": (self.queue_view, render_queue),
+        }
+        target = views.get(self.tabs.active)
+        if target is None:
+            return
+        view, render = target
+        view.update(render(self.monitor.snapshot()))
+
+    def on_tabbed_content_tab_activated(self, _event: TabbedContent.TabActivated) -> None:
+        self._refresh_runtime()
 
     def on_unmount(self) -> None:
         self.running_loop = None

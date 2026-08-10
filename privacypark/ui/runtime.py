@@ -51,6 +51,8 @@ class RuntimeSnapshot:
     now: float
     processes: tuple[ProcessRecord, ...]
     resources: ResourceSnapshot
+    succeeded_total: int = 0
+    failed_total: int = 0
 
 
 def format_elapsed(seconds: float | None) -> str:
@@ -78,9 +80,13 @@ def _status_style(status: ProcessStatus) -> str:
 class RuntimeMonitor:
     """Store process state for the UI."""
 
+    MAX_FINISHED = 200  # Finished records kept for display; older ones are pruned but stay in the totals
+
     def __init__(self) -> None:
         self._lock = RLock()
         self._processes: dict[str, ProcessRecord] = {}
+        self._succeeded_total = 0
+        self._failed_total = 0
         self._get_resources: Callable[[], ResourceSnapshot] = lambda: ResourceSnapshot((), (), (), ())
 
     def set_resource_source(self, get_resources: Callable[[], ResourceSnapshot]) -> None:
@@ -143,16 +149,36 @@ class RuntimeMonitor:
             record.return_code = return_code
             record.error = error
             record.finished_at = finished_at
+            if status == "failed":
+                self._failed_total += 1
+            else:
+                self._succeeded_total += 1
+            self._prune_finished()
+
+    def _prune_finished(self) -> None:
+        excess = sum(record.finished_at is not None for record in self._processes.values()) - self.MAX_FINISHED
+        if excess <= 0:
+            return
+        finished = sorted(
+            (record for record in self._processes.values() if record.finished_at is not None),
+            key=lambda record: record.finished_at or 0.0,
+        )
+        for record in finished[:excess]:
+            del self._processes[record.run_id]
 
     def snapshot(self) -> RuntimeSnapshot:
         with self._lock:
             processes = tuple(replace(record) for record in self._processes.values())
+            succeeded_total = self._succeeded_total
+            failed_total = self._failed_total
             get_resources = self._get_resources
         resources = get_resources()
         return RuntimeSnapshot(
             now=time.monotonic(),
             processes=processes,
             resources=resources,
+            succeeded_total=succeeded_total,
+            failed_total=failed_total,
         )
 
 
@@ -209,8 +235,8 @@ def _process_rows(snapshot: RuntimeSnapshot, *, limit: int = 200) -> list[Row]:
 def render_runtime(snapshot: RuntimeSnapshot) -> Group:
     active = sum(record.status in {"running", "launching"} for record in snapshot.processes)
     waiting = sum(record.status == "queued" for record in snapshot.processes)
-    failed = sum(record.status == "failed" for record in snapshot.processes)
-    summary = Text(f"active={active}  waiting={waiting}  failed={failed}  total={len(snapshot.processes)}", style="dim")
+    total = active + waiting + snapshot.succeeded_total + snapshot.failed_total
+    summary = Text(f"active={active}  waiting={waiting}  failed={snapshot.failed_total}  total={total}", style="dim")
     return Group(
         summary,
         _table(
