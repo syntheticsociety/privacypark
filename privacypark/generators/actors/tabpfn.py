@@ -33,6 +33,17 @@ class TabPFNModelProtocol(Protocol):
     def generate_synthetic_data(self, **kwargs: Any) -> TensorProtocol: ...
 
 
+DEFAULT_TABPFN_MODEL_VERSION = "v2.5"  # last public TabPFN model
+
+
+def _pin_model_version() -> None:
+    """Pin tabpfn to the public v2.5 model weights."""
+    from tabpfn.constants import ModelVersion
+    from tabpfn.settings import settings
+
+    settings.tabpfn.model_version = ModelVersion(DEFAULT_TABPFN_MODEL_VERSION)
+
+
 @register_provider(
     "tabpfn",
     pixi_env="env-tabpfn",
@@ -44,13 +55,16 @@ class TabPFNModelProtocol(Protocol):
 class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
     """Run TabPFN and tabpfn-extensions."""
 
-    @classmethod
-    def _load_models(cls) -> Mapping[str, type[Any]]:
+    @staticmethod
+    def _load_models() -> Mapping[str, type[Any]]:
+        _pin_model_version()
         from tabpfn_extensions.unsupervised import TabPFNUnsupervisedModel
 
         return {"tabpfn_unsupervised": TabPFNUnsupervisedModel}
 
     def download_models(self) -> Path:
+        _pin_model_version()
+
         from tabpfn.model_loading import download_all_models, get_cache_dir
 
         cache_dir = get_cache_dir()
@@ -63,14 +77,22 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
 
     def limits(self) -> tuple[int, int]:
         """Return a tuple of row and feature limits we enforce for TabPFN here."""
-        from tabpfn.inference_config import InferenceConfig
+        _pin_model_version()
+
+        from tabpfn.inference_config import InferenceConfig, cpu_sample_limit
         from tabpfn.settings import settings
 
-        config = InferenceConfig.get_default("multiclass", settings.tabpfn.model_version)
-        max_rows = config.MAX_NUMBER_OF_SAMPLES
+        try:
+            config = InferenceConfig.get_default("multiclass", settings.tabpfn.model_version)
+            max_rows, max_features = config.MAX_NUMBER_OF_SAMPLES, config.MAX_NUMBER_OF_FEATURES
+        except ValueError:
+            max_rows, max_features = (
+                cpu_sample_limit(settings.tabpfn.model_version),
+                InferenceConfig.MAX_NUMBER_OF_FEATURES,
+            )
         if torch_device() == "cpu":
             max_rows = min(max_rows, MAX_SAMPLES_ON_CPU)
-        return max_rows, config.MAX_NUMBER_OF_FEATURES
+        return max_rows, max_features
 
     def prepare_data(self, data: pd.DataFrame) -> pd.DataFrame:
         max_rows, max_features = self.limits()
@@ -98,6 +120,7 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
         return data.infer_objects()
 
     def build_model(self, data: pd.DataFrame) -> TabPFNModelProtocol:  # noqa: ARG002 - declares no model_params
+        _pin_model_version()
         self.download_models()
 
         from tabpfn import TabPFNClassifier, TabPFNRegressor
