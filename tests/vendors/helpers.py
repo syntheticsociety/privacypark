@@ -8,7 +8,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from privacypark.generators.preprocessing import infer_bounds
 from privacypark.generators.registry import GeneratorRegistry
 
 
@@ -73,5 +72,8 @@ def make_actor(provider, model, model_params=None, fit_params=None, gen_params=N
         seed=seed,
     )
     if config.needs_bounds and data is not None:
+        # Import here as it uses scikit-learn, which not all environments have installed
+        from privacypark.generators.preprocessing import infer_bounds
+
         actor.set_bounds(infer_bounds(data))
     return actor
