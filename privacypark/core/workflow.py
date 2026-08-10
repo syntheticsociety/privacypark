@@ -1,11 +1,14 @@
 """Workflow execution engine for privacypark."""
 
+from __future__ import annotations
+
 import asyncio
 import importlib
 import logging
 
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from rich.logging import RichHandler
 
@@ -14,7 +17,10 @@ from privacypark.core.manifest import check_workflow_manifest
 from privacypark.datatypes import WorkflowConfig
 from privacypark.ui.dispatch import dispatch
 from privacypark.ui.runtime import RuntimeMonitor
-from privacypark.ui.textual import TextualUI
+
+
+if TYPE_CHECKING:
+    from privacypark.ui.textual import TextualUI
 
 
 # Configure logging
