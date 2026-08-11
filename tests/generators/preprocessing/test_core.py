@@ -427,7 +427,7 @@ class TestDataTransformation:
 
         bounds = get_bounds_from_preprocessor(transformed, processor)
 
-        assert list(bounds.values()) == [{"min": 0.0, "max": 2.0}]
+        assert list(bounds.values()) == [{"categories": [0, 1, 2]}]
 
     def test_ordinal_bounds_reject_sentinel_codes(self) -> None:
         """Missing values encode to negative sentinels outside [0, n-1], which dpart
@@ -448,7 +448,7 @@ class TestDataTransformation:
 
         assert bounds == {
             "minmax__value": {"min": 0.0, "max": 1.0},
-            "nominal_as_ordinal_auto__cat": {"min": 0.0, "max": 2.0},
+            "nominal_as_ordinal_auto__cat": {"categories": [0, 1, 2]},
         }
 
     def test_dpart_bounds_read_columns_by_name_not_by_position(self) -> None:
