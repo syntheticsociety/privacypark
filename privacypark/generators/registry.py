@@ -32,6 +32,7 @@ class ProviderConfig:
     num_cpus: float | Callable[[str], float] = 1.0
     num_gpus: float | Callable[[str], float] = 0.0
     needs_bounds: bool = False
+    needs_domain: bool = False
 
     def env_for(self, *, has_gpus: bool) -> str | None:
         """Return the pixi environment to run this provider in on this machine."""
@@ -116,7 +117,12 @@ def register_provider(provider: str, **metadata: Any) -> Callable[[ActorT], Acto
         module_provider = actor.__module__.rsplit(".", 1)[-1]
         if module_provider != provider:
             raise ValueError(f"Provider '{provider}' must be defined in actors/{provider}.py.")
-        GeneratorRegistry.register(provider, ProviderConfig(actor=actor, **metadata))
+        config = ProviderConfig(actor=actor, **metadata)
+        # Confirm that bound and domain methods exist if the provider declares it needs them, and vice versa
+        for flag, method in (("needs_bounds", "set_bounds"), ("needs_domain", "set_domain")):
+            if getattr(config, flag) != hasattr(actor, method):
+                raise TypeError(f"{actor.__name__}: {flag} and {method}() must agree; declare both or neither.")
+        GeneratorRegistry.register(provider, config)
         return actor
 
     return decorator

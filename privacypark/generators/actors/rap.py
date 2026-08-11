@@ -7,7 +7,7 @@ from typing import Any, Protocol
 
 import pandas as pd
 
-from privacypark.generators.actors.base import AbstractActor, validate_privacy_budget
+from privacypark.generators.actors.base import AbstractActor, DomainMixin, validate_privacy_budget
 from privacypark.generators.devices import torch_device
 from privacypark.generators.registry import register_provider
 
@@ -26,8 +26,9 @@ class RAPModelProtocol(Protocol):
     nominal_encoder="OrdinalEncoder",
     continuous_encoder="kbin",
     num_gpus=1.0,
+    needs_domain=True,
 )
-class RAPActor(AbstractActor[RAPModelProtocol]):
+class RAPActor(DomainMixin, AbstractActor[RAPModelProtocol]):
     """Run RAP models."""
 
     @classmethod
@@ -74,7 +75,13 @@ class RAPActor(AbstractActor[RAPModelProtocol]):
         if epsilon is not None:
             validate_privacy_budget(epsilon, delta)
         # model.fit() defaults to "cuda", which is not available on a CPU-only machine
-        params = {"epsilon": epsilon, "delta": delta, "T": T, "domain": domain, "device": device or torch_device()}
+        params = {
+            "epsilon": epsilon,
+            "delta": delta,
+            "T": T,
+            "domain": domain if domain is not None else self._domain,
+            "device": device or torch_device(),
+        }
         model.fit(data, **{name: value for name, value in params.items() if value is not None})
 
     def generate(self, model: RAPModelProtocol, count: int, **gen_params: Any) -> pd.DataFrame:

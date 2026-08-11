@@ -20,6 +20,7 @@ from privacypark.datatypes.encoders import ContinuousEncoderType
 from privacypark.generators.columns import PREFIX_KINDS, Prefixes, identify_column_types
 from privacypark.generators.preprocessing import (
     get_bounds_from_preprocessor,
+    get_domain_from_preprocessor,
     inverse_transform_data,
     make_preprocessor_from_domain_config,
     transform_data,
@@ -839,3 +840,24 @@ class TestCategoryMismatch:
             self._domain(action="ignore").validate_dataset(pd.DataFrame({"severity": ["mild", "moderate"]}))
 
         assert not caplog.text
+
+
+def test_domain_keeps_a_slot_for_a_declared_category_the_sample_never_shows() -> None:
+    config = DomainConfig.from_dict(
+        {"features": {"grade": "ordinal"}, "features_categories": {"grade": ["low", "mid", "high"]}}
+    )
+    sample = pd.DataFrame({"grade": ["low", "mid"]})  # "high" is declared but absent
+
+    _, preprocessor = transform_data(sample, config, "OrdinalEncoder", "kbin")
+
+    assert get_domain_from_preprocessor(preprocessor)["ordinal_manual__grade"] == 3
+
+
+def test_domain_rejects_a_column_it_cannot_size() -> None:
+    config = DomainConfig.from_dict({"features": {"score": "continuous"}})
+    sample = pd.DataFrame({"score": [0.0, 5.0, 10.0]})
+
+    _, preprocessor = transform_data(sample, config, "OrdinalEncoder", "minmax")
+
+    with pytest.raises(ValueError, match="no discrete domain"):
+        get_domain_from_preprocessor(preprocessor)

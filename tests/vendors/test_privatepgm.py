@@ -105,3 +105,11 @@ def test_float_coded_bins_are_accepted(model_name: str) -> None:
 
     assert len(generated) == 30
     assert generated.columns.tolist() == ["a", "b"]
+
+
+@pytest.mark.parametrize("model_class", [MSTModel, AIMModel])
+def test_fit_rejects_codes_outside_the_provided_domain(model_class) -> None:
+    data = pd.DataFrame({"a": [0, 1, 2], "b": [0, 1, 0]})
+
+    with pytest.raises(ValueError, match="does not match the encoded data"):
+        model_class(epsilon=1.0).fit(data, domain={"a": 2, "b": 2})

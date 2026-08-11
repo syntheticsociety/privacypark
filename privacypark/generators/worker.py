@@ -54,6 +54,7 @@ class WorkerParams:
     fit_params: dict[str, Any] = field(default_factory=dict)
     gen_params: dict[str, Any] = field(default_factory=dict)
     bounds: dict[str, dict[str, Any]] | None = None
+    domain: dict[str, int] | None = None
 
     def to_json(self) -> str:
         return json.dumps(asdict(self))
@@ -117,12 +118,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         seed=params.seed,
     )
 
-    # If DP bounds are provided, ensure the actor supports them and set them
-    if params.bounds:
-        if not hasattr(actor, "set_bounds"):
-            msg = f"{actor_class.__name__} does not support bounds, but bounds were provided"
-            raise TypeError(msg)
-        actor.set_bounds(params.bounds)
+    if params.bounds is not None:
+        actor.set_bounds(params.bounds)  # type: ignore[attr-defined]
+    if params.domain is not None:
+        actor.set_domain(params.domain)  # type: ignore[attr-defined]
 
     synth_df = actor.fit_and_generate(input_df, count=params.count, _random_seed=params.seed)
     ensure_parquet_dtypes(synth_df).to_parquet(params.output, index=False)

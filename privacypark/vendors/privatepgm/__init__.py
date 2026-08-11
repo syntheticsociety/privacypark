@@ -1,11 +1,12 @@
 import itertools
+import logging
 
 import numpy as np
 import pandas as pd
 
 
-def _validate_codes(data: pd.DataFrame) -> None:
-    """Check that every value is a finite, non-negative integer code."""
+def _validate_codes(data: pd.DataFrame, domain: dict[str, int] | None = None) -> None:
+    """Check that every value is a finite, non-negative integer code, within the domain when one is given."""
     for col in data.columns:
         values = np.asarray(data[col], dtype=float)
         if not np.isfinite(values).all():
@@ -18,6 +19,27 @@ def _validate_codes(data: pd.DataFrame) -> None:
             )
         if not np.array_equal(values, np.floor(values)):
             raise ValueError(f"Column {col!r} is not integer-coded; discretise it before fitting private-PGM.")
+        if domain is None:
+            continue
+        if col not in domain:
+            raise ValueError(f"Column {col!r} is missing from the provided domain {sorted(domain)}.")
+        if (values >= domain[col]).any():
+            raise ValueError(
+                f"Column {col!r} contains code {int(values.max())} but the domain only has room for "
+                f"{domain[col]} value(s). The domain does not match the encoded data."
+            )
+
+
+def _resolve_domain(data: pd.DataFrame, domain: dict[str, int] | None):
+    """Validate the codes and return an mbi Domain, deriving one from the data when none is given."""
+    _validate_codes(data, domain)
+    if domain is None:
+        # this undercounts: a category the data never shows gets no code, hence no slot
+        logging.getLogger(__name__).warning("No domain provided; deriving one from the codes present in the data.")
+        domain = {col: int(data[col].max()) + 1 for col in data.columns}
+    from mbi import Domain
+
+    return Domain.fromdict(domain)
 
 
 class MSTModel:
@@ -27,13 +49,12 @@ class MSTModel:
         self.model = None
         self.undo_compress_fn = None
 
-    def fit(self, data: pd.DataFrame):
-        from mbi import Dataset, Domain, estimation  # noqa: I001
+    def fit(self, data: pd.DataFrame, domain: dict[str, int] | None = None):
+        domain = _resolve_domain(data, domain)
+        from mbi import Dataset, estimation  # noqa: I001
         from privacypark.vendors.privatepgm.cdp2adp import cdp_rho
         from privacypark.vendors.privatepgm.mst import compress_domain, measure, select
 
-        _validate_codes(data)
-        domain = Domain.fromdict({col: int(data[col].max()) + 1 for col in data.columns})
         dataset = Dataset(data, domain)
 
         rho = cdp_rho(self.epsilon, self.delta)
@@ -61,16 +82,16 @@ class AIMModel:
     def fit(
         self,
         data: pd.DataFrame,
+        domain: dict[str, int] | None = None,
         kways: int = 2,
         max_cells: int = 10_000,
         max_model_size: int = 80,
         max_iters: int = 1_000,
     ):
-        from mbi import Dataset, Domain  # noqa: I001
+        domain = _resolve_domain(data, domain)
+        from mbi import Dataset  # noqa: I001
         from privacypark.vendors.privatepgm.aim import AIM
 
-        _validate_codes(data)
-        domain = Domain.fromdict({col: int(data[col].max()) + 1 for col in data.columns})
         data = Dataset(data, domain)
 
         workload = list(itertools.combinations(data.domain, kways))

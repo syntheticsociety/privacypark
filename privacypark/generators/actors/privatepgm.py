@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from privacypark.generators.actors.base import AbstractActor, ModelProtocol, validate_privacy_budget
+from privacypark.generators.actors.base import AbstractActor, DomainMixin, ModelProtocol, validate_privacy_budget
 from privacypark.generators.registry import register_provider
 
 
@@ -23,9 +23,14 @@ from privacypark.generators.registry import register_provider
     nominal_encoder="OrdinalEncoder",
     continuous_encoder="kbin",
     num_gpus=0.1,
+    needs_domain=True,
 )
-class PrivatePGMActor(AbstractActor[ModelProtocol]):
+class PrivatePGMActor(DomainMixin, AbstractActor[ModelProtocol]):
     """Run Private-PGM models."""
+
+    def fit(self, model: ModelProtocol, data: pd.DataFrame, **fit_params: Any) -> None:
+        fit_params.setdefault("domain", self._domain)  # explicitely passing a domain takes precedence
+        model.fit(data, **fit_params)
 
     @classmethod
     def _load_models(cls) -> Mapping[str, type[Any]]:
