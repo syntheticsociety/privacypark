@@ -27,7 +27,7 @@ class RAPBase(ABC):
     samples_per_round = 2
     alpha = 0.5
     seed = 0
-    max_iters = 1
+    max_iters = 1  # One iteration for RAP (non DP)
 
     @abstractmethod
     def fit(self, df, *args, **kwargs):
@@ -77,6 +77,8 @@ class RAPModel(RAPBase):
 
 
 class RAPSoftmaxModel(RAPBase):
+    max_iters = 1000   # One thousand iteration for RAP-softmax (DP)
+
     def fit(self, df, epsilon, delta=1e-6, T=2000, domain=None, device="cuda"):
         if isinstance(domain, str):
             import json
