@@ -21,6 +21,8 @@ class RAPModelProtocol(Protocol):
 
 @register_provider(
     "rap",
+    pixi_env="env-rap",
+    cpu_pixi_env="env-rap-cpu",
     nominal_encoder="OrdinalEncoder",
     continuous_encoder="kbin",
     num_gpus=1.0,

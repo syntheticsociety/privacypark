@@ -45,6 +45,7 @@ test-vendors = {depends-on = [
     {task = "pytest-dir", environment = "env-tests-mostlyai-cpu", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-begreat-cpu", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-realtabformer-cpu", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-rap-cpu", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-rappp-cpu", args = ["tests/vendors"]},
 ]}
 
@@ -62,6 +63,7 @@ test-vendors = {depends-on = [
     {task = "pytest-dir", environment = "env-tests-mostlyai", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-begreat", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-realtabformer", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-rap", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-rappp", args = ["tests/vendors"]},
 ]}
 
@@ -78,10 +80,9 @@ textual = "*"
 fastparquet = "*"
 
 [tool.pixi.environments]
-default = {features = ["portable", "cpu", "min-reqs", "py314"], solve-group = "default"}
+# The orchestrator itself never touches a GPU: every model runs in a provider environment below.
+default = {features = ["portable", "min-reqs", "py314"], solve-group = "default"}
 env-tests = {features = ["portable", "tests", "cpu", "min-reqs", "py314"], solve-group = "default"}
-default-gpu = {features = ["cuda", "gpu", "min-reqs", "py314"], solve-group = "default-gpu"}
-env-tests-gpu = {features = ["cuda", "tests", "gpu", "min-reqs", "py314"], solve-group = "default-gpu"}
 env-dpart = {features = ["portable", "dpart", "min-reqs", "py310"], no-default-feature = true, solve-group = "dpart"}
 env-sdv = {features = ["portable", "sdv", "min-reqs", "py314"], no-default-feature = true, solve-group = "sdv"}
 env-synthcity = {features = ["portable", "synthcity", "min-reqs", "py310"], no-default-feature = true, solve-group = "synthcity"}
@@ -124,6 +125,10 @@ env-synthyverse-cpu = {features = ["portable", "cpu", "synthyverse", "min-reqs",
 env-tests-synthyverse-cpu = {features = ["portable", "cpu", "synthyverse", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "synthyverse-cpu"}
 env-dpmm = {features = ["portable", "dpmm", "min-reqs", "py311"], no-default-feature = true, solve-group = "dpmm"}
 env-tests-dpmm = {features = ["portable", "dpmm", "min-reqs", "py311", "tests"], no-default-feature = true, solve-group = "dpmm"}
+env-rap = {features = ["cuda", "gpu", "rap", "min-reqs", "py314"], no-default-feature = true, solve-group = "rap"}
+env-tests-rap = {features = ["cuda", "gpu", "rap", "min-reqs", "py314", "tests"], no-default-feature = true, solve-group = "rap"}
+env-rap-cpu = {features = ["portable", "cpu", "rap", "min-reqs", "py314"], no-default-feature = true, solve-group = "rap-cpu"}
+env-tests-rap-cpu = {features = ["portable", "cpu", "rap", "min-reqs", "py314", "tests"], no-default-feature = true, solve-group = "rap-cpu"}
 env-rappp = {features = ["cuda", "rappp", "rappp-gpu", "min-reqs", "py312"], no-default-feature = true, solve-group = "rappp"}
 env-tests-rappp = {features = ["cuda", "rappp", "rappp-gpu", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "rappp"}
 env-rappp-cpu = {features = ["portable", "rappp", "rappp-cpu", "min-reqs", "py312"], no-default-feature = true, solve-group = "rappp-cpu"}
@@ -297,6 +302,14 @@ joblib = "*"  # multiprocessing
 pyarrow = "*"  # parquet engine
 [tool.pixi.feature.dpmm.pypi-dependencies]
 dpmm = ">=0.1.9,<0.2"
+
+[tool.pixi.feature.rap.dependencies]
+numpy = "*"
+scipy = "*"
+pandas = "*"
+scikit-learn = "*"
+tqdm = "*"
+fastparquet = "*"
 
 [tool.pixi.feature.rappp.dependencies]
 numpy = "*"
