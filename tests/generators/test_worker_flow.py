@@ -160,7 +160,7 @@ async def test_drain_cancellation_terminates_child(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_worker_that_never_finishes_is_stopped(tmp_path: Path) -> None:
+async def test_worker_that_never_finishes_is_stopped(tmp_path: Path, caplog) -> None:
     runner = _runner(tmp_path, timeout=1)
     process = await asyncio.create_subprocess_exec(
         "sleep",
@@ -170,10 +170,15 @@ async def test_worker_that_never_finishes_is_stopped(tmp_path: Path) -> None:
         start_new_session=True,
     )
 
-    with pytest.raises(GeneratorProcessError, match="did not finish within 1s"):
+    with caplog.at_level(logging.ERROR), pytest.raises(GeneratorProcessError, match="did not finish within 1s"):
         await runner._run_until_timeout(process)
 
     assert process.returncode is not None
+
+    cancelled = [record for record in caplog.records if "Cancelled" in record.getMessage()]
+    assert len(cancelled) == 1
+    assert cancelled[0].exc_info is None
+    assert "did not finish within 1s" in cancelled[0].getMessage()
 
 
 class TestMarginalsSurviveTheRoundTrip:

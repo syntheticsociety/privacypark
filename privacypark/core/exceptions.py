@@ -72,3 +72,12 @@ class ProviderNotFoundError(PrivacyParkError):
         if available_providers:
             message += f". Available providers: {', '.join(available_providers)}"
         super().__init__(message)
+
+
+def is_expected_failure(error: BaseException) -> bool:
+    """Check if an exception is an expected failure raised by privacypark."""
+    if isinstance(error, PrivacyParkError):
+        return True
+    if isinstance(error, BaseExceptionGroup):
+        return bool(error.exceptions) and all(is_expected_failure(nested) for nested in error.exceptions)
+    return error.__cause__ is not None and is_expected_failure(error.__cause__)
