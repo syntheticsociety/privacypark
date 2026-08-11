@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+import math
 import warnings
 
 from .algo.nondp import IterativeAlgoNonDP
@@ -26,6 +27,7 @@ class RAPBase(ABC):
     samples_per_round = 2
     alpha = 0.5
     seed = 0
+    max_iters = 1
 
     @abstractmethod
     def fit(self, df, *args, **kwargs):
@@ -63,7 +65,7 @@ class RAPModel(RAPBase):
             lr=model["lr"],
             eta_min=model["eta_min"],
             max_idxs=self.max_idxs,
-            max_iters=1,
+            max_iters=self.max_iters,
             sample_by_error=True,
             log_freq=1,
         )
@@ -84,6 +86,17 @@ class RAPSoftmaxModel(RAPBase):
 
         data, qm, model = self.prepare_model(df, domain, device)
 
+        # PATCH: Each round consumes whole workloads, so the algorithm runs out of queries to
+        # measure after ceil(workloads / samples_per_round) rounds and stops there. Budgeting for
+        # more rounds than can run spreads epsilon over unused composition steps, leaving the
+        # released data needlessly noisy.
+        max_rounds = math.ceil(len(qm.workload_idxs) / self.samples_per_round)
+        if T > max_rounds:
+            warnings.warn(
+                f"T={T} exceeds the {max_rounds} rounds available for "
+                f"{len(qm.workload_idxs)} workloads. Consider using T={max_rounds}."
+            )
+
         eps0, rho = get_per_round_budget_zCDP(
             epsilon, delta, T * self.samples_per_round, alpha=self.alpha
         )
@@ -99,7 +112,7 @@ class RAPSoftmaxModel(RAPBase):
             seed=self.seed,
             samples_per_round=self.samples_per_round,
             lr=model["lr"],
-            max_iters=1,
+            max_iters=self.max_iters,
             max_idxs=self.max_idxs,
             verbose=True,
         )

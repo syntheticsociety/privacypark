@@ -3,6 +3,7 @@
 import torch
 import numpy as np
 import os
+import warnings
 
 from tqdm import tqdm
 from torch import optim
@@ -60,9 +61,9 @@ class IterAlgoRAPSoftmaxBase(IterativeAlgorithmTorch):
 
         pbar = tqdm(range(self.T)) if self.verbose else range(self.T)
         for t in pbar:
-            # PATCH: Stop when every query has been measured. Otherwise, the selection step can fail and
-            # repeatedly measure the first query.
+            # PATCH: Warn when every query has been measured
             if len(self.past_query_idxs) >= len(scores):
+                warnings.warn(f"Consider stopping at round {t}/{self.T}: all {len(scores)} queries have been measured.")
                 break
             if self.verbose:
                 pbar.set_description("Max Error: {:.6}".format(scores.max().item()))
