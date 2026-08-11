@@ -211,6 +211,15 @@ fastparquet = "*"
 [tool.pixi.feature.sdv.pypi-dependencies]
 sdv = ">=1.34,<1.35"
 
+[tool.pixi.feature.synthcity.dependencies]
+numpy = "1.26.*"
+pandas = "2.3.*"
+scipy = "*"
+scikit-learn = "*"
+pytorch-cpu = "2.1.*"
+networkx = ">=2.8,<3"
+transformers = "4.37.*"
+
 [tool.pixi.feature.synthcity.pypi-dependencies]
 # Newer releases require a newer PyTorch than Synthcity supports
 opacus = "==1.5.3"
