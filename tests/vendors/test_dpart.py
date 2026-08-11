@@ -48,8 +48,8 @@ def test_dpart_receives_each_columns_actual_bin_bounds():
     model = actor.fit_model(encoded)
 
     assert model.bounds == {
-        "kbin__varied": {"min": 0.0, "max": 3.0},
-        "kbin__binary": {"min": 0.0, "max": 1.0},
+        "kbin__varied": {"categories": [0, 1, 2, 3]},
+        "kbin__binary": {"categories": [0, 1]},
     }
 
 

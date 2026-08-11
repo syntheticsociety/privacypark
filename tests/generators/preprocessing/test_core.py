@@ -372,8 +372,8 @@ class TestDataTransformation:
         transformed = processor.fit_transform(data)
 
         bounds = get_bounds_from_preprocessor(transformed, processor)
-        assert bounds["kbin__varied"]["max"] == 3.0
-        assert bounds["kbin__binary"]["max"] == 1.0
+        assert bounds["kbin__varied"]["categories"] == [0, 1, 2, 3]
+        assert bounds["kbin__binary"]["categories"] == [0, 1]
 
         generated = transformed.copy()
         generated.iloc[0] = [99, 99]

@@ -441,7 +441,7 @@ def get_bounds_from_preprocessor(encoded_data: pd.DataFrame, preprocessor: Colum
             lower, upper = transformer.feature_range
             column_bounds = [{"min": float(lower), "max": float(upper)} for _ in output_cols]
         elif isinstance(transformer, KBinsDiscretizer):
-            column_bounds = [{"min": 0.0, "max": float(n_bins - 1)} for n_bins in transformer.n_bins_]
+            column_bounds = [{"categories": list(range(int(n_bins)))} for n_bins in transformer.n_bins_]
         else:
             continue
 
