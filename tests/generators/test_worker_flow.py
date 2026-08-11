@@ -11,8 +11,10 @@ import pytest
 
 from privacypark.datatypes.workflow import Generator
 from privacypark.generators.flow import GeneratorProcessError, SingleRunGenerator
+from privacypark.generators.worker import WORKER_LOG_PREFIX, MarkedRecordFormatter
 from privacypark.ui.runtime import RuntimeMonitor
 from privacypark.utils.resources import ResourcePool
+from privacypark.utils.stream_pipe import OutputReader
 
 
 def _runner(
@@ -106,6 +108,13 @@ async def test_generator_process_reports_failure(tmp_path: Path) -> None:
     assert record.return_code == exc_info.value.return_code
 
 
+def _read(*lines: str) -> OutputReader:
+    reader = OutputReader("test", "stderr", mark_prefix=WORKER_LOG_PREFIX)
+    for line in lines:
+        reader._add_line(line)
+    return reader
+
+
 @pytest.mark.asyncio
 async def test_killed_worker_is_reported_as_killed(tmp_path: Path) -> None:
     """A worker killed by a signal prints no traceback, so name the signal instead.
@@ -116,7 +125,9 @@ async def test_killed_worker_is_reported_as_killed(tmp_path: Path) -> None:
     runner = _runner(tmp_path)
 
     with pytest.raises(GeneratorProcessError) as exc_info:
-        await runner._load_result(tmp_path / "missing.parquet", -signal.SIGKILL, [], ["harmless import warning"])
+        await runner._load_result(
+            tmp_path / "missing.parquet", -signal.SIGKILL, _read(), _read("harmless import warning")
+        )
 
     assert "SIGKILL" in str(exc_info.value)
     assert "out-of-memory" in str(exc_info.value)
@@ -257,19 +268,85 @@ class TestTheWorkerEnvironment:
         assert _runner(tmp_path)._worker_environment(1)["CUBLAS_WORKSPACE_CONFIG"] == ":16:8"
 
 
+def _marked(message: str, *, level: int = logging.WARNING, **fields: object) -> str:
+    """Build the line a worker writes for one of its own records."""
+    record = logging.LogRecord("privacypark.generators.actors.base", level, __file__, 1, message, None, None)
+    for name, value in fields.items():
+        setattr(record, name, value)
+    return MarkedRecordFormatter().format(record)
+
+
 class TestWorkerWarningReachesUser:
     def test_marked_lines_warn_and_unmarked_lines_stay_quiet(self, tmp_path: Path, caplog) -> None:
-        from privacypark.generators.worker import WORKER_LOG_PREFIX
-
         runner = _runner(tmp_path)
-        marked = f"{WORKER_LOG_PREFIX} WARNING privacypark.generators.actors.base: seed was ignored"
+        marked = _marked("seed was ignored")
 
         with caplog.at_level(logging.WARNING), pytest.raises(FileNotFoundError):  # no output parquet
-            asyncio.run(runner._load_result(tmp_path / "absent.parquet", 0, [], [marked, "vendor noise"]))
+            asyncio.run(runner._load_result(tmp_path / "absent.parquet", 0, _read(), _read(marked, "vendor noise")))
 
         assert "seed was ignored" in caplog.text
         assert "[head]" in caplog.text
         assert "vendor noise" not in caplog.text
+
+    def test_the_record_keeps_its_level_and_origin(self, tmp_path: Path, caplog) -> None:
+        runner = _runner(tmp_path)
+        marked = _marked("cuda is unavailable", level=logging.ERROR)
+
+        with caplog.at_level(logging.WARNING), pytest.raises(FileNotFoundError):
+            asyncio.run(runner._load_result(tmp_path / "absent.parquet", 0, _read(), _read(marked)))
+
+        (record,) = [r for r in caplog.records if "cuda is unavailable" in r.getMessage()]
+        assert record.levelno == logging.ERROR
+        assert record.name == "privacypark.generators.actors.base"
+
+    def test_a_message_starting_with_a_level_name_is_not_eaten(self, tmp_path: Path, caplog) -> None:
+        runner = _runner(tmp_path)
+        marked = _marked("WARNING signs were present in the input")
+
+        with caplog.at_level(logging.WARNING), pytest.raises(FileNotFoundError):
+            asyncio.run(runner._load_result(tmp_path / "absent.parquet", 0, _read(), _read(marked)))
+
+        assert "WARNING signs were present in the input" in caplog.text
+
+    def test_a_multi_line_message_survives_as_one_record(self, tmp_path: Path, caplog) -> None:
+        runner = _runner(tmp_path)
+        marked = _marked("fitting failed\n  because the domain is empty")
+
+        with caplog.at_level(logging.WARNING), pytest.raises(FileNotFoundError):
+            asyncio.run(runner._load_result(tmp_path / "absent.parquet", 0, _read(), _read(marked)))
+
+        assert "\n" not in marked  # the parent's reader splits on newlines, so the payload must not contain any
+        assert "because the domain is empty" in caplog.text
+
+    def test_a_traceback_reaches_the_parent(self, tmp_path: Path, caplog) -> None:
+        runner = _runner(tmp_path)
+        marked = _marked("generation failed", exc_info=(ValueError, ValueError("no columns left"), None))
+
+        with caplog.at_level(logging.WARNING), pytest.raises(FileNotFoundError):
+            asyncio.run(runner._load_result(tmp_path / "absent.parquet", 0, _read(), _read(marked)))
+
+        assert "no columns left" in caplog.text
+
+    def test_an_info_record_stays_in_the_worker_log(self, tmp_path: Path, caplog) -> None:
+        runner = _runner(tmp_path)
+        marked = _marked("loading the model", level=logging.INFO)
+
+        with caplog.at_level(logging.INFO), pytest.raises(FileNotFoundError):
+            asyncio.run(runner._load_result(tmp_path / "absent.parquet", 0, _read(), _read(marked)))
+
+        assert "loading the model" not in caplog.text
+
+    def test_a_mangled_payload_is_still_reported(self, tmp_path: Path, caplog) -> None:
+        runner = _runner(tmp_path)
+
+        with caplog.at_level(logging.WARNING), pytest.raises(FileNotFoundError):
+            asyncio.run(
+                runner._load_result(
+                    tmp_path / "absent.parquet", 0, _read(), _read(f'{WORKER_LOG_PREFIX} {{"msg": "truncated')
+                )
+            )
+
+        assert "truncated" in caplog.text
 
 
 def test_a_repetition_with_no_samples_is_reported(tmp_path: Path) -> None:

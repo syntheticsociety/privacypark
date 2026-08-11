@@ -72,14 +72,26 @@ def build_parser() -> argparse.ArgumentParser:
 WORKER_LOG_PREFIX = "privacypark-worker:"
 
 
-def _mark_warnings_on_stderr() -> None:
-    """Output warnings from a worker to stderr, so the parent process can re-emit them.
+class MarkedRecordFormatter(logging.Formatter):
+    """Serialize a log record to a JSON line for the orchestrator to re-emit."""
 
-    Vendor libraries are noisy, so only privacypark's warnings and errors are emitted by default.
-    """
+    def format(self, record: logging.LogRecord) -> str:
+        payload = {
+            "name": record.name,
+            "levelno": record.levelno,
+            "levelname": record.levelname,
+            "msg": record.getMessage(),
+        }
+        if record.exc_info:
+            payload["exc_text"] = self.formatException(record.exc_info)
+        return f"{WORKER_LOG_PREFIX} {json.dumps(payload)}"
+
+
+def _mark_warnings_on_stderr() -> None:
+    """Output a worker's own logs to stderr for the orchestrator."""
     handler = logging.StreamHandler(sys.stderr)
-    handler.setLevel(logging.WARNING)
-    handler.setFormatter(logging.Formatter(f"{WORKER_LOG_PREFIX} %(levelname)s %(name)s: %(message)s"))
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(MarkedRecordFormatter())
     logging.getLogger("privacypark").addHandler(handler)
 
 

@@ -2,7 +2,7 @@ import logging
 
 import pytest
 
-from privacypark.utils.stream_pipe import OutputReader
+from privacypark.utils.stream_pipe import OutputReader, _dedup_key
 
 
 class _FakeReader:
@@ -21,7 +21,7 @@ class _FakeReader:
 
 async def _collect(data: bytes, *, chunk_size: int = 4) -> list[str]:
     reader = OutputReader(run_id="test", stream_name="stdout")
-    return await reader.read(_FakeReader(data, chunk_size=chunk_size))
+    return list(await reader.read(_FakeReader(data, chunk_size=chunk_size)))
 
 
 @pytest.mark.asyncio
@@ -69,7 +69,7 @@ async def test_split_character_in_long_line_is_replaced() -> None:
     reader = OutputReader(run_id="test", stream_name="stdout")
     reader.MAX_LINE_BYTES = 1
 
-    assert await reader.read(_FakeReader(b"\xc3", chunk_size=1)) == ["�"]
+    assert list(await reader.read(_FakeReader(b"\xc3", chunk_size=1))) == ["�"]
 
 
 @pytest.mark.asyncio
@@ -81,7 +81,7 @@ async def test_repeated_lines_throttled_in_log_kept_in_lines(caplog) -> None:
     logged = [r.getMessage() for r in caplog.records]
     assert sum(message.endswith(" boom") for message in logged) == 1
     assert any(message.endswith(" ok") for message in logged)
-    assert any("suppressed 4 duplicate line(s)" in message for message in logged)
+    assert any("suppressed 4 repeat(s) of 1 recurring line(s)" in message for message in logged)
 
 
 @pytest.mark.asyncio
@@ -90,13 +90,17 @@ async def test_repeated_line_relogged_every_log_every_occurrences(caplog) -> Non
     reader.LOG_EVERY = 3
 
     with caplog.at_level(logging.DEBUG, logger="privacypark.process"):
-        lines = await reader.read(_FakeReader(b"x\n" * 7))
+        lines = list(await reader.read(_FakeReader(b"x\n" * 7)))
 
     assert lines == ["x"] * 7
     logged = [r.getMessage() for r in caplog.records]
-    # occurrences 1, 3 and 6 are logged; 2, 4, 5 and 7 are suppressed
-    assert sum(message.endswith(" x") for message in logged) == 3
-    assert any("suppressed 4 duplicate line(s)" in message for message in logged)
+    # occurrence 1 is logged as-is; 3 and 6 carry a running count; 2, 4, 5 and 7 are suppressed
+    assert sum(message.endswith(" x") for message in logged) == 1
+    assert [message for message in logged if "repeated" in message] == [
+        "[test][stderr] x [repeated 3x]",
+        "[test][stderr] x [repeated 6x]",
+    ]
+    assert any("suppressed 4 repeat(s) of 1 recurring line(s)" in message for message in logged)
 
 
 @pytest.mark.asyncio
@@ -122,3 +126,28 @@ async def test_unique_lines_are_not_suppressed(caplog) -> None:
     assert lines == ["a", "b", "c"]
     logged = [r.getMessage() for r in caplog.records]
     assert not any("suppressed" in message for message in logged)
+
+
+@pytest.mark.parametrize(
+    ("line", "key"),
+    [
+        (
+            "Batches: 1107, agg_loss=tensor([0.4461], device='cuda:0')",
+            "Batches: <N>, agg_loss=tensor([<N>], device='cuda:<N>')",
+        ),
+        ("[Training] 12.5% (3/24) [2s]", "[Training] <N>% (<N>/<N>) [<N>s]"),
+        ("[Training] 99.0% (24/24) [4s]", "[Training] <N>% (<N>/<N>) [<N>s]"),
+        ("08/09/2026 23:20:19:WARNING:sums to 1. Differ by: 1.1e-16.", "WARNING:sums to <N>. Differ by: <N>."),
+        ("[2026-08-11T01:59:47.002773+0100][1332976][CRITICAL] no dgl", "[<N>][CRITICAL] no dgl"),
+    ],
+)
+def test_dedup_key_collapses_what_varies_between_repeats(line: str, key: str) -> None:
+    """Step counters, losses, durations and library timestamps must not make a line look new."""
+    assert _dedup_key(line) == key
+
+
+@pytest.mark.asyncio
+async def test_ansi_escapes_are_stripped() -> None:
+    assert await _collect(b"\x1b[1mComputing statistic:\x1b[0m done! (0.33).\n") == [
+        "Computing statistic: done! (0.33)."
+    ]
