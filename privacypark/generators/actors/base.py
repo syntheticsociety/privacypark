@@ -66,6 +66,13 @@ def validate_privacy_budget(epsilon: float, delta: float | None = None) -> None:
         raise ValueError(f"delta must be between 0 and 1, got {delta!r}.")
 
 
+class DomainMixin:
+    _domain: Mapping[str, int] | None = None
+
+    def set_domain(self, domain: Mapping[str, int]) -> None:
+        self._domain = domain
+
+
 class AbstractActor(Generic[ModelT]):
     """Base class for synthetic data generators.
 

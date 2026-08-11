@@ -10,7 +10,8 @@ import tomllib
 import yaml
 
 from privacypark.datatypes.workflow import Generator
-from privacypark.generators.registry import GeneratorRegistry
+from privacypark.generators.actors.base import AbstractActor
+from privacypark.generators.registry import GeneratorRegistry, register_provider
 
 
 PROVIDERS = GeneratorRegistry.provider_names()
@@ -170,3 +171,17 @@ def test_cpu_only_providers() -> None:
     for provider in cpu_providers:
         config = GeneratorRegistry.provider_config(provider)
         assert config.num_gpus == 0, f"{provider} should be CPU-only"
+
+
+def test_registration_rejects_capability_flag_drift() -> None:
+    with pytest.raises(TypeError, match="needs_domain"):
+
+        @register_provider("test_generator_registry", needs_domain=True)
+        class FlagWithoutMethod(AbstractActor):
+            pass
+
+    with pytest.raises(TypeError, match="needs_domain"):
+
+        @register_provider("test_generator_registry")
+        class MethodWithoutFlag(AbstractActor):
+            def set_domain(self, domain) -> None: ...

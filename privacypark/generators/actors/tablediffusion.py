@@ -30,7 +30,8 @@ class TableDiffusionModelProtocol(Protocol):
     "tablediffusion",
     pixi_env="env-tablediffusion",
     cpu_pixi_env="env-tablediffusion-cpu",
-    nominal_encoder="OneHotEncoder",
+    # TableDiffusion one hot encodes discrete columns itself
+    nominal_encoder="OrdinalEncoder",
     continuous_encoder="minmax",
     num_gpus=1.0,
 )

@@ -25,6 +25,7 @@ from privacypark.generators.columns import ensure_parquet_dtypes, restore_dtypes
 from privacypark.generators.devices import available_gpu_count
 from privacypark.generators.preprocessing import (
     get_bounds_from_preprocessor,
+    get_domain_from_preprocessor,
     inverse_transform_data,
     transform_data,
 )
@@ -178,7 +179,9 @@ class SingleRunGenerator:
         self,
         data: pd.DataFrame,
         temp_path: Path,
-        bounds: dict[str, dict[str, object]] | None,
+        *,
+        bounds: dict[str, dict[str, object]] | None = None,
+        domain: dict[str, int] | None = None,
     ) -> tuple[Path, Path, int | None]:
         input_path = temp_path / "input.parquet"
         output_path = temp_path / "output.parquet"
@@ -197,6 +200,7 @@ class SingleRunGenerator:
             fit_params=self.generator_config.fit_params,
             gen_params=self.generator_config.gen_params,
             bounds=bounds,
+            domain=domain,
         )
         await asyncio.to_thread(params_path.write_text, params.to_json(), encoding="utf-8")
         return params_path, output_path, seed
@@ -243,7 +247,7 @@ class SingleRunGenerator:
         self.resource_pool.monitor.mark_process_started(run_id=self.run_id, process_id=process.pid)
         return process
 
-    async def _wait_for_process(self, process: asyncio.subprocess.Process) -> tuple[int, list[str], list[str]]:
+    async def _wait_for_process(self, process: asyncio.subprocess.Process) -> tuple[int, OutputReader, OutputReader]:
         log.debug(
             "[%s] Process started (id=%s), waiting for completion",
             self.generator_config.name,
@@ -317,11 +321,12 @@ class SingleRunGenerator:
         data: pd.DataFrame,
         *,
         bounds: dict[str, dict[str, object]] | None = None,
+        domain: dict[str, int] | None = None,
     ) -> pd.DataFrame:
         """Run one generator in a separate process."""
         with TemporaryDirectory(prefix="privacypark-generator-") as temp_dir:
             scratch_dir = Path(temp_dir)
-            params_path, output_path, seed = await self._write_input(data, scratch_dir, bounds)
+            params_path, output_path, seed = await self._write_input(data, scratch_dir, bounds=bounds, domain=domain)
             log.info("[%s] Effective seed: %s", self.run_id, seed)
             command = self._build_worker_command(params_path=params_path)
             env = self._worker_environment(seed)
@@ -346,10 +351,10 @@ class SingleRunGenerator:
                     if gpu_id is not None:
                         env["CUDA_VISIBLE_DEVICES"] = self.resource_pool.cuda_visible_device(gpu_id)
                     process = await self._start_process(command, env, gpu_id, cwd=scratch_dir)
-                    return_code, stdout_lines, stderr_lines = await self._run_until_timeout(process)
+                    return_code, stdout, stderr = await self._run_until_timeout(process)
                     log.debug("[%s] Process finished (id=%s, return code=%s)", name, process.pid, return_code)
 
-                result = await self._load_result(output_path, return_code, stdout_lines, stderr_lines)
+                result = await self._load_result(output_path, return_code, stdout, stderr)
             except asyncio.CancelledError:
                 self.resource_pool.monitor.mark_process_failed(run_id=run_id, error="cancelled")
                 raise
@@ -370,12 +375,15 @@ class SingleRunGenerator:
     @checkpoint(relative_path="{self.sample_df_path.stem}.encoded.parquet")
     async def generate_from_encoded_data(self, encoded_data: pd.DataFrame, preprocessor: object) -> pd.DataFrame:
         """Run the generator on encoded data in a separate process."""
-        bounds = None
+        bounds = domain = None
         if self.provider_config.needs_bounds:
             bounds = get_bounds_from_preprocessor(encoded_data, preprocessor)
-            log.info("Using bounds from the preprocessor: %s", bounds)
+            log.info("[%s] Using bounds from the preprocessor: %s", self.run_id, bounds)
+        if self.provider_config.needs_domain:
+            domain = get_domain_from_preprocessor(preprocessor)
+            log.info("[%s] Using domain from the preprocessor: %s", self.run_id, domain)
 
-        return await self.run_generator_process(encoded_data, bounds=bounds)
+        return await self.run_generator_process(encoded_data, bounds=bounds, domain=domain)
 
     @checkpoint(relative_path="{self.sample_df_path.stem}.synthetic.csv", no_reload=True)
     async def run(self) -> pd.DataFrame:

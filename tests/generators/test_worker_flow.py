@@ -52,8 +52,11 @@ async def test_worker_parameters_are_written_to_file(tmp_path: Path, mocker) -> 
     )
     mocker.patch.object(pd.DataFrame, "to_parquet")
     bounds = {"x": {"min": 0, "max": 1}}
+    domain = {"x": 3}
 
-    params_path, output_path, seed = await runner._write_input(pd.DataFrame({"x": [1]}), tmp_path, bounds)
+    params_path, output_path, seed = await runner._write_input(
+        pd.DataFrame({"x": [1]}), tmp_path, bounds=bounds, domain=domain
+    )
     params = json.loads(params_path.read_text())
     command = runner._build_worker_command(params_path=params_path)
 
@@ -61,6 +64,7 @@ async def test_worker_parameters_are_written_to_file(tmp_path: Path, mocker) -> 
     assert params["fit_params"] == {"fit": True}
     assert params["gen_params"] == {"generate": True}
     assert params["bounds"] == bounds
+    assert params["domain"] == domain
     assert params["output"] == str(output_path)
     assert params["seed"] == seed
     assert large_value not in command

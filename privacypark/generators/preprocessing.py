@@ -453,6 +453,31 @@ def get_bounds_from_preprocessor(encoded_data: pd.DataFrame, preprocessor: Colum
     return _finalize_bounds(encoded_data, bounds)
 
 
+def get_domain_from_preprocessor(preprocessor: ColumnTransformer) -> dict[str, int]:
+    """Generate a domain for each encoded column.
+
+    Generating from the preprocessor and not the encoded sample ensures that rare values are still accounted for.
+    """
+    output_columns = list(preprocessor.get_feature_names_out())
+    domain: dict[str, int] = {}
+    for name, transformer, _ in preprocessor.transformers_:
+        columns = output_columns[preprocessor.output_indices_[name]]
+        if isinstance(transformer, KBinsDiscretizer):
+            sizes = [int(n_bins) for n_bins in transformer.n_bins_]  # numpy ints do not survive to_json
+        elif isinstance(transformer, OrdinalEncoder):
+            sizes = [len(categories) for categories in transformer.categories_]
+        else:
+            continue
+        domain.update(zip(columns, sizes, strict=True))
+
+    if unsized := [column for column in output_columns if column not in domain]:
+        raise ValueError(
+            f"These encoded columns have no discrete domain: {unsized}. A provider that declares "
+            "needs_domain has to encode every column with 'kbin' or 'OrdinalEncoder'."
+        )
+    return domain
+
+
 def _finalize_bounds(encoded_data: pd.DataFrame, bounds: dict[str, DPartBound]) -> dict[str, DPartBound]:
     """Validate numeric ranges and describe every constant column as a single category."""
     for column, bound in bounds.items():
