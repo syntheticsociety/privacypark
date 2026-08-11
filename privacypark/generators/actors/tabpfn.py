@@ -35,6 +35,9 @@ class TabPFNModelProtocol(Protocol):
 
 DEFAULT_TABPFN_MODEL_VERSION = "v2.5"  # last public TabPFN model
 
+#: How long a worker waits for another worker to finish downloading checkpoints
+DOWNLOAD_LOCK_TIMEOUT = 300
+
 
 def _pin_model_version() -> None:
     """Pin tabpfn to the public v2.5 model weights."""
@@ -51,6 +54,7 @@ def _pin_model_version() -> None:
     nominal_encoder="OrdinalEncoder",
     continuous_encoder="minmax",
     num_gpus=0.5,
+    env_vars={"TABPFN_NO_BROWSER": "1"},  # no GUI, no browser to login for accessing models
 )
 class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
     """Run TabPFN and tabpfn-extensions."""
@@ -63,16 +67,27 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
         return {"tabpfn_unsupervised": TabPFNUnsupervisedModel}
 
     def download_models(self) -> Path:
+        """Fetch TabPFN pre-trained models."""
         _pin_model_version()
 
-        from tabpfn.model_loading import download_all_models, get_cache_dir
+        from tabpfn.model_loading import download_model, get_cache_dir, resolve_model_path
+        from tabpfn.settings import settings
 
+        version = settings.tabpfn.model_version
         cache_dir = get_cache_dir()
         self._log_info("Using TabPFN cache directory: %s", cache_dir)
         lock_path = Path(cache_dir.parent) / ".tabpfn_download.lock"
-        with FileLock(lock_path, timeout=300):
-            self._log_info("Downloading TabPFN models to %s", cache_dir)
-            download_all_models(cache_dir)
+        with FileLock(lock_path, timeout=DOWNLOAD_LOCK_TIMEOUT):
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            for which in ("classifier", "regressor"):
+                paths, _, names, _ = resolve_model_path(None, which, version.value)
+                path, name = paths[0], names[0]
+                if path.exists():
+                    continue
+                self._log_info("Downloading TabPFN %s %s to %s", version.value, name, cache_dir)
+                result = download_model(to=path, version=version, which=which, model_name=name)
+                if result != "ok":
+                    raise RuntimeError(f"Could not download TabPFN checkpoint {name}: {result}")
         return cache_dir
 
     def limits(self) -> tuple[int, int]:

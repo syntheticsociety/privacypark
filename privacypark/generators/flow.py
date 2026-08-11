@@ -228,6 +228,7 @@ class SingleRunGenerator:
             *command,
             cwd=cwd,
             env=env,
+            stdin=asyncio.subprocess.DEVNULL,  # ensure a worker doesn't hang on a prompt (e.g. license to accept)
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             # Start a group so cancellation also stops pixi and its child process.
