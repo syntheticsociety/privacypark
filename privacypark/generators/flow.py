@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import shlex
@@ -152,6 +153,11 @@ class SingleRunGenerator:
         return f"{self.module_name}:{self.generator_config.name}:rep={self.rep}:{sample_key}"
 
     @property
+    def worker_log_path(self) -> Path:
+        """Return the path where the worker outputs its logs."""
+        return self.output_path / f"{self.sample_df_path.stem}.worker.log"
+
+    @property
     def effective_seed(self) -> int | None:
         """Return a seed derived from the workflow seed, repetition, generator, and sample."""
         return utils.derive_seed(self.rep, self.generator_config.name, self.sample_df_path.stem)
@@ -243,11 +249,15 @@ class SingleRunGenerator:
             self.generator_config.name,
             process.pid,
         )
-        stdout_task = asyncio.create_task(OutputReader(self.run_id, "stdout").read(process.stdout))
-        stderr_task = asyncio.create_task(OutputReader(self.run_id, "stderr").read(process.stderr))
+        log_path = self.worker_log_path
+        log_path.unlink(missing_ok=True)
+        stdout = OutputReader(self.run_id, "stdout", log_path=log_path)
+        stderr = OutputReader(self.run_id, "stderr", log_path=log_path, mark_prefix=WORKER_LOG_PREFIX)
+        stdout_task = asyncio.create_task(stdout.read(process.stdout))
+        stderr_task = asyncio.create_task(stderr.read(process.stderr))
         try:
             return_code = await process.wait()
-            stdout_lines, stderr_lines = await asyncio.gather(stdout_task, stderr_task)
+            await asyncio.gather(stdout_task, stderr_task)
         except BaseException:
             stdout_task.cancel()
             stderr_task.cancel()
@@ -255,9 +265,9 @@ class SingleRunGenerator:
                 await terminate_process(process)
             await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
             raise
-        return return_code, stdout_lines, stderr_lines
+        return return_code, stdout, stderr
 
-    async def _run_until_timeout(self, process: asyncio.subprocess.Process) -> tuple[int, list[str], list[str]]:
+    async def _run_until_timeout(self, process: asyncio.subprocess.Process) -> tuple[int, OutputReader, OutputReader]:
         """Wait for the process, giving up after the configured timeout so one blocked run cannot block the rest of the queue."""
         try:
             return await asyncio.wait_for(self._wait_for_process(process), timeout=self.timeout)
@@ -270,29 +280,37 @@ class SingleRunGenerator:
         self,
         output_path: Path,
         return_code: int,
-        stdout_lines: list[str],
-        stderr_lines: list[str],
+        stdout: OutputReader,
+        stderr: OutputReader,
     ) -> pd.DataFrame:
-        stdout_text = "\n".join(filter(None, stdout_lines)).strip()
-        stderr_text = "\n".join(filter(None, stderr_lines)).strip()
+        stdout_text = "\n".join(stdout.lines).strip()
+        stderr_text = "\n".join(stderr.lines).strip()
         if return_code != 0:
             error_output = stderr_text or stdout_text or f"exit code {return_code}"
+            error_output = f"{error_output}\nFull worker output: {self.worker_log_path}"
             if return_code < 0:
                 error_output = f"{_signal_reason(-return_code)}\nLast output from the worker:\n{error_output}"
             log.error("Generator process failed for %s: %s", self.generator_config.name, error_output)
             raise GeneratorProcessError(error_output, return_code)
 
-        # Re-emit errors and warnings from the worker
-        for line in stderr_lines:
-            if line.startswith(WORKER_LOG_PREFIX):
-                message = line[len(WORKER_LOG_PREFIX) :].strip().removeprefix("WARNING ")
-                log.warning("[%s] %s", self.generator_config.name, message)
-
-        if stdout_text:
-            log.debug("Generator %s stdout:\n%s", self.generator_config.name, stdout_text)
-        if stderr_text:
-            log.debug("Generator %s stderr:\n%s", self.generator_config.name, stderr_text)
+        self._reemit_worker_logs(stderr.marked)
         return await asyncio.to_thread(pd.read_parquet, output_path)
+
+    def _reemit_worker_logs(self, marked: list[str]) -> None:
+        """Replay a worker's own warnings into the shared orchestrator log."""
+        for line in marked:
+            payload = line[len(WORKER_LOG_PREFIX) :].strip()
+            try:
+                fields = json.loads(payload)
+            except json.JSONDecodeError:  # Still show truncated/mangled outputs
+                log.warning("[%s] %s", self.generator_config.name, payload)
+                continue
+            level = fields.get("levelno", 0)
+            if level < logging.WARNING or not log.isEnabledFor(level):
+                continue
+            record = logging.makeLogRecord(fields)
+            record.msg = f"[{self.generator_config.name}] {record.msg}"
+            log.handle(record)
 
     async def run_generator_process(
         self,
