@@ -58,13 +58,11 @@ example-workflow/
 pixi run privacypark example-workflow/workflow.yaml
 ```
 
-CUDA is not enabled or detected by default. The command above runs privacypark in the `default` environment
-with CPU only. On a machine with CUDA GPUs, run privacypark in the `default-gpu` environment instead so that
-all models can use CUDA if they need:
-
-```bash
-pixi run -e default-gpu privacypark example-workflow/workflow.yaml
-```
+The `default` environment only orchestrates: every model runs in its own provider environment, so there is
+nothing to switch between on a GPU machine. GPUs are detected from the driver (`nvidia-smi`), narrowed to
+whatever `CUDA_VISIBLE_DEVICES` exposes, and each provider is then dispatched to its CUDA environment, or
+to its CPU-only one when the machine has no GPU. Set `settings.num_gpus` in the workflow file to override
+the detected count (`0` disables GPUs entirely).
 
 ## Configuration
 
@@ -84,7 +82,7 @@ settings:
 ```
 
 - `num_cpus`: CPUs available to generator workers. Setting it to`null` uses all available CPUs.
-- `num_gpus`: CUDA GPUs available to generator workers. Setting it to `null` uses all GPUs; set to `0` to disable GPU
+- `num_gpus`: CUDA GPUs available to generator workers. Setting it to `null` uses every visible GPU; set to `0` to disable GPU
   scheduling, or an integer to override the detected count.
 - `seed`: Random seed for reproducibility. Use `null` to leave every run unseeded.
 - `deterministic`: Run GPU kernels deterministically (torch/cuDNN, and XLA for private-PGM), trading
@@ -273,7 +271,7 @@ PrivacyPark follows a subprocess-based architecture:
 - **CUDA Issues:** If you encounter CUDA errors, check the compatibility of PyTorch/TensorFlow with your CUDA version
   and test that the CUDA version is correctly installed. You can test CUDA with the following command:
   ```bash
-  pixi run -e default-gpu python -c "import torch; print(torch.cuda.is_available())"
+  pixi run -e env-rap python -c "import torch; print(torch.cuda.is_available())"
   ```
 - **PyKeOps:** If you encounter compilation issues with PyKeOps using synthcity, ensure you have
   `nvidia-cuda-toolkit` installed and try running the following commands to compile PyKeOps kernels for all your CUDA

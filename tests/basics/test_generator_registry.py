@@ -93,6 +93,7 @@ def test_privatepgm_config() -> None:
         ("privatepgm", "env-privatepgm", "env-privatepgm-cpu"),
         ("tablediffusion", "env-tablediffusion", "env-tablediffusion-cpu"),
         ("tabpfn", "env-tabpfn", "env-tabpfn-cpu"),
+        ("rap", "env-rap", "env-rap-cpu"),
         ("rappp", "env-rappp", "env-rappp-cpu"),
         ("mostlyai", "env-mostlyai", "env-mostlyai-cpu"),
         ("begreat", "env-begreat", "env-begreat-cpu"),
@@ -108,7 +109,7 @@ def test_cuda_providers_declare_a_cpu_environment(provider: str, gpu_env: str, c
 
 @pytest.mark.parametrize(
     "provider",
-    ["builtin", "dpart", "dpmm", "rap", "sdv", "synthcity"],
+    ["builtin", "dpart", "dpmm", "sdv", "synthcity"],
 )
 def test_providers_without_a_cpu_variant_keep_one_environment(provider: str) -> None:
     config = GeneratorRegistry.provider_config(provider)
@@ -147,9 +148,10 @@ def test_ci_vendor_matrix_follows_registry_environments() -> None:
 
 
 def test_rap_config() -> None:
-    """RAP provider has no pixi env but requires GPU."""
+    """RAP runs in its own environment and requires a full GPU."""
     config = GeneratorRegistry.provider_config("rap")
-    assert config.pixi_env is None
+    assert config.pixi_env == "env-rap"
+    assert config.cpu_pixi_env == "env-rap-cpu"
     assert config.num_gpus == 1
 
 
