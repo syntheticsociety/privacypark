@@ -1,9 +1,13 @@
 """Command-line interface for privacypark."""
 
 import asyncio
+import contextlib
+import logging
 import os
+import signal
 import sys
 
+from collections.abc import Coroutine
 from pathlib import Path
 from typing import Annotated
 
@@ -14,6 +18,38 @@ from tyro.conf import UseCounterAction, arg
 
 from privacypark.core.workflow import run_workflow
 from privacypark.datatypes.workflow import structure_workflow_config
+
+
+log = logging.getLogger(__name__)
+
+SHUTDOWN_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+
+
+async def run_until_signalled(workflow: Coroutine) -> None:
+    """Run the workflow and stop it gracefully, terminating workers first when being shut down."""
+    task = asyncio.current_task()
+    loop = asyncio.get_running_loop()
+    received: list[int] = []
+
+    def request_shutdown(signal_number: int) -> None:
+        received.append(signal_number)
+        log.warning("Received %s, stopping generators before shutting down", signal.Signals(signal_number).name)
+        if task is not None:
+            task.cancel()
+
+    for signal_number in SHUTDOWN_SIGNALS:
+        with contextlib.suppress(NotImplementedError, RuntimeError):
+            loop.add_signal_handler(signal_number, request_shutdown, signal_number)
+    try:
+        await workflow
+    except asyncio.CancelledError:
+        if not received:
+            raise
+        raise SystemExit(128 + received[0]) from None
+    finally:
+        for signal_number in SHUTDOWN_SIGNALS:
+            with contextlib.suppress(NotImplementedError, RuntimeError):
+                loop.remove_signal_handler(signal_number)
 
 
 def main(
@@ -52,7 +88,8 @@ def main(
         # Disable TQDM progress bar
         os.environ["TQDM_DISABLE"] = "1"
 
-    asyncio.run(run_workflow(cfg, config_path=config, no_rich_ui=not rich_ui, verbose=verbose))
+    workflow = run_workflow(cfg, config_path=config, no_rich_ui=not rich_ui, verbose=verbose)
+    asyncio.run(run_until_signalled(workflow))
 
 
 if __name__ == "__main__":
