@@ -17,6 +17,7 @@ from textual.containers import VerticalScroll
 from textual.events import Print
 from textual.widgets import Footer, Header, RichLog, Static, TabbedContent, TabPane, Tree
 
+from privacypark.core.exceptions import is_expected_failure
 from privacypark.modules.base.progress import TaskProgress
 from privacypark.ui.dispatch import dispatch
 from privacypark.ui.runtime import render_queue, render_resources, render_runtime
@@ -163,7 +164,10 @@ class TextualUI(App):
             except asyncio.CancelledError:
                 log.info("Callback was cancelled")
             except BaseException as exc:  # BaseException to also record a cancelled run
-                log.exception("Callback failed")
+                if is_expected_failure(exc):
+                    log.error("Callback failed: %s", exc)  # noqa: TRY400 - no need to repeat again
+                else:
+                    log.exception("Callback failed")
                 self.callback_error = exc
             finally:
                 self._cleanup_event_loop(loop)

@@ -278,6 +278,12 @@ class SingleRunGenerator:
         except TimeoutError:
             # _wait_for_process was cancelled by the timeout and has already killed the process.
             message = f"The generator process did not finish within {self.timeout}s and was stopped."
+            log.error(  # noqa: TRY400 (no need for the stack)
+                "[%s] Cancelled: %s Raise 'settings.timeout' to give it longer. Worker output so far: %s",
+                self.run_id,
+                message,
+                self.worker_log_path,
+            )
             raise GeneratorProcessError(message, process.returncode or -signal.SIGKILL) from None
 
     async def _load_result(

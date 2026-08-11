@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 from rich.logging import RichHandler
 
 from privacypark import utils
-from privacypark.core.exceptions import BaseExceptionGroup
+from privacypark.core.exceptions import BaseExceptionGroup, is_expected_failure
 from privacypark.core.manifest import check_workflow_manifest
 from privacypark.datatypes import WorkflowConfig
 from privacypark.ui.runtime import RuntimeMonitor
@@ -66,7 +66,10 @@ async def run_modules(cfg: WorkflowConfig, ui: TextualUI | None = None) -> None:
             if _is_cancellation(error):  # Nothing failed, interface closed or run interrupted
                 log.info("Module %s was cancelled", modpath)
                 raise
-            log.exception("Module %s failed", modpath)
+            if is_expected_failure(error):
+                log.error("Module %s failed: %s", modpath, error)  # noqa: TRY400 - stack adds nothing
+            else:
+                log.exception("Module %s failed", modpath)
             if ui:
                 await _update_status(ui, mod.__name__, "failed")
             raise

@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from privacypark.generators.flow import GeneratorProcessError
 from privacypark.modules.base.progress import TaskProgress
 
 from tests.fixtures import workflow_config  # noqa: F401
@@ -62,3 +63,41 @@ async def test_updates_are_logged_when_the_interface_is_closing(workflow_config:
 
     assert not ui.status_updates
     assert "Module test_module is completed" in caplog.text
+
+
+class _OneTaskModule(MockModuleSimple):
+    def __init__(self, name: str, cfg: Any, ui: Any, error: Exception) -> None:
+        super().__init__(name, cfg, ui)
+        self.error = error
+
+    async def run(self) -> list:
+        return await self._collect_futures_with_progress([self._failing_task()], "one_task")
+
+    async def _failing_task(self) -> str:
+        raise self.error
+
+
+async def _failure_records(workflow_config: Any, error: Exception, caplog) -> list[logging.LogRecord]:
+    module = _OneTaskModule("test_module", workflow_config, MockUI(), error)
+    with caplog.at_level(logging.DEBUG), pytest.raises(RuntimeError):
+        await module.run()
+    return [record for record in caplog.records if record.message.startswith("Error in task")]
+
+
+@pytest.mark.asyncio
+async def test_our_own_failures_are_logged_without_a_traceback(workflow_config: Any, caplog) -> None:
+    error = GeneratorProcessError("The generator process did not finish within 3600s and was stopped.", -9)
+
+    records = await _failure_records(workflow_config, error, caplog)
+
+    assert len(records) == 1
+    assert records[0].exc_info is None
+    assert "did not finish within 3600s" in records[0].getMessage()
+
+
+@pytest.mark.asyncio
+async def test_unexpected_failures_keep_their_traceback(workflow_config: Any, caplog) -> None:
+    records = await _failure_records(workflow_config, ValueError("something we did not foresee"), caplog)
+
+    assert len(records) == 1
+    assert records[0].exc_info is not None

@@ -7,7 +7,7 @@ import typing
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable
 
-from privacypark.core.exceptions import ExceptionGroup
+from privacypark.core.exceptions import ExceptionGroup, is_expected_failure
 from privacypark.datatypes import WorkflowConfig
 from privacypark.modules.base.progress import TaskProgress
 
@@ -63,7 +63,10 @@ class AbstractModule(ABC):
                 success_count += 1
                 self.logger.debug("Task %s completed successfully (%d/%d)", task_name, success_count, total)
             except Exception as exc:  # noqa: PERF203
-                self.logger.exception("Error in task %s", task_name)
+                if is_expected_failure(exc):
+                    self.logger.error("Error in task %s: %s", task_name, exc)  # noqa: TRY400 - stack adds nothing
+                else:
+                    self.logger.exception("Error in task %s", task_name)
                 errors.append(exc)
                 failure_count += 1
             finally:
@@ -72,7 +75,7 @@ class AbstractModule(ABC):
                     success=success_count,
                     failure=failure_count,
                     running=total - success_count - failure_count,
-                    total=total
+                    total=total,
                 )
                 await self.update_task(task_name, progress)
 
