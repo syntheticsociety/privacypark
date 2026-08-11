@@ -412,9 +412,10 @@ def _is_constant(column: pd.Series) -> bool:
 def get_bounds_from_preprocessor(encoded_data: pd.DataFrame, preprocessor: ColumnTransformer) -> dict[str, DPartBound]:
     """Return one bound per encoded output column, for providers that declare ``needs_bounds``.
 
-    A numeric column gets ``{"min", "max"}``, while a passthrough category column gets
-    ``{"categories"}``. A fitted converter's known range takes priority over the values present
-    in the sample, because a small sample may not contain every allowed value. Encoded columns
+    A continuously encoded column gets ``{"min", "max"}``; a discretely encoded one gets
+    ``{"categories"}``. A fitted converter takes priority
+    over the values present in the sample, because a small sample may not contain every allowed
+    value. Encoded columns
     must not contain missing values: bounds cannot describe them, so impute or drop missing
     values before fitting a provider that needs bounds.
 
@@ -432,23 +433,19 @@ def get_bounds_from_preprocessor(encoded_data: pd.DataFrame, preprocessor: Colum
         if not output_cols:
             continue
 
-        if isinstance(transformer, MinMaxScaler):
-            ranges = [transformer.feature_range] * len(output_cols)
-        elif isinstance(transformer, KBinsDiscretizer):
-            ranges = [(0, n_bins - 1) for n_bins in transformer.n_bins_]
+        if isinstance(transformer, OrdinalEncoder):
+            column_bounds = [{"categories": list(range(len(categories)))} for categories in transformer.categories_]
         elif isinstance(transformer, OneHotEncoder):
-            ranges = [(0, 1)] * len(output_cols)
-        elif isinstance(transformer, OrdinalEncoder):
-            ranges = [(0, len(categories) - 1) for categories in transformer.categories_]
+            column_bounds = [{"categories": [0, 1]} for _ in output_cols]
+        elif isinstance(transformer, MinMaxScaler):
+            lower, upper = transformer.feature_range
+            column_bounds = [{"min": float(lower), "max": float(upper)} for _ in output_cols]
+        elif isinstance(transformer, KBinsDiscretizer):
+            column_bounds = [{"min": 0.0, "max": float(n_bins - 1)} for n_bins in transformer.n_bins_]
         else:
             continue
 
-        bounds.update(
-            {
-                column: {"min": float(lower), "max": float(upper)}
-                for column, (lower, upper) in zip(output_cols, ranges, strict=True)
-            }
-        )
+        bounds.update(zip(output_cols, column_bounds, strict=True))
 
     return _finalize_bounds(encoded_data, bounds)
 
@@ -478,11 +475,24 @@ def get_domain_from_preprocessor(preprocessor: ColumnTransformer) -> dict[str, i
     return domain
 
 
+def _reject_codes_outside_categories(column: pd.Series, bound: DPartBound) -> None:
+    allowed = set(bound["categories"])
+    invalid = sorted({value for value in pd.unique(column) if value not in allowed})
+    if invalid:
+        msg = (
+            f"Encoded column {column.name!r} contains values {invalid} outside its categories "
+            f"{bound['categories']}; impute or drop missing and unknown values before fitting."
+        )
+        raise ValueError(msg)
+
+
 def _finalize_bounds(encoded_data: pd.DataFrame, bounds: dict[str, DPartBound]) -> dict[str, DPartBound]:
     """Validate numeric ranges and describe every constant column as a single category."""
     for column, bound in bounds.items():
         if "min" in bound:
             bounds[column] = _prepare_dpart_range(encoded_data[column], bound)
+        else:
+            _reject_codes_outside_categories(encoded_data[column], bound)
 
     for column in bounds:
         if _is_constant(encoded_data[column]):
