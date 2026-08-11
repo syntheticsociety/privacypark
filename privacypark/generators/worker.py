@@ -1,15 +1,35 @@
 """Subprocess worker for generator execution."""
+# ruff: noqa: E402 -- the libstdc++ preload has to run before any imports that might load it
 
 from __future__ import annotations
+
+import contextlib
+import ctypes
+import sys
+
+from pathlib import Path
+
+
+def _preload_env_libstdcxx() -> None:
+    """Fix bug with missing libstdc++ in some environements.
+
+    Some environments install packages as PyPI wheels, and older packages sometimes cannot find ``libstdc++.so.6``.
+    """
+    library = Path(sys.prefix, "lib", "libstdc++.so.6")
+    if not library.exists():  # non-Linux, or an env without the conda package
+        return
+    with contextlib.suppress(OSError):
+        ctypes.CDLL(str(library), mode=ctypes.RTLD_GLOBAL)
+
+
+_preload_env_libstdcxx()
 
 import argparse
 import json
 import logging
-import sys
 
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Any
 
 import pandas as pd
