@@ -26,6 +26,16 @@ log = logging.getLogger(__name__)
 _EPSILON = 1e-9
 
 
+def visible_cuda_devices() -> tuple[str, ...] | None:
+    """Return the devices ``CUDA_VISIBLE_DEVICES`` exposes, or None."""
+    configured = os.environ.get("CUDA_VISIBLE_DEVICES")
+    if configured is None:
+        return None
+    devices = tuple(map(str.strip, configured.split(",")))
+    usable = next((index for index, device in enumerate(devices) if device in ("", "-1")), len(devices))
+    return devices[:usable]
+
+
 def _do_nothing(*_args: object, **_kwargs: object) -> None:
     pass
 
@@ -87,13 +97,11 @@ class ResourcePool:
         monitor: RuntimeMonitor | None = None,
     ) -> None:
         gpu_count = max(0, int(num_gpus))
-        configured_devices = os.environ.get("CUDA_VISIBLE_DEVICES")
+        configured_devices = visible_cuda_devices()
         if configured_devices is None:
             self._visible_devices = tuple(str(gpu_id) for gpu_id in range(gpu_count))
         else:
-            devices = tuple(map(str.strip, configured_devices.split(",")))
-            visible_count = next((index for index, device in enumerate(devices) if device in ("", "-1")), len(devices))
-            self._visible_devices = devices[:visible_count]
+            self._visible_devices = configured_devices
         if gpu_count > len(self._visible_devices):
             raise ValueError(
                 f"settings.num_gpus is {gpu_count}, but CUDA_VISIBLE_DEVICES lists only "
