@@ -1,6 +1,7 @@
 import logging
 import sys
 
+from typing import Any
 from unittest.mock import Mock
 
 import pandas as pd
@@ -190,16 +191,21 @@ def test_misspelled_privacy_parameters_fail_before_a_worker_starts(provider: str
         actor_class(provider)("mock_model", **section)
 
 
-def test_rapsoftmax_uses_privacy_parameters(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
-    actor = actor_class("rap")("rapsoftmax", fit_params={"epsilon": 2.0, "delta": 3e-6, "T": 7})
+def _rapsoftmax_actor(mocker: Mock, **fit_params: object) -> tuple[Any, Mock, Mock]:
+    actor = actor_class("rap")("rapsoftmax", fit_params=fit_params)
     model = actor.get_model_instance()
     mocker.patch.object(actor, "build_model", return_value=model)
     model.generator = Mock()
-    answers = Mock()
     query_manager = Mock()
-    query_manager.get_answers.return_value = answers
+    query_manager.workload_idxs = [(0, 1)] * 20
     mocker.patch.object(model, "prepare_model", return_value=(Mock(), query_manager, {"lr": 0.1}))
     budget = mocker.patch("privacypark.vendors.rap.get_per_round_budget_zCDP", return_value=(0.2, 0.3))
+    return actor, query_manager, budget
+
+
+def test_rapsoftmax_uses_privacy_parameters(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
+    actor, query_manager, budget = _rapsoftmax_actor(mocker, epsilon=2.0, delta=3e-6, T=7)
+    answers = query_manager.get_answers.return_value
     algorithm = mocker.patch("privacypark.vendors.rap.IterAlgoRAPSoftmax")
 
     actor.fit_model(sample_dataframe)
