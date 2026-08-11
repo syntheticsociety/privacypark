@@ -66,7 +66,7 @@ class DPartModelProtocol(Protocol):
     "dpart",
     pixi_env="env-dpart",
     nominal_encoder="OrdinalEncoder",
-    continuous_encoder="minmax",
+    continuous_encoder="kbin",
     needs_bounds=True,
 )
 class DPartActor(AbstractActor[DPartModelProtocol]):
