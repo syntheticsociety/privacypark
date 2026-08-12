@@ -8,7 +8,7 @@ import pkgutil
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar
 
-from privacypark.core.exceptions import ModelClassFormatError, ProviderNotFoundError
+from privacypark.core.exceptions import CPUOnlyProviderError, ModelClassFormatError, ProviderNotFoundError
 
 
 if TYPE_CHECKING:
@@ -100,7 +100,13 @@ class GeneratorRegistry:
 
     @classmethod
     def resolve_config(cls, generator: Generator) -> tuple[ProviderConfig, str]:
-        return cls.resolve_provider(generator.model)
+        config, model = cls.resolve_provider(generator.model)
+        if generator.num_gpus is None:
+            return config, model
+        if generator.num_gpus > 0 and config.num_gpus == 0:
+            provider = generator.model.split(":", 1)[0]
+            raise CPUOnlyProviderError(generator.name or generator.model, provider, generator.num_gpus)
+        return replace(config, num_gpus=float(generator.num_gpus)), model
 
     @classmethod
     def iter_pixi_envs(cls, generators: Iterable[Generator], *, has_gpus: bool) -> list[str]:

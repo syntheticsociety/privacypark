@@ -103,6 +103,23 @@ def test_a_module_outside_the_modules_package_is_left_alone() -> None:
     assert cfg.settings.modules == ["contrib.custom"]
 
 
+class TestGeneratorGpuOverride:
+    @staticmethod
+    def _config(**generator) -> object:
+        return structure_workflow_config({"generators": {"g": {"model": "builtin:resample", **generator}}})
+
+    @pytest.mark.parametrize("num_gpus", [0, 0.5, 1, None])
+    def test_a_valid_override_is_accepted(self, num_gpus: float | None) -> None:
+        assert self._config(num_gpus=num_gpus).generators["g"].num_gpus == num_gpus
+
+    def test_unset_keeps_the_provider_reservation(self) -> None:
+        assert self._config().generators["g"].num_gpus is None
+
+    def test_a_negative_override_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match=r"'num_gpus' must be"):
+            self._config(num_gpus=-1)
+
+
 class TestGeneratorNames:
     """A generator's results go to 'rep=N/model={name}/', so its name must be usable as one folder."""
 

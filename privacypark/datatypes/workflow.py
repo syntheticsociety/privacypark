@@ -104,6 +104,8 @@ class Generator:
     model_params: dict[str, Any] = Factory(dict)
     gen_params: dict[str, Any] = Factory(dict)
     fit_params: dict[str, Any] = Factory(dict)
+    # Overrides the provider's GPU  allocation
+    num_gpus: float | None = field(default=None, validator=optional(ge(0)))
     name: str | None = None  # TODO: deprecate this field in the future
 
 

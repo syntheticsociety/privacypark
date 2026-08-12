@@ -152,6 +152,12 @@ generators:
     fit_params:
       epsilon: 1.0
       T: 200
+
+  # num_gpus can also override the provider's default GPU requirements: 0 switches to
+  # a CPU environment, and 1 reserves a whole GPU
+  synthcity-privbayes-cpu:
+    model: synthcity:privbayes
+    num_gpus: 0
 ```
 
 ### Supported Generators

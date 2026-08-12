@@ -93,6 +93,14 @@ def test_operational_settings_do_not_block_a_rerun(tmp_path: Path, key: str, val
     check_workflow_manifest(make_config(tmp_path, **{key: value}))
 
 
+def test_setting_a_gpu_override_refuses_to_reuse_the_other_arms_results(tmp_path: Path) -> None:
+    check_workflow_manifest(make_config(tmp_path))
+
+    generator = {"model": "builtin:resample", "num_gpus": 0}
+    with pytest.raises(CheckpointConfigMismatchError, match=r"generators\.g\.num_gpus: None -> 0\.0"):
+        check_workflow_manifest(make_config(tmp_path, **{"generators.g": generator}))
+
+
 def test_results_without_a_manifest_are_refused(tmp_path: Path) -> None:
     """Checkpoints written before this check existed could come from any configuration."""
     (tmp_path / "out" / "rep=0").mkdir(parents=True)

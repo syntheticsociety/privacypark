@@ -64,6 +64,16 @@ class UnrecordedCheckpointsError(PrivacyParkError, ValueError):
         )
 
 
+class CPUOnlyProviderError(PrivacyParkError, ValueError):
+    """Raised when a generator reserves a GPU from a provider that cannot use one."""
+
+    def __init__(self, generator: str, provider: str, requested: float) -> None:
+        super().__init__(
+            f"Generator '{generator}' sets num_gpus={requested:g}, but provider '{provider}' is CPU-only "
+            f"and cannot use a GPU. Remove 'num_gpus' or set it to 0."
+        )
+
+
 class ProviderNotFoundError(PrivacyParkError):
     """Error when a requested provider is not found."""
 
