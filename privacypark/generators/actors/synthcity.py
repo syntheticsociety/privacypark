@@ -27,6 +27,7 @@ class SynthCityModelProtocol(Protocol):
 @register_provider(
     "synthcity",
     pixi_env="env-synthcity",
+    cpu_pixi_env="env-synthcity-cpu",
     nominal_encoder="passthrough",
     continuous_encoder="minmax",
     num_gpus=lambda model: 0.1 if model in ("pategan", "ctgan", "privbayes", "rtvae", "ddpm") else 1.0,

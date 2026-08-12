@@ -35,7 +35,7 @@ test-cpu = {depends-on = [{task = "pytest", environment = "env-tests"}]}
 test-vendors = {depends-on = [
     {task = "pytest-dir", environment = "env-tests-dpart", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-sdv", args = ["tests/vendors"]},
-    {task = "pytest-dir", environment = "env-tests-synthcity", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-synthcity-cpu", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-ctabgan-cpu", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-privatepgm-cpu", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-tablediffusion-cpu", args = ["tests/vendors"]},
@@ -85,14 +85,16 @@ default = {features = ["portable", "min-reqs", "py314"], solve-group = "default"
 env-tests = {features = ["portable", "tests", "cpu", "min-reqs", "py314"], solve-group = "default"}
 env-dpart = {features = ["portable", "dpart", "min-reqs", "py310"], no-default-feature = true, solve-group = "dpart"}
 env-sdv = {features = ["portable", "sdv", "min-reqs", "py314"], no-default-feature = true, solve-group = "sdv"}
-env-synthcity = {features = ["portable", "synthcity", "min-reqs", "py310"], no-default-feature = true, solve-group = "synthcity"}
+env-synthcity = {features = ["cuda", "synthcity", "synthcity-gpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "synthcity"}
+env-synthcity-cpu = {features = ["portable", "synthcity", "synthcity-cpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "synthcity-cpu"}
 env-ctabgan = {features = ["cuda", "ctabgan", "ctabgan-gpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "ctabgan"}
 env-tabpfn = {features = ["cuda", "gpu", "tabpfn", "min-reqs", "py314"], no-default-feature = true, solve-group = "tabpfn"}
 env-privatepgm = {features = ["cuda", "privatepgm", "privatepgm-gpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "privatepgm"}
 env-tablediffusion = {features = ["cuda", "tablediffusion", "tablediffusion-gpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "tablediffusion"}
 env-tests-dpart = {features = ["portable", "dpart", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "dpart"}
 env-tests-sdv = {features = ["portable", "sdv", "min-reqs", "py314", "tests"], no-default-feature = true, solve-group = "sdv"}
-env-tests-synthcity = {features = ["portable", "synthcity", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "synthcity"}
+env-tests-synthcity = {features = ["cuda", "synthcity", "synthcity-gpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "synthcity"}
+env-tests-synthcity-cpu = {features = ["portable", "synthcity", "synthcity-cpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "synthcity-cpu"}
 env-tests-ctabgan = {features = ["cuda", "ctabgan", "ctabgan-gpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "ctabgan"}
 env-tests-privatepgm = {features = ["cuda", "privatepgm", "privatepgm-gpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "privatepgm"}
 env-tests-tablediffusion = {features = ["cuda", "tablediffusion", "tablediffusion-gpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "tablediffusion"}
@@ -167,6 +169,8 @@ pytorch-gpu = ">=2.1,<3"
 
 [tool.pixi.feature.cpu.dependencies]
 pytorch-cpu = "*"
+[tool.pixi.feature.cpu.target.linux-64.dependencies]
+libblas = { version = "*", build = "*mkl" }
 
 [tool.pixi.feature.tests.dependencies]
 pytest = "*"
@@ -197,6 +201,8 @@ pytorch = {version = "==2.1.0", channel="pytorch"}
 
 [tool.pixi.feature.ctabgan-cpu.dependencies]
 pytorch-cpu = "==2.1.0"
+[tool.pixi.feature.ctabgan-cpu.target.linux-64.dependencies]
+libblas = { version = "*", build = "*mkl" }
 
 [tool.pixi.feature.dpart.dependencies]
 tqdm = ">=4.67.1,<4.68"
@@ -216,7 +222,6 @@ numpy = "1.26.*"
 pandas = "2.3.*"
 scipy = "*"
 scikit-learn = "*"
-pytorch-cpu = "2.1.*"
 networkx = ">=2.8,<3"
 transformers = "4.37.*"
 
@@ -224,6 +229,18 @@ transformers = "4.37.*"
 # Newer releases require a newer PyTorch than Synthcity supports
 opacus = "==1.5.3"
 synthcity = ">=0.2.12, <0.3"
+
+[tool.pixi.feature.synthcity-gpu]
+channels = [{channel = "nvidia", priority = 1}, {channel = "pytorch", priority = -1}]
+[tool.pixi.feature.synthcity-gpu.dependencies]
+cuda-version = "12.1.*"
+pytorch-cuda = {version = "12.1.*", channel="pytorch"}
+pytorch = {version = "==2.1.0", channel="pytorch"}
+
+[tool.pixi.feature.synthcity-cpu.dependencies]
+pytorch-cpu = "2.1.*"
+[tool.pixi.feature.synthcity-cpu.target.linux-64.dependencies]
+libblas = { version = "*", build = "*mkl" }
 
 [tool.pixi.feature.synthcity.tasks]
 synthcity-compile-pykeops = {cmd= ["bash", "scripts/compile_pykeops.sh"]}
@@ -274,6 +291,7 @@ mkl = "2024.0.*"
 platforms = ["linux-64"]
 [tool.pixi.feature.tablediffusion-cpu.dependencies]
 pytorch-cpu = ">=1.13.0,<2.0"
+libblas = { version = "*", build = "*mkl" }  # feature is already linux-64 only
 
 [tool.pixi.feature.mostlyai.dependencies]
 pytorch = ">=2.11,<2.12"

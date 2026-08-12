@@ -51,7 +51,7 @@ jobs:
           - provider: sdv
             environment: env-tests-sdv
           - provider: synthcity
-            environment: env-tests-synthcity
+            environment: env-tests-synthcity-cpu
           - provider: ctabgan
             environment: env-tests-ctabgan-cpu
           - provider: privatepgm
