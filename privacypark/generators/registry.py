@@ -36,7 +36,9 @@ class ProviderConfig:
 
     def env_for(self, *, has_gpus: bool) -> str | None:
         """Return the pixi environment to run this provider in on this machine."""
-        if not has_gpus and self.cpu_pixi_env is not None:
+        if callable(self.num_gpus):
+            raise TypeError("env_for() needs a model-resolved config; resolve_provider() first.")
+        if self.cpu_pixi_env is not None and (not has_gpus or self.num_gpus == 0):
             return self.cpu_pixi_env
         return self.pixi_env
 
