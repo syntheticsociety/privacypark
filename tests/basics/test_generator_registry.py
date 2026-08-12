@@ -9,6 +9,7 @@ import pytest
 import tomllib
 import yaml
 
+from privacypark.core.exceptions import CPUOnlyProviderError
 from privacypark.datatypes.workflow import Generator
 from privacypark.generators.actors.base import AbstractActor
 from privacypark.generators.registry import GeneratorRegistry, register_provider
@@ -156,6 +157,37 @@ def test_iter_pixi_envs_follows_the_available_hardware() -> None:
 
     assert GeneratorRegistry.iter_pixi_envs(generators, has_gpus=True) == ["env-sdv", "env-tabpfn"]
     assert GeneratorRegistry.iter_pixi_envs(generators, has_gpus=False) == ["env-sdv", "env-tabpfn-cpu"]
+
+
+class TestGeneratorGpuOverride:
+    def test_a_zero_override_selects_the_cpu_environment(self) -> None:
+        config, _ = GeneratorRegistry.resolve_config(Generator(model="synthcity:ctgan", num_gpus=0))
+
+        assert config.num_gpus == 0
+        assert config.env_for(has_gpus=True) == "env-synthcity-cpu"
+
+    def test_a_full_gpu_override_replaces_a_fractional_reservation(self) -> None:
+        config, _ = GeneratorRegistry.resolve_config(Generator(model="synthcity:ctgan", num_gpus=1))
+
+        assert config.num_gpus == 1.0
+        assert config.env_for(has_gpus=True) == "env-synthcity"
+
+    def test_no_override_keeps_the_registered_reservation(self) -> None:
+        config, _ = GeneratorRegistry.resolve_config(Generator(model="synthcity:ctgan"))
+
+        assert config.num_gpus == 0.1
+
+    def test_an_override_on_a_cpu_only_provider_is_refused(self) -> None:
+        with pytest.raises(CPUOnlyProviderError, match=r"'bench' sets num_gpus=1.*'dpart' is CPU-only"):
+            GeneratorRegistry.resolve_config(Generator(model="dpart:privbayes", name="bench", num_gpus=1))
+
+    def test_both_arms_of_one_model_validate_both_environments(self) -> None:
+        generators = [
+            Generator(model="synthcity:ctgan", name="ctgan-gpu", num_gpus=1),
+            Generator(model="synthcity:ctgan", name="ctgan-cpu", num_gpus=0),
+        ]
+
+        assert GeneratorRegistry.iter_pixi_envs(generators, has_gpus=True) == ["env-synthcity", "env-synthcity-cpu"]
 
 
 def test_vendor_tasks_follow_registry_environments() -> None:
