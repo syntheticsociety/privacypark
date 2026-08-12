@@ -87,7 +87,7 @@ env-dpart = {features = ["portable", "dpart", "min-reqs", "py310"], no-default-f
 env-sdv = {features = ["portable", "sdv", "min-reqs", "py314"], no-default-feature = true, solve-group = "sdv"}
 env-synthcity = {features = ["cuda", "synthcity", "torch21-gpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "synthcity"}
 env-synthcity-cpu = {features = ["portable", "synthcity", "torch21-cpu", "mkl", "min-reqs", "py310"], no-default-feature = true, solve-group = "synthcity-cpu"}
-env-ctabgan = {features = ["cuda", "ctabgan", "torch21-gpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "ctabgan"}
+env-ctabgan = {features = ["cuda", "ctabgan", "torch-gpu", "min-reqs", "py312"], no-default-feature = true, solve-group = "ctabgan"}
 env-tabpfn = {features = ["cuda", "torch-gpu", "tabpfn", "min-reqs", "py314"], no-default-feature = true, solve-group = "tabpfn"}
 env-privatepgm = {features = ["cuda", "privatepgm", "jax-gpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "privatepgm"}
 env-tablediffusion = {features = ["cuda", "tablediffusion", "tablediffusion-gpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "tablediffusion"}
@@ -95,16 +95,16 @@ env-tests-dpart = {features = ["portable", "dpart", "min-reqs", "py310", "tests"
 env-tests-sdv = {features = ["portable", "sdv", "min-reqs", "py314", "tests"], no-default-feature = true, solve-group = "sdv"}
 env-tests-synthcity = {features = ["cuda", "synthcity", "torch21-gpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "synthcity"}
 env-tests-synthcity-cpu = {features = ["portable", "synthcity", "torch21-cpu", "mkl", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "synthcity-cpu"}
-env-tests-ctabgan = {features = ["cuda", "ctabgan", "torch21-gpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "ctabgan"}
+env-tests-ctabgan = {features = ["cuda", "ctabgan", "torch-gpu", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "ctabgan"}
 env-tests-privatepgm = {features = ["cuda", "privatepgm", "jax-gpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "privatepgm"}
 env-tests-tablediffusion = {features = ["cuda", "tablediffusion", "tablediffusion-gpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "tablediffusion"}
 env-tests-tabpfn = {features = ["cuda", "torch-gpu", "tabpfn", "min-reqs", "py314", "tests"], no-default-feature = true, solve-group = "tabpfn"}
 # CUDA-free versions of the four GPU environments
-env-ctabgan-cpu = {features = ["portable", "ctabgan", "torch21-cpu", "mkl", "min-reqs", "py310"], no-default-feature = true, solve-group = "ctabgan-cpu"}
+env-ctabgan-cpu = {features = ["portable", "ctabgan", "torch-cpu", "mkl", "min-reqs", "py312"], no-default-feature = true, solve-group = "ctabgan-cpu"}
 env-tabpfn-cpu = {features = ["portable", "torch-cpu", "mkl", "tabpfn", "min-reqs", "py314"], no-default-feature = true, solve-group = "tabpfn-cpu"}
 env-privatepgm-cpu = {features = ["portable", "privatepgm", "jax-cpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "privatepgm-cpu"}
 env-tablediffusion-cpu = {features = ["portable", "tablediffusion", "tablediffusion-cpu", "mkl", "min-reqs", "py310"], no-default-feature = true, solve-group = "tablediffusion-cpu"}
-env-tests-ctabgan-cpu = {features = ["portable", "ctabgan", "torch21-cpu", "mkl", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "ctabgan-cpu"}
+env-tests-ctabgan-cpu = {features = ["portable", "ctabgan", "torch-cpu", "mkl", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "ctabgan-cpu"}
 env-tests-tabpfn-cpu = {features = ["portable", "torch-cpu", "mkl", "tabpfn", "min-reqs", "py314", "tests"], no-default-feature = true, solve-group = "tabpfn-cpu"}
 env-tests-privatepgm-cpu = {features = ["portable", "privatepgm", "jax-cpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "privatepgm-cpu"}
 env-tests-tablediffusion-cpu = {features = ["portable", "tablediffusion", "tablediffusion-cpu", "mkl", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "tablediffusion-cpu"}
