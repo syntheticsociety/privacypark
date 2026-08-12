@@ -100,6 +100,7 @@ def test_privatepgm_config() -> None:
         ("begreat", "env-begreat", "env-begreat-cpu"),
         ("realtabformer", "env-realtabformer", "env-realtabformer-cpu"),
         ("synthyverse", "env-synthyverse", "env-synthyverse-cpu"),
+        ("synthcity", "env-synthcity", "env-synthcity-cpu"),
     ],
 )
 def test_cuda_providers_declare_a_cpu_environment(provider: str, gpu_env: str, cpu_env: str) -> None:
@@ -110,7 +111,7 @@ def test_cuda_providers_declare_a_cpu_environment(provider: str, gpu_env: str, c
 
 @pytest.mark.parametrize(
     "provider",
-    ["builtin", "dpart", "dpmm", "sdv", "synthcity"],
+    ["builtin", "dpart", "dpmm", "sdv"],
 )
 def test_providers_without_a_cpu_variant_keep_one_environment(provider: str) -> None:
     config = GeneratorRegistry.provider_config(provider)
