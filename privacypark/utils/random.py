@@ -20,10 +20,13 @@ STRICT_DETERMINISM: bool = False  # When True, seed_random also enables determin
 def seed_random(seed: int | None, *, strict: bool = False) -> None:
     """Seed all random number generators.
 
-    With ``strict=True``, additionally configure torch for deterministic GPU execution (deterministic cuDNN kernels,
-    no benchmark autotuning, and ``torch.use_deterministic_algorithms``). This trades speed for reproducibility and
-    requires ``CUBLAS_WORKSPACE_CONFIG`` to be set before CUDA initialises (see flow.py). Some nondeterminism remains
-    possible, e.g. from code without deterministic kernels.
+    Deterministic cuDNN kernels are enabled by default: without them, the same seed might not give the same results
+    across runs, because of cuDNN convolution algorithms.
+
+    With ``strict=True``, additionally enable ``torch.use_deterministic_algorithms``, which covers non-cuDNN
+    kernels too. This trades speed for reproducibility and requires ``CUBLAS_WORKSPACE_CONFIG`` to be set before
+    CUDA initialises (see flow.py). Some nondeterminism remains possible, e.g. from code without deterministic
+    kernels.
     """
     if seed is None:
         return
@@ -43,9 +46,9 @@ def seed_random(seed: int | None, *, strict: bool = False) -> None:
         import torch
 
         torch.manual_seed(seed)
+        torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.benchmark = False
         if strict:
-            torch.backends.cudnn.deterministic = True
-            torch.backends.cudnn.benchmark = False
             torch.use_deterministic_algorithms(True, warn_only=True)
     except ImportError:
         pass
