@@ -9,6 +9,7 @@ import logging
 import os
 import shlex
 import signal
+import time
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -29,6 +30,7 @@ from privacypark.generators.preprocessing import (
     inverse_transform_data,
     transform_data,
 )
+from privacypark.generators.profiling import WORKER_TIMINGS_NAME, RunProfile, WorkerTimings
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.generators.worker import WORKER_LOG_PREFIX, WorkerParams
 from privacypark.modules.base.module import AbstractModule
@@ -322,6 +324,28 @@ class SingleRunGenerator:
             record.msg = f"[{self.generator_config.name}] {record.msg}"
             log.handle(record)
 
+    def _write_profile(
+        self,
+        profile: RunProfile,
+        scratch_dir: Path,
+        spawned_at: float | None,
+        status: str,
+        *,
+        return_code: int | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Save the timings of a generation run, after a successful or failed run."""
+        profile.status = status
+        profile.return_code = return_code
+        profile.error = error
+        if spawned_at is not None:
+            # Approximate timings since a killed worker cannot report how long it ran
+            profile.phases.setdefault("process", round(time.time() - spawned_at, 3))
+        worker_timings = WorkerTimings.read(scratch_dir / WORKER_TIMINGS_NAME)
+        if worker_timings is not None:
+            profile.merge_worker(worker_timings, spawned_at=spawned_at)
+        profile.write(self.output_path / f"{self.sample_df_path.stem}.profile.json")
+
     async def run_generator_process(
         self,
         data: pd.DataFrame,
@@ -341,6 +365,18 @@ class SingleRunGenerator:
             run_id = self.run_id
             gpu_count = float(self.provider_config.num_gpus)
             cpu_count = float(self.provider_config.num_cpus)
+            profile = RunProfile(
+                run_id=run_id,
+                generator=name or self.generator_config.model,
+                model=self.generator_config.model,
+                repetition=self.rep,
+                sample=self.sample_df_path.stem,
+                seed=seed,
+                pixi_env=self.provider_config.env_for(has_gpus=self.resource_pool.has_gpus),
+                num_gpus=gpu_count,
+                num_cpus=cpu_count,
+            )
+            spawned_at: float | None = None
             self.resource_pool.monitor.register_process(
                 run_id=run_id,
                 generator_name=name or self.generator_config.model,
@@ -349,23 +385,32 @@ class SingleRunGenerator:
             )
             log.debug("[%s] Waiting for resources (gpus=%g, cpus=%g)", name, gpu_count, cpu_count)
             try:
+                queued = time.perf_counter()
                 async with self.resource_pool.acquire(
                     num_gpus=gpu_count,
                     num_cpus=cpu_count,
                     run_id=run_id,
                 ) as gpu_id:
+                    profile.phases["queue_wait"] = round(time.perf_counter() - queued, 3)
                     if gpu_id is not None:
                         env["CUDA_VISIBLE_DEVICES"] = self.resource_pool.cuda_visible_device(gpu_id)
                     elif self.resource_pool.has_gpus:
                         # Reserved no GPU on a machine that has them
                         env["CUDA_VISIBLE_DEVICES"] = ""
+                    profile.gpu_id = gpu_id
+                    profile.cuda_visible_devices = env.get("CUDA_VISIBLE_DEVICES")
+                    profile.threads = int(threads) if (threads := env.get("OMP_NUM_THREADS")) else None
+                    spawned_at = time.time()
                     process = await self._start_process(command, env, gpu_id, cwd=scratch_dir)
+                    profile.process_id = process.pid
                     return_code, stdout, stderr = await self._run_until_timeout(process)
+                    profile.phases["process"] = round(time.time() - spawned_at, 3)
                     log.debug("[%s] Process finished (id=%s, return code=%s)", name, process.pid, return_code)
 
                 result = await self._load_result(output_path, return_code, stdout, stderr)
             except asyncio.CancelledError:
                 self.resource_pool.monitor.mark_process_failed(run_id=run_id, error="cancelled")
+                self._write_profile(profile, scratch_dir, spawned_at, "cancelled", error="cancelled")
                 raise
             except GeneratorProcessError as exc:
                 self.resource_pool.monitor.mark_process_failed(
@@ -373,12 +418,17 @@ class SingleRunGenerator:
                     error=str(exc),
                     return_code=exc.return_code,
                 )
+                self._write_profile(
+                    profile, scratch_dir, spawned_at, "failed", return_code=exc.return_code, error=str(exc)[:500]
+                )
                 raise
             except Exception as exc:
                 self.resource_pool.monitor.mark_process_failed(run_id=run_id, error=str(exc))
+                self._write_profile(profile, scratch_dir, spawned_at, "failed", error=str(exc)[:500])
                 raise
 
             self.resource_pool.monitor.mark_process_finished(run_id=run_id, return_code=return_code)
+            self._write_profile(profile, scratch_dir, spawned_at, "succeeded", return_code=return_code)
             return result
 
     @checkpoint(relative_path="{self.sample_df_path.stem}.encoded.parquet")

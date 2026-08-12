@@ -39,6 +39,10 @@ def test_worker_loads_configuration_from_file(tmp_path: Path, monkeypatch, mocke
         def __init__(self, model_name, **kwargs) -> None:
             calls["init"] = (model_name, kwargs)
 
+        def _load_models(self):
+            calls["load_models"] = True
+            return {}
+
         def set_bounds(self, bounds) -> None:
             calls["bounds"] = bounds
 
@@ -75,10 +79,14 @@ def test_worker_loads_configuration_from_file(tmp_path: Path, monkeypatch, mocke
         },
     )
     assert calls["bounds"] == params["bounds"]
+    assert calls["load_models"], "the worker must trigger the model imports so they are timed apart from the fit"
     generated_data, generate_kwargs = calls["generate"]
     pd.testing.assert_frame_equal(generated_data, source)
     assert generate_kwargs == {"count": 2, "_random_seed": 42}
     to_parquet.assert_called_once_with(params["output"], index=False)
+    timings = json.loads((tmp_path / "timings.json").read_text())
+    assert timings["phases"]["import"] >= 0
+    assert timings["max_rss_mb"] > 0
 
 
 def test_importing_worker_does_not_import_orchestration() -> None:

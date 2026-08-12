@@ -14,6 +14,7 @@ import pandas as pd
 from privacypark import utils
 from privacypark.core.exceptions import ModelNotFoundError, UnknownParameterError
 from privacypark.generators.columns import ensure_numpy_dtypes
+from privacypark.generators.profiling import phase
 from privacypark.utils import deterministic
 from privacypark.utils.random import seeded_default_rng
 
@@ -100,6 +101,7 @@ class AbstractActor(Generic[ModelT]):
         self._model_params = bind_params(self.build_model, model_params, "model_params")
         self._fit_params = bind_params(self.fit, fit_params, "fit_params")
         self._gen_params = bind_params(self.generate, gen_params, "gen_params")
+        self.phase_timings: dict[str, float] = {}
 
     def _log(self, level, *args, **kwargs) -> None:
         logger = logging.getLogger(__name__)
@@ -203,5 +205,7 @@ class AbstractActor(Generic[ModelT]):
             count = data.shape[0]
 
         with seeded_default_rng(self.seed, label=self._model_name):
-            model = self.fit_model(data)
-            return self.generate_data(model, count)
+            with phase(self.phase_timings, "fit"):
+                model = self.fit_model(data)
+            with phase(self.phase_timings, "generate"):
+                return self.generate_data(model, count)
