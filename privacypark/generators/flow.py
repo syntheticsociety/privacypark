@@ -356,6 +356,9 @@ class SingleRunGenerator:
                 ) as gpu_id:
                     if gpu_id is not None:
                         env["CUDA_VISIBLE_DEVICES"] = self.resource_pool.cuda_visible_device(gpu_id)
+                    elif self.resource_pool.has_gpus:
+                        # Reserved no GPU on a machine that has them
+                        env["CUDA_VISIBLE_DEVICES"] = ""
                     process = await self._start_process(command, env, gpu_id, cwd=scratch_dir)
                     return_code, stdout, stderr = await self._run_until_timeout(process)
                     log.debug("[%s] Process finished (id=%s, return code=%s)", name, process.pid, return_code)

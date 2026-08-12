@@ -104,7 +104,7 @@ def test_privatepgm_config() -> None:
     ],
 )
 def test_cuda_providers_declare_a_cpu_environment(provider: str, gpu_env: str, cpu_env: str) -> None:
-    config = GeneratorRegistry.provider_config(provider)
+    config, _ = GeneratorRegistry.resolve_provider(f"{provider}:any-model")
     assert config.env_for(has_gpus=True) == gpu_env
     assert config.env_for(has_gpus=False) == cpu_env
 
@@ -114,9 +114,41 @@ def test_cuda_providers_declare_a_cpu_environment(provider: str, gpu_env: str, c
     ["builtin", "dpart", "dpmm", "sdv"],
 )
 def test_providers_without_a_cpu_variant_keep_one_environment(provider: str) -> None:
-    config = GeneratorRegistry.provider_config(provider)
+    config, _ = GeneratorRegistry.resolve_provider(f"{provider}:any-model")
     assert config.cpu_pixi_env is None
     assert config.env_for(has_gpus=False) == config.pixi_env
+
+
+def _config(**metadata) -> object:
+    from privacypark.generators.registry import ProviderConfig
+
+    return ProviderConfig(actor=AbstractActor, **metadata)
+
+
+@pytest.mark.parametrize("has_gpus", [True, False])
+def test_zero_gpu_reservation_selects_the_cpu_environment(has_gpus: bool) -> None:
+    config = _config(pixi_env="env-x", cpu_pixi_env="env-x-cpu", num_gpus=0.0)
+
+    assert config.env_for(has_gpus=has_gpus) == "env-x-cpu"
+
+
+def test_a_fractional_reservation_still_means_the_gpu_environment() -> None:
+    config = _config(pixi_env="env-x", cpu_pixi_env="env-x-cpu", num_gpus=0.01)
+
+    assert config.env_for(has_gpus=True) == "env-x"
+
+
+def test_zero_reservation_without_a_cpu_environment_keeps_the_only_one() -> None:
+    config = _config(pixi_env="env-x", num_gpus=0.0)
+
+    assert config.env_for(has_gpus=True) == "env-x"
+
+
+def test_env_for_rejects_an_unresolved_config() -> None:
+    config = _config(pixi_env="env-x", cpu_pixi_env="env-x-cpu", num_gpus=lambda model: 0.0)
+
+    with pytest.raises(TypeError, match="model-resolved"):
+        config.env_for(has_gpus=True)
 
 
 def test_iter_pixi_envs_follows_the_available_hardware() -> None:
@@ -131,7 +163,7 @@ def test_vendor_tasks_follow_registry_environments() -> None:
     pixi = config["tool"]["pixi"]
     cpu = {item["environment"] for item in pixi["tasks"]["test-vendors"]["depends-on"]}
     gpu = {item["environment"] for item in pixi["target"]["linux-64-cuda"]["tasks"]["test-vendors"]["depends-on"]}
-    configs = [GeneratorRegistry.provider_config(provider) for provider in PROVIDERS]
+    configs = [GeneratorRegistry.resolve_provider(f"{provider}:any-model")[0] for provider in PROVIDERS]
     assert cpu == {
         entry.env_for(has_gpus=False).replace("env-", "env-tests-", 1) for entry in configs if entry.pixi_env
     }
@@ -144,7 +176,7 @@ def test_ci_vendor_matrix_follows_registry_environments() -> None:
     expected = {
         config.env_for(has_gpus=False).replace("env-", "env-tests-", 1)
         for provider in PROVIDERS
-        if (config := GeneratorRegistry.provider_config(provider)).pixi_env
+        if (config := GeneratorRegistry.resolve_provider(f"{provider}:any-model")[0]).pixi_env
     }
     assert listed == expected
 
