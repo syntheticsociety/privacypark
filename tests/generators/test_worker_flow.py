@@ -95,6 +95,38 @@ async def test_generator_process_succeeds(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_successful_run_writes_its_timing_profile(tmp_path: Path) -> None:
+    runner = _runner(tmp_path)
+
+    await runner.run_generator_process(pd.DataFrame({"x": [1, 2]}))
+
+    profile = json.loads((tmp_path / "out" / "sample.profile.json").read_text())
+    assert profile["status"] == "succeeded"
+    assert profile["return_code"] == 0
+    assert profile["generator"] == "head"
+    assert profile["model"] == "builtin:head"
+    assert profile["max_rss_mb"] > 0
+    for name in ("queue_wait", "startup", "import", "fit", "generate", "process"):
+        assert profile["phases"][name] >= 0, name
+    assert profile["phases"]["process"] > profile["phases"]["fit"] + profile["phases"]["generate"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_run_still_writes_its_timing_profile(tmp_path: Path) -> None:
+    runner = _runner(tmp_path, generator=Generator(model="builtin:missing", name="missing"))
+
+    with pytest.raises(GeneratorProcessError):
+        await runner.run_generator_process(pd.DataFrame({"x": [1]}))
+
+    profile = json.loads((tmp_path / "out" / "sample.profile.json").read_text())
+    assert profile["status"] == "failed"
+    assert profile["return_code"] != 0
+    assert profile["error"]
+    assert profile["phases"]["process"] > 0
+    assert profile["phases"]["fit"] >= 0  # the phase that raised still reports how long it ran
+
+
+@pytest.mark.asyncio
 async def test_generator_process_reports_failure(tmp_path: Path) -> None:
     monitor = RuntimeMonitor()
     runner = _runner(

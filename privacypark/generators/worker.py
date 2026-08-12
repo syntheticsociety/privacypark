@@ -22,6 +22,7 @@ import pandas as pd
 
 from privacypark import utils
 from privacypark.generators.columns import ensure_numpy_dtypes, ensure_parquet_dtypes
+from privacypark.generators.profiling import WORKER_TIMINGS_NAME, WorkerTimings, max_rss_mb, phase
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.utils.random import seed_random
 
@@ -86,6 +87,17 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     params = WorkerParams.from_json(args.params_file.read_text(encoding="utf-8"))
 
+    timings = WorkerTimings()
+    timings_path = Path(params.output).with_name(WORKER_TIMINGS_NAME)
+    timings.write(timings_path)  # the start time must survive a later SIGKILL (timeout, OOM)
+    try:
+        _generate(params, timings, timings_path)
+    finally:
+        timings.max_rss_mb = max_rss_mb()
+        timings.write(timings_path)
+
+
+def _generate(params: WorkerParams, timings: WorkerTimings, timings_path: Path) -> None:
     provider_config, model_name = GeneratorRegistry.resolve_provider(params.model)
     actor_class = provider_config.actor
 
@@ -103,6 +115,11 @@ def main(argv: Sequence[str] | None = None) -> None:
         gen_params=params.gen_params,
         seed=params.seed,
     )
+    actor.phase_timings = timings.phases  # fit_and_generate records its fit/generate phases here
+
+    with phase(timings.phases, "import"):
+        actor._load_models()  # noqa: SLF001 -- warmup the actor to measure fit/generate phases accurately
+    timings.write(timings_path)
 
     if params.bounds is not None:
         actor.set_bounds(params.bounds)  # type: ignore[attr-defined]
