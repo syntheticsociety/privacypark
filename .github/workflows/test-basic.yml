@@ -38,6 +38,7 @@ jobs:
     name: Run ${{ matrix.provider }} Tests
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.timeout || 30 }}
+    environment: CI
     permissions:
       contents: read
       actions: write
@@ -105,4 +106,6 @@ jobs:
           key: huggingface-models-${{ matrix.environment }}
 
       - name: Run ${{ matrix.provider }} tests
+        env:
+          TABPFN_TOKEN: ${{ secrets.TABPFN_TOKEN }}
         run: pixi run -e ${{ matrix.environment }} pytest-dir tests/vendors
