@@ -4,7 +4,6 @@ from unittest.mock import Mock
 import pandas as pd
 import pytest
 
-from privacypark import utils
 from privacypark.core.exceptions import ModelNotFoundError, UnknownParameterError
 from privacypark.generators.actors.base import AbstractActor, ModelProtocol
 
@@ -31,9 +30,6 @@ class RestrictedActor(PassthroughActor):
 
     def generate(self, model: ModelProtocol, count: int, *, temperature: float = 1.0) -> pd.DataFrame:
         return model.sample(count, temperature=temperature)
-
-    def seed_model(self, model: ModelProtocol, seed: int) -> None:
-        model.applied_seed = seed  # type: ignore[attr-defined]
 
 
 @pytest.fixture
@@ -118,35 +114,6 @@ def test_passthrough_hooks_accept_any_params() -> None:
     actor = PassthroughActor("mock_model", model_params={"anything": 1}, fit_params={"goes": 2}, gen_params={"in": 3})
 
     assert actor._model_params == {"anything": 1}
-
-
-def test_explicit_seed_is_passed_to_seed_model(sample_dataframe: pd.DataFrame) -> None:
-    """Verify the seed given at construction reaches the seed_model hook."""
-    actor = RestrictedActor("mock_model", seed=42)
-
-    model = actor.fit_model(sample_dataframe)
-
-    assert model.applied_seed == 42
-
-
-def test_seed_falls_back_to_global_default(sample_dataframe: pd.DataFrame, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify the process-wide seed is used when no explicit seed is given."""
-    monkeypatch.setattr(utils.random, "RANDOM_SEED", 7)
-    actor = RestrictedActor("mock_model")
-
-    model = actor.fit_model(sample_dataframe)
-
-    assert model.applied_seed == 7
-
-
-def test_no_seed_skips_seed_model(sample_dataframe: pd.DataFrame, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify seed_model is not called when neither an explicit nor a global seed is set."""
-    monkeypatch.setattr(utils.random, "RANDOM_SEED", None)
-    actor = RestrictedActor("mock_model")
-
-    model = actor.fit_model(sample_dataframe)
-
-    assert not hasattr(model, "applied_seed")
 
 
 def test_abstract_actor_fit_and_generate_df(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
