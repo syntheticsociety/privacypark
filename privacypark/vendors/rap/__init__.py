@@ -79,7 +79,7 @@ class RAPModel(RAPBase):
 class RAPSoftmaxModel(RAPBase):
     max_iters = 1000   # One thousand iteration for RAP-softmax (DP)
 
-    def fit(self, df, epsilon, delta=1e-6, T=2000, domain=None, device="cuda"):
+    def fit(self, df, epsilon, delta=1e-6, T=None, domain=None, device="cuda"):
         if isinstance(domain, str):
             import json
 
@@ -93,11 +93,14 @@ class RAPSoftmaxModel(RAPBase):
         # more rounds than can run spreads epsilon over unused composition steps, leaving the
         # released data needlessly noisy.
         max_rounds = math.ceil(len(qm.workload_idxs) / self.samples_per_round)
-        if T > max_rounds:
+        if T is None:
+            T = max_rounds
+        elif T > max_rounds:
             warnings.warn(
                 f"T={T} exceeds the {max_rounds} rounds available for "
-                f"{len(qm.workload_idxs)} workloads. Consider using T={max_rounds}."
+                f"{len(qm.workload_idxs)} workloads. Using T={max_rounds} instead."
             )
+            T = max_rounds
 
         eps0, rho = get_per_round_budget_zCDP(
             epsilon, delta, T * self.samples_per_round, alpha=self.alpha
