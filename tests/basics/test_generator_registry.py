@@ -80,11 +80,11 @@ def test_synthcity_config() -> None:
 
 
 def test_privatepgm_config() -> None:
-    """PrivatePGM provider has both pixi env and env_vars."""
+    """PrivatePGM's XLA compile-speedup flags live in cpu_env_vars, so GPU runs do not get them."""
     config = GeneratorRegistry.provider_config("privatepgm")
     assert config.pixi_env == "env-privatepgm"
-    # JAX must fall back to CPU rather than fail when no GPU is visible
-    assert config.env_vars["JAX_PLATFORMS"] == "cuda,cpu"
+    assert "--xla_backend_optimization_level=0" in config.cpu_env_vars["XLA_FLAGS"]
+    assert config.cpu_env_vars["JAX_COMPILATION_CACHE_DIR"].startswith("{scratch}")
     assert config.num_gpus == 0.1
 
 
