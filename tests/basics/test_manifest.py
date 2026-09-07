@@ -69,12 +69,11 @@ def test_added_generator_is_refused(tmp_path: Path) -> None:
         check_workflow_manifest(make_config(tmp_path, **{"generators.h": {"model": "builtin:head"}}))
 
 
-def test_changed_repetition_count_is_refused(tmp_path: Path) -> None:
+def test_changed_repetition_count_does_not_block_rerun(tmp_path: Path) -> None:
     check_workflow_manifest(make_config(tmp_path))
 
     module = {"output_path": str(tmp_path / "out"), "reps": 3}
-    with pytest.raises(CheckpointConfigMismatchError, match=r"modules\.generation\.reps: 1 -> 3"):
-        check_workflow_manifest(make_config(tmp_path, **{"modules.generation": module}))
+    check_workflow_manifest(make_config(tmp_path, **{"modules.generation": module}))
 
 
 @pytest.mark.parametrize(
@@ -93,12 +92,27 @@ def test_operational_settings_do_not_block_a_rerun(tmp_path: Path, key: str, val
     check_workflow_manifest(make_config(tmp_path, **{key: value}))
 
 
-def test_setting_a_gpu_override_refuses_to_reuse_the_other_arms_results(tmp_path: Path) -> None:
+def test_moving_generator_to_cpu_refuses_to_reuse_gpu_results(tmp_path: Path) -> None:
+    """CPU and GPU runs use different pixi environments and give different numbers."""
+    check_workflow_manifest(make_config(tmp_path, **{"generators.g": {"model": "rap:rap"}}))
+
+    generator = {"model": "rap:rap", "num_gpus": 0}
+    with pytest.raises(CheckpointConfigMismatchError, match=r"generators\.g\.cpu_only: False -> True"):
+        check_workflow_manifest(make_config(tmp_path, **{"generators.g": generator}))
+
+
+def test_changed_gpu_share_does_not_block_rerun(tmp_path: Path) -> None:
+    check_workflow_manifest(make_config(tmp_path, **{"generators.g": {"model": "rap:rap", "num_gpus": 1.0}}))
+
+    generator = {"model": "rap:rap", "num_gpus": 0.25}
+    check_workflow_manifest(make_config(tmp_path, **{"generators.g": generator}))
+
+
+def test_changed_generator_timeout_does_not_block_rerun(tmp_path: Path) -> None:
     check_workflow_manifest(make_config(tmp_path))
 
-    generator = {"model": "builtin:resample", "num_gpus": 0}
-    with pytest.raises(CheckpointConfigMismatchError, match=r"generators\.g\.num_gpus: None -> 0\.0"):
-        check_workflow_manifest(make_config(tmp_path, **{"generators.g": generator}))
+    generator = {"model": "builtin:resample", "timeout": 60}
+    check_workflow_manifest(make_config(tmp_path, **{"generators.g": generator}))
 
 
 def test_results_without_a_manifest_are_refused(tmp_path: Path) -> None:

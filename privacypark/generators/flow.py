@@ -566,7 +566,7 @@ class GeneratorFlow(AbstractModule):
                 synth_count=self.synth_count,
                 output_path=rep_folder / f"model={generator_config.name}",
                 resource_pool=self.resource_pool,
-                timeout=self.timeout,
+                timeout=generator_config.timeout if generator_config.timeout is not None else self.timeout,
                 shared_scratch=shared_scratch,
             )
             for rep, rep_folder, sample_df_path, domain_path in samples

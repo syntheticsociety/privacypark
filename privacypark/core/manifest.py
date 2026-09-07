@@ -13,12 +13,15 @@ from typing import Any
 from privacypark.core.exceptions import CheckpointConfigMismatchError, UnrecordedCheckpointsError
 from privacypark.datatypes import WorkflowConfig
 from privacypark.datatypes.converters import converter
+from privacypark.generators.registry import GeneratorRegistry
 
 
 log = logging.getLogger(__name__)
 
 MANIFEST_NAME = "workflow.manifest.json"
 _IGNORED_SETTINGS = frozenset({"num_cpus", "num_gpus", "log_dir", "modules", "timeout"})
+_IGNORED_GENERATOR_FIELDS = frozenset({"num_gpus", "timeout"})
+_IGNORED_MODULE_FIELDS = frozenset({"reps"})
 
 
 def _domain_digest(path: Path) -> str | None:
@@ -39,6 +42,15 @@ def fingerprint(cfg: WorkflowConfig) -> dict[str, Any]:
     """Return a small representation of the configuration and inputs that affect checkpoints."""
     config = converter.unstructure(cfg)
     config["settings"] = {key: value for key, value in config["settings"].items() if key not in _IGNORED_SETTINGS}
+    for name, generator in config["generators"].items():
+        for ignored in _IGNORED_GENERATOR_FIELDS:
+            generator.pop(ignored, None)
+        # Running on CPU instead of GPU can change the pixi environment and with it the generated results
+        generator["cpu_only"] = GeneratorRegistry.resolve_config(cfg.generators[name])[0].num_gpus == 0
+    config["modules"] = {
+        name: module if module is None else {k: v for k, v in module.items() if k not in _IGNORED_MODULE_FIELDS}
+        for name, module in config["modules"].items()
+    }
     config["dataset_contents"] = {
         "domain_digests": {str(path): _domain_digest(path) for path in cfg.dataset.domain},
         "dataset_sizes": {str(path): _dataset_size(path) for path in cfg.dataset.filename},
