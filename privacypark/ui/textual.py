@@ -5,6 +5,7 @@ import contextlib
 import logging
 import os
 import re
+import signal
 import sys
 import threading
 
@@ -140,6 +141,7 @@ class TextualUI(App):
 
     TITLE = "🦕 PrivacyPark 🦖"
     JOIN_TIMEOUT = 15.0
+    HEARTBEAT_SECONDS = 60.0
     UPDATE_TIMEOUT = 5.0
     MAX_ACTIVITY_LINES = 2_000
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -213,6 +215,17 @@ class TextualUI(App):
         self.callback_thread = threading.Thread(target=run_callback)
         self.callback_thread.start()
 
+    def _kill_worker_process_groups(self) -> None:
+        """Kill every worker process group still alive, so that a forced exit does leave orphan workers behind."""
+        if self.monitor is None:
+            return
+        for record in self.monitor.snapshot().processes:
+            if record.process_id is None or record.finished_at is not None:
+                continue
+            log.warning("Killing worker process group %d (%s)", record.process_id, record.run_id)
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(record.process_id, signal.SIGKILL)
+
     def _cancel_callback(self) -> None:
         self.closing.set()
         loop = self.callback_loop
@@ -230,6 +243,7 @@ class TextualUI(App):
                 await asyncio.to_thread(thread.join, self.JOIN_TIMEOUT)
                 if thread.is_alive():
                     log.error("Workers did not terminate; forcing process exit")
+                    self._kill_worker_process_groups()
                     logging.shutdown()
                     os._exit(1)
         self.callback_loop = None

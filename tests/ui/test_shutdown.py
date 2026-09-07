@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import signal
 import threading
 
 from unittest.mock import Mock
@@ -188,6 +189,36 @@ async def test_closing_the_interface_does_not_report_a_failure(mocker, workflow_
 
 async def _no_work() -> None:
     """A callback that finishes at once."""
+
+
+def _monitored_process(monitor: RuntimeMonitor, run_id: str, process_id: int) -> None:
+    monitor.register_process(run_id=run_id, generator_name="g", repetition=0, sample_name="s")
+    monitor.mark_process_started(run_id=run_id, process_id=process_id)
+
+
+@pytest.mark.asyncio
+async def test_forced_exit_kills_only_the_running_worker_process_groups() -> None:
+    monitor = RuntimeMonitor()
+    running = await asyncio.create_subprocess_exec("sleep", "30", start_new_session=True)
+    finished = await asyncio.create_subprocess_exec("sleep", "30", start_new_session=True)
+    _monitored_process(monitor, "running", running.pid)
+    _monitored_process(monitor, "finished", finished.pid)
+    monitor.mark_process_finished(run_id="finished", return_code=0)
+    ui = TextualUI(_no_work, monitor=monitor)
+
+    ui._kill_worker_process_groups()
+
+    assert await running.wait() == -signal.SIGKILL
+    assert finished.returncode is None  # marked finished, so never killed: its pid may already be reused
+    finished.kill()
+    await finished.wait()
+
+
+def test_killing_worker_process_groups_survives_a_stale_pid() -> None:
+    monitor = RuntimeMonitor()
+    _monitored_process(monitor, "gone", 2**22 - 1)  # no such process
+
+    TextualUI(_no_work, monitor=monitor)._kill_worker_process_groups()
 
 
 @pytest.mark.parametrize(("at_the_keyboard", "closes"), [(False, True), (True, False)])
