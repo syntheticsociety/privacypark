@@ -174,6 +174,108 @@ async def test_waiting_jobs_start_in_queue_order() -> None:
 
 
 @pytest.mark.asyncio
+async def test_cpu_only_work_flows_past_a_blocked_gpu_head() -> None:
+    pool = ResourcePool(num_gpus=1, num_cpus=4)
+    cpu_ran = asyncio.Event()
+
+    async def gpu_job() -> None:
+        async with pool.acquire(num_gpus=1.0, run_id="gpu-waiting"):
+            pass
+
+    async def cpu_job() -> None:
+        async with pool.acquire(num_cpus=1, run_id="cpu"):
+            cpu_ran.set()
+
+    async with pool.acquire(num_gpus=0.6, run_id="gpu-active"):
+        blocked = asyncio.create_task(gpu_job())
+        await asyncio.sleep(0.02)  # the full-GPU request is now queued and cannot fit
+
+        passing = asyncio.create_task(cpu_job())
+        await asyncio.wait_for(cpu_ran.wait(), timeout=1.0)
+        await passing
+    await blocked
+
+
+@pytest.mark.asyncio
+async def test_a_planned_larger_share_goes_first() -> None:
+    pool = ResourcePool(num_gpus=1, num_cpus=4)
+    pool.plan([("big", 1.0, 1), ("small", 0.5, 1)])
+    order = []
+
+    async def job(run_id: str, share: float) -> None:
+        async with pool.acquire(num_gpus=share, run_id=run_id):
+            order.append(run_id)
+
+    small = asyncio.create_task(job("small", 0.5))
+    await asyncio.sleep(0.02)
+    assert order == []  # the GPU is free, but the planned full-share task goes first
+
+    big = asyncio.create_task(job("big", 1.0))
+    await asyncio.gather(big, small)
+    assert order == ["big", "small"]
+
+
+@pytest.mark.asyncio
+async def test_a_finished_planned_task_stops_blocking_smaller_shares() -> None:
+    pool = ResourcePool(num_gpus=1, num_cpus=4)
+    pool.plan([("checkpointed", 1.0, 1), ("small", 0.5, 1)])
+    started = asyncio.Event()
+
+    async def small_job() -> None:
+        async with pool.acquire(num_gpus=0.5, run_id="small"):
+            started.set()
+
+    job = asyncio.create_task(small_job())
+    await asyncio.sleep(0.02)
+    assert not started.is_set()
+
+    await pool.task_done("checkpointed")  # its run reused a checkpoint and never acquired
+    await asyncio.wait_for(started.wait(), timeout=1.0)
+    await job
+
+
+@pytest.mark.asyncio
+async def test_reservation_is_capped_so_the_largest_cpu_job_still_fits() -> None:
+    pool = ResourcePool(num_gpus=1, num_cpus=4)
+
+    pool.plan([(f"gpu-{index}", 0.25, 1) for index in range(4)] + [("wide", 0.0, 3)])
+
+    # Four concurrent GPU tasks want four slots, but the cap keeps num_cpus - 3 = 1
+    assert pool._reservation_cap == 1
+    async with pool.acquire(num_cpus=3, run_id="wide") as gpu:
+        assert gpu is None
+
+
+@pytest.mark.asyncio
+async def test_reserved_slots_open_up_once_the_gpu_list_is_done() -> None:
+    pool = ResourcePool(num_gpus=1, num_cpus=2)
+    pool.plan([("gpu", 1.0, 1), ("cpu-a", 0.0, 1), ("cpu-b", 0.0, 1)])
+    second_started = asyncio.Event()
+
+    async def second_job() -> None:
+        async with pool.acquire(num_cpus=1, run_id="cpu-b"):
+            second_started.set()
+
+    async with pool.acquire(num_cpus=1, run_id="cpu-a"):
+        job = asyncio.create_task(second_job())
+        await asyncio.sleep(0.02)
+        assert not second_started.is_set()  # the last slot is held for the planned GPU task
+
+        await pool.task_done("gpu")
+        await asyncio.wait_for(second_started.wait(), timeout=1.0)
+        await job
+
+
+@pytest.mark.asyncio
+async def test_planning_gpu_tasks_without_gpus_reserves_nothing() -> None:
+    pool = ResourcePool(num_gpus=0, num_cpus=2)
+    pool.plan([("gpu", 1.0, 1), ("cpu", 0.0, 2)])
+
+    async with pool.acquire(num_cpus=2, run_id="cpu") as gpu:
+        assert gpu is None
+
+
+@pytest.mark.asyncio
 async def test_gpu_request_without_gpus_falls_back_to_cpu(caplog) -> None:
     pool = ResourcePool(num_gpus=0, num_cpus=4)
     with caplog.at_level(logging.WARNING, logger="privacypark.utils.resources"):

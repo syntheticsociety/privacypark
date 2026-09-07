@@ -98,9 +98,8 @@ def test_dataset_domain_count_mismatch_is_rejected(tmp_path: Path) -> None:
         Dataset(filename=str(data_dir / "*.csv"), domain=str(data_dir / "only.json"))
 
 
-@pytest.mark.asyncio
-async def test_run_each_raises_when_sample_has_no_domain(tmp_path: Path) -> None:
-    """run_each derives the domain from each sample name and flags a missing one per-sample."""
+def test_finding_samples_raises_when_one_has_no_domain(tmp_path: Path) -> None:
+    """The flow derives the domain from each sample name and flags a missing one per-sample."""
     out = tmp_path / "out"
     (out / "rep=0").mkdir(parents=True)
     (out / "rep=0" / "orphan.sample.csv").write_text("x\n1\n")  # no orphan.sample.csv.json
@@ -112,11 +111,11 @@ async def test_run_each_raises_when_sample_has_no_domain(tmp_path: Path) -> None
     flow = GeneratorFlow("module.generation", cfg, ui=None)
 
     with pytest.raises(MissingDomainError, match=r"orphan\.sample\.csv\.json"):
-        await flow.run_each(next(iter(cfg.generators.values())))
+        flow._find_samples()
 
 
 @pytest.mark.asyncio
-async def test_run_each_starts_nothing_when_a_domain_is_missing(tmp_path: Path, mocker) -> None:
+async def test_run_starts_nothing_when_a_domain_is_missing(tmp_path: Path, mocker) -> None:
     out = tmp_path / "out"
     (out / "rep=0").mkdir(parents=True)
     (out / "rep=0" / "alpha.sample.csv").write_text("x\n1\n")
@@ -131,7 +130,7 @@ async def test_run_each_starts_nothing_when_a_domain_is_missing(tmp_path: Path, 
     run = mocker.patch.object(SingleRunGenerator, "run")
 
     with pytest.raises(MissingDomainError):
-        await flow.run_each(next(iter(cfg.generators.values())))
+        await flow.run()
 
     run.assert_not_called()
 
@@ -139,8 +138,12 @@ async def test_run_each_starts_nothing_when_a_domain_is_missing(tmp_path: Path, 
 @pytest.mark.asyncio
 async def test_run_isolates_generator_failures(tmp_path: Path) -> None:
     """One generator failing must not cancel its siblings; run() aggregates the failures."""
+    out = tmp_path / "out"
+    (out / "rep=0").mkdir(parents=True)
+    (out / "rep=0" / "alpha.sample.csv").write_text("x\n1\n")
+    (out / "rep=0" / "alpha.sample.csv.json").write_text("{}")
     cfg = WorkflowConfig(
-        modules=Modules(generation=GenerationModule(output_path=str(tmp_path / "out"), reps=1)),
+        modules=Modules(generation=GenerationModule(output_path=str(out), reps=1)),
         generators={
             "boom": Generator(model="builtin:head", name="boom"),
             "ok": Generator(model="builtin:head", name="ok"),
@@ -150,11 +153,11 @@ async def test_run_isolates_generator_failures(tmp_path: Path) -> None:
 
     completed = []
 
-    async def fake_run_each(generator_config: Generator) -> None:
-        if generator_config.name == "boom":
+    async def fake_run_each(generator_name: str, runners: list) -> None:
+        if generator_name == "boom":
             raise RuntimeError("boom failed")
         await asyncio.sleep(0.01)  # still in flight when boom fails
-        completed.append(generator_config.name)
+        completed.append(generator_name)
 
     flow.run_each = fake_run_each
 
@@ -256,9 +259,7 @@ async def test_run_restores_source_dtypes_in_saved_csv(tmp_path: Path, mocker) -
 
 
 @pytest.mark.asyncio
-async def test_a_synth_count_of_zero_writes_an_empty_csv_without_starting_a_generator(
-    tmp_path: Path, mocker
-) -> None:
+async def test_a_synth_count_of_zero_writes_an_empty_csv_without_starting_a_generator(tmp_path: Path, mocker) -> None:
     sample_path = tmp_path / "sample.csv"
     domain_path = tmp_path / "sample.csv.json"
     sample_path.write_text("count,score,active,label\n20,1.5,true,alpha\n35,2.5,false,beta\n")
