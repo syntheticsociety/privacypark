@@ -221,6 +221,21 @@ def test_killing_worker_process_groups_survives_a_stale_pid() -> None:
     TextualUI(_no_work, monitor=monitor)._kill_worker_process_groups()
 
 
+def test_heartbeat_logs_worker_and_resource_counts(caplog) -> None:
+    from privacypark.utils.resources import ResourceSnapshot
+
+    monitor = RuntimeMonitor()
+    _monitored_process(monitor, "run", 123)
+    monitor.set_resource_source(lambda: ResourceSnapshot(gpu_usage=(), cpu_slots=("run", None), assigned=(), queue=()))
+    ui = TextualUI(_no_work, monitor=monitor)
+
+    with caplog.at_level(logging.INFO):
+        ui._log_heartbeat()
+
+    assert "1 active worker(s), 1 free CPU slot(s)" in caplog.text
+    assert "free host memory" in caplog.text
+
+
 @pytest.mark.parametrize(("at_the_keyboard", "closes"), [(False, True), (True, False)])
 def test_unattended_run_closes_the_interface(mocker, at_the_keyboard: bool, closes: bool) -> None:
     """With no terminal nobody can press 'q', so the finished run must not sit there waiting."""
