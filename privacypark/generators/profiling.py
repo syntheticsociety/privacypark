@@ -77,6 +77,7 @@ class RunProfile:
     repetition: int
     sample: str
     status: str = "running"
+    outcome: str | None = None  # success | timeout | killed | abort | error | cancelled
     seed: int | None = None
     pixi_env: str | None = None
     num_gpus: float = 0.0
