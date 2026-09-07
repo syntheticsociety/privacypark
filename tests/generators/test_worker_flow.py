@@ -270,18 +270,16 @@ class TestMarginalsSurviveTheRoundTrip:
 
 
 class TestTheWorkerEnvironment:
-    """A seeded run pins PYTHONHASHSEED and the BLAS thread count, both of which change the
-    numbers a worker produces; an unseeded run leaves the host environment as is."""
-
     def test_a_configured_seed_wins_over_the_environment(self, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.setenv("PYTHONHASHSEED", "random")  # as several CI runners export
 
         assert _runner(tmp_path)._worker_environment(12345)["PYTHONHASHSEED"] == "12345"
 
-    def test_a_seeded_run_pins_every_thread_variable(self, tmp_path: Path, monkeypatch) -> None:
+    @pytest.mark.parametrize("seed", [7, None])
+    def test_every_run_pins_every_thread_variable(self, tmp_path: Path, monkeypatch, seed) -> None:
         monkeypatch.setenv("OMP_NUM_THREADS", "64")
 
-        environment = _runner(tmp_path)._worker_environment(7)
+        environment = _runner(tmp_path)._worker_environment(seed)
 
         for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
             assert environment[variable] == "1", variable
@@ -294,14 +292,14 @@ class TestTheWorkerEnvironment:
 
         assert runner._worker_environment(7)["OMP_NUM_THREADS"] == "4"
 
-    def test_without_a_seed_the_host_environment_is_left_alone(self, tmp_path: Path, monkeypatch) -> None:
+    def test_without_a_seed_the_hash_seed_is_left_alone(self, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.setenv("PYTHONHASHSEED", "random")
-        monkeypatch.setenv("OMP_NUM_THREADS", "64")
+        monkeypatch.delenv("CUBLAS_WORKSPACE_CONFIG", raising=False)
 
         environment = _runner(tmp_path)._worker_environment(None)
 
         assert environment["PYTHONHASHSEED"] == "random"
-        assert environment["OMP_NUM_THREADS"] == "64"
+        assert "CUBLAS_WORKSPACE_CONFIG" not in environment
 
     def test_a_deliberate_cublas_configuration_is_kept(self, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.setenv("CUBLAS_WORKSPACE_CONFIG", ":16:8")  # as deterministic as the default
