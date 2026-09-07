@@ -79,6 +79,18 @@ class GeneratorProcessError(PrivacyParkError, RuntimeError):
         super().__init__(message)
 
 
+_FRAMEWORK_ENV_PREFIXES = ("XLA_", "TF_", "OMP_", "MKL_", "CUDA_")
+_logged_env_providers: set[str] = set()
+
+
+def _set_env(values: dict[str, str], name: str, value: str) -> None:
+    """Set environment variables. For XLA_FLAGS, append rather than overwrite so that we preserve
+    the contributions of provider's config dicts."""
+    if name == "XLA_FLAGS" and values.get(name):
+        value = f"{values[name]} {value}"
+    values[name] = value
+
+
 def _signal_reason(signal_number: int) -> str:
     """Describe why a worker process was killed, given the signal that ended it."""
     try:
@@ -130,6 +142,7 @@ class SingleRunGenerator:
         output_path: Path,
         resource_pool: ResourcePool,
         timeout: int | None = None,
+        shared_scratch: Path | None = None,
     ) -> None:
         self.module_name = module_name
         self.sample_df_path = sample_df_path
@@ -141,6 +154,7 @@ class SingleRunGenerator:
         self.output_path.mkdir(parents=True, exist_ok=True)
         self.resource_pool = resource_pool
         self.timeout = timeout
+        self.shared_scratch = shared_scratch
         self.provider_config, _ = GeneratorRegistry.resolve_config(self.generator_config)
 
     @property
@@ -200,11 +214,34 @@ class SingleRunGenerator:
         await asyncio.to_thread(params_path.write_text, params.to_json(), encoding="utf-8")
         return params_path, output_path, seed
 
-    def _worker_environment(self, seed: int | None) -> dict[str, str]:
-        env = os.environ.copy()
-        env.update(self.provider_config.env_vars)
+    def _provider_env_vars(self, scratch: Path) -> dict[str, str]:
+        """Return this provider's environment variables: env_vars, cpu_env_vars and deterministic_env_vars
+        merged, plus memory caps when the provider gets a fraction of a GPU."""
+        values = dict(self.provider_config.env_vars)
+        if not self.resource_pool.has_gpus or self.provider_config.num_gpus == 0:
+            for name, value in self.provider_config.cpu_env_vars.items():
+                _set_env(values, name, value.replace("{scratch}", str(scratch)))
         if utils.random.STRICT_DETERMINISM:
-            env.update(self.provider_config.deterministic_env_vars)
+            for name, value in self.provider_config.deterministic_env_vars.items():
+                _set_env(values, name, value)
+        share = float(self.provider_config.num_gpus)
+        if 0 < share < 1:
+            # Without a cap, JAX preallocates ~75% of the device per process; torch applies the
+            # fraction itself in the worker
+            values["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
+            values["XLA_PYTHON_CLIENT_MEM_FRACTION"] = str(share)
+            values["PRIVACYPARK_GPU_MEMORY_FRACTION"] = str(share)
+        return values
+
+    def _worker_environment(self, seed: int | None, *, scratch: Path) -> dict[str, str]:
+        # Drop inherited framework variables
+        env = {name: value for name, value in os.environ.items() if not name.startswith(_FRAMEWORK_ENV_PREFIXES)}
+        provider_values = self._provider_env_vars(scratch)
+        provider = self.generator_config.model.split(":", 1)[0]
+        if provider not in _logged_env_providers:
+            _logged_env_providers.add(provider)
+            log.debug("[%s] Worker environment values: %s", provider, provider_values)
+        env.update(provider_values)
         if seed is not None:
             # Override any inherited value; CI runners often export PYTHONHASHSEED=random
             env["PYTHONHASHSEED"] = str(seed)
@@ -352,7 +389,7 @@ class SingleRunGenerator:
             params_path, output_path, seed = await self._write_input(data, scratch_dir, bounds=bounds, domain=domain)
             log.info("[%s] Effective seed: %s", self.run_id, seed)
             command = self._build_worker_command(params_path=params_path)
-            env = self._worker_environment(seed)
+            env = self._worker_environment(seed, scratch=self.shared_scratch or scratch_dir)
 
             name = self.generator_config.name
             run_id = self.run_id
@@ -387,9 +424,8 @@ class SingleRunGenerator:
                     profile.phases["queue_wait"] = round(time.perf_counter() - queued, 3)
                     if gpu_id is not None:
                         env["CUDA_VISIBLE_DEVICES"] = self.resource_pool.cuda_visible_device(gpu_id)
-                    elif self.resource_pool.has_gpus:
-                        # Reserved no GPU on a machine that has them
-                        env["CUDA_VISIBLE_DEVICES"] = ""
+                    else:
+                        env["CUDA_VISIBLE_DEVICES"] = ""  # Reserved no GPU, so no CUDA devices for this worker
                     profile.gpu_id = gpu_id
                     profile.cuda_visible_devices = env.get("CUDA_VISIBLE_DEVICES")
                     profile.threads = int(threads) if (threads := env.get("OMP_NUM_THREADS")) else None
@@ -507,7 +543,7 @@ class GeneratorFlow(AbstractModule):
         return samples
 
     def _build_runners(
-        self, generator_config: Generator, samples: list[tuple[int, Path, Path, Path]]
+        self, generator_config: Generator, samples: list[tuple[int, Path, Path, Path]], shared_scratch: Path
     ) -> list[SingleRunGenerator]:
         # Instantiate the actor once, so a typo in the parameters fails before any run starts
         provider_config, model_name = GeneratorRegistry.resolve_config(generator_config)
@@ -525,6 +561,7 @@ class GeneratorFlow(AbstractModule):
                 output_path=rep_folder / f"model={generator_config.name}",
                 resource_pool=self.resource_pool,
                 timeout=self.timeout,
+                shared_scratch=shared_scratch,
             )
             for rep, rep_folder, sample_df_path, domain_path in samples
         ]
@@ -547,20 +584,24 @@ class GeneratorFlow(AbstractModule):
             GeneratorRegistry.iter_pixi_envs(self.cfg.generators.values(), has_gpus=self.resource_pool.has_gpus),
         )
         samples = self._find_samples()
-        runners = {
-            generator_name: self._build_runners(evolve(generator, name=generator_name), samples)
-            for generator_name, generator in self.cfg.generators.items()
-        }
-        self.resource_pool.plan(
-            (runner.run_id, runner.provider_config.num_gpus, runner.provider_config.num_cpus)
-            for generator_runners in runners.values()
-            for runner in generator_runners
-        )
-        tasks = [
-            self.run_each(generator_name, generator_runners) for generator_name, generator_runners in runners.items()
-        ]
-        # Isolate generators: a failure in one must not cancel the others
-        results = await asyncio.gather(*tasks, return_exceptions=True)
+        with TemporaryDirectory(prefix="privacypark-shared-") as shared_scratch:
+            runners = {
+                generator_name: self._build_runners(
+                    evolve(generator, name=generator_name), samples, Path(shared_scratch)
+                )
+                for generator_name, generator in self.cfg.generators.items()
+            }
+            self.resource_pool.plan(
+                (runner.run_id, runner.provider_config.num_gpus, runner.provider_config.num_cpus)
+                for generator_runners in runners.values()
+                for runner in generator_runners
+            )
+            tasks = [
+                self.run_each(generator_name, generator_runners)
+                for generator_name, generator_runners in runners.items()
+            ]
+            # Isolate generators: a failed generator should not cancel the others
+            results = await asyncio.gather(*tasks, return_exceptions=True)
         # We catch BaseException to also include asyncio.CancelledError:
         failures = [result for result in results if isinstance(result, BaseException)]
         if failures:

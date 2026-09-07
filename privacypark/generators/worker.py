@@ -10,6 +10,7 @@ preload_env_libstdcxx()
 
 import json
 import logging
+import os
 import sys
 
 from dataclasses import asdict, dataclass, field
@@ -88,9 +89,23 @@ def main(params_path: Path) -> None:
         timings.write(timings_path)
 
 
+def _cap_torch_gpu_memory() -> None:
+    """Limit torch to a given share of GPU memory."""
+    fraction = os.environ.get("PRIVACYPARK_GPU_MEMORY_FRACTION")
+    if not fraction:
+        return
+    try:
+        import torch
+    except ImportError:
+        return
+    if torch.cuda.is_available():
+        torch.cuda.set_per_process_memory_fraction(float(fraction))
+
+
 def _generate(params: WorkerParams, timings: WorkerTimings, timings_path: Path) -> None:
     provider_config, model_name = GeneratorRegistry.resolve_provider(params.model)
     actor_class = provider_config.actor
+    _cap_torch_gpu_memory()
 
     # Set the random seed for reproducibility
     utils.random.RANDOM_SEED = params.seed
