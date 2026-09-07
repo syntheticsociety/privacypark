@@ -87,7 +87,7 @@ settings:
 - `seed`: Random seed for reproducibility. Use `null` to leave every run unseeded.
 - `deterministic`: Run GPU kernels deterministically (torch/cuDNN, and XLA for private-PGM), trading
   speed for reproducibility. See [Reproducibility](#reproducibility).
-- `timeout`: Maximum duration (in seconds) a single generator may run for. Defaults to one hour. Set it to `null` to let generators run for as long as needed.
+- `timeout`: Maximum duration (in seconds) a single generator may run for. Defaults to one hour. Set it to `null` to let generators run for as long as needed. Individual generators can override it with their own `timeout` field.
 - `modules`: List of modules to run. The code currently supports `modules.generation`.
 
 ### Dataset
@@ -158,6 +158,11 @@ generators:
   synthcity-privbayes-cpu:
     model: synthcity:privbayes
     num_gpus: 0
+
+  # timeout (in seconds) overrides settings.timeout for one generator
+  synthcity-ddpm:
+    model: synthcity:ddpm
+    timeout: 43200
 ```
 
 ### Supported Generators
@@ -222,9 +227,12 @@ generation/
     model=<generator-name>/
       df.sample.encoded.parquet
       df.sample.synthetic.csv
+      df.sample.profile.json
 ```
 
-Sample files are symlinked to the source dataset when `sample_count` is `null`; otherwise a CSV sample is written. A small manifest file will be created in the output directory to record the configuration used for the run, to detect when the config has changed and prevent mixing results from different configurations.
+Sample files are symlinked to the source dataset when `sample_count` is `null`; otherwise a CSV sample is written. Each run also writes a `*.profile.json` summary with status, outcome, timings, and resource usage. You can run `scripts/summarize_profiles.py` to aggregate them.
+
+A small manifest file will be created in the output directory to record the configuration used for the run, to detect when the config has changed and prevent mixing results from different configurations. Pass `--force` to override the manifest, rewriting it and continuing anyway.
 
 ## Reproducibility
 
