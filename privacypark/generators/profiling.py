@@ -54,6 +54,7 @@ class WorkerTimings:
     started_at: float = field(default_factory=time.time)  # wall clock, comparable across processes
     phases: dict[str, float] = field(default_factory=dict)
     max_rss_mb: float | None = None
+    metadata: dict[str, object] = field(default_factory=dict)  # actor-reported values, e.g. an effective delta
 
     def write(self, path: Path) -> None:
         path.write_text(json.dumps(asdict(self)), encoding="utf-8")
@@ -90,6 +91,7 @@ class RunProfile:
     error: str | None = None
     max_rss_mb: float | None = None
     phases: dict[str, float] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
 
     def merge_worker(self, timings: WorkerTimings, *, spawned_at: float | None) -> None:
         """Merge additional timings from the orchestrator."""
@@ -97,6 +99,7 @@ class RunProfile:
             self.phases["startup"] = round(timings.started_at - spawned_at, 3)
         self.phases.update(timings.phases)
         self.max_rss_mb = timings.max_rss_mb
+        self.metadata.update(timings.metadata)
 
     def write(self, path: Path) -> None:
         path.write_text(json.dumps(asdict(self), indent=2, sort_keys=True), encoding="utf-8")

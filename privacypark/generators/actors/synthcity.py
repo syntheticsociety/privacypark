@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import math
 
 from typing import Any, Protocol
 
@@ -76,10 +77,15 @@ class SynthCityActor(AbstractActor[SynthCityModelProtocol]):
 
     def build_model(self, data: pd.DataFrame, **plugin_params: Any) -> SynthCityModelProtocol:
         self._warn_unconfigured_budget(plugin_params)
-        if self._model_name == "pategan" and plugin_params.get("delta") is not None:
-            self._log_warning(
-                "PATEGAN ignores delta=%s and calculates it from the training data.", plugin_params["delta"]
-            )
+        if self._model_name == "pategan":
+            if plugin_params.get("delta") is not None:
+                self._log_warning(
+                    "PATEGAN ignores delta=%s and uses 1/(n * sqrt(n)) from the training data.",
+                    plugin_params["delta"],
+                )
+            if len(data):
+                # Record the delta PATEGAN will actually use
+                self.run_metadata["effective_delta"] = 1 / (len(data) * math.sqrt(len(data)))
         # The plugin replaces the process seed with its own value during fit.
         self._set_seed(plugin_params, "random_state")
         return super().build_model(data, **plugin_params)

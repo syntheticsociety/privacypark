@@ -122,6 +122,7 @@ def _generate(params: WorkerParams, timings: WorkerTimings, timings_path: Path) 
         seed=params.seed,
     )
     actor.phase_timings = timings.phases  # fit_and_generate records its fit/generate phases here
+    actor.run_metadata = timings.metadata
 
     with phase(timings.phases, "import"):
         actor._load_models()  # noqa: SLF001 -- warmup the actor to measure fit/generate phases accurately

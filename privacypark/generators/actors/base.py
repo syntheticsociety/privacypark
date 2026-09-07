@@ -109,6 +109,7 @@ class AbstractActor(Generic[ModelT]):
         self._fit_params = bind_params(self.fit, fit_params, "fit_params")
         self._gen_params = bind_params(self.generate, gen_params, "gen_params")
         self.phase_timings: dict[str, float] = {}
+        self.run_metadata: dict[str, Any] = {}  # values the worker writes into the run's profile JSON
 
     def _log(self, level: int, message: str, *args: Any, **kwargs: Any) -> None:
         prefixed = f"[{self.__class__.__name__}] {message}"
