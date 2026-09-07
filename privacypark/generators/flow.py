@@ -279,14 +279,20 @@ class SingleRunGenerator:
         self.resource_pool.monitor.mark_process_started(run_id=self.run_id, process_id=process.pid)
         return process
 
+    def _rotate_worker_log(self) -> Path:
+        """Rotate and rename an existing worker log with a timestamp suffix."""
+        log_path = self.worker_log_path
+        if log_path.exists():
+            log_path.rename(log_path.with_name(f"{log_path.name}.{time.strftime('%Y%m%d-%H%M%S')}"))
+        return log_path
+
     async def _wait_for_process(self, process: asyncio.subprocess.Process) -> tuple[int, OutputReader, OutputReader]:
         log.debug(
             "[%s] Process started (id=%s), waiting for completion",
             self.generator_config.name,
             process.pid,
         )
-        log_path = self.worker_log_path
-        log_path.unlink(missing_ok=True)
+        log_path = self._rotate_worker_log()
         stdout = OutputReader(self.run_id, "stdout", log_path=log_path)
         stderr = OutputReader(self.run_id, "stderr", log_path=log_path, mark_prefix=WORKER_LOG_PREFIX)
         stdout_task = asyncio.create_task(stdout.read(process.stdout))
