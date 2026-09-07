@@ -209,10 +209,10 @@ class SingleRunGenerator:
             # Override any inherited value; CI runners often export PYTHONHASHSEED=random
             env["PYTHONHASHSEED"] = str(seed)
             env.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
-            # BLAS and torch results depend on the thread count, so pin it to the reserved CPUs
-            threads = str(max(1, int(self.provider_config.num_cpus)))
-            for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
-                env[variable] = threads
+        # Pin BLAS threads to the reserved CPUs to avoid workers from spawning too many threads. Ignored by XLA-CPU.
+        threads = str(max(1, int(self.provider_config.num_cpus)))
+        for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+            env[variable] = threads
         return env
 
     async def _start_process(
