@@ -378,6 +378,24 @@ def test_a_previous_worker_log_is_kept_not_deleted(tmp_path: Path) -> None:
     assert kept.read_text() == "previous attempt"
 
 
+def test_generator_timeout_overrides_workflow_timeout(tmp_path: Path) -> None:
+    from privacypark.datatypes.workflow import GenerationModule, Modules, WorkflowConfig
+    from privacypark.generators.flow import GeneratorFlow
+
+    out = tmp_path / "out"
+    (out / "rep=0").mkdir(parents=True)
+    (out / "rep=0" / "alpha.sample.csv").write_text("x\n1\n")
+    (out / "rep=0" / "alpha.sample.csv.json").write_text("{}")
+    cfg = WorkflowConfig(modules=Modules(generation=GenerationModule(output_path=str(out), reps=1)))
+    flow = GeneratorFlow("module.generation", cfg, ui=None)
+    generator = Generator(model="builtin:head", name="g", timeout=5)
+
+    (runner,) = flow._build_runners(generator, flow._find_samples(), tmp_path)
+
+    assert runner.timeout == 5
+    assert flow.timeout == 3600  # other generators keep the workflow-wide value
+
+
 def test_worker_caps_torch_memory_to_the_granted_share(monkeypatch) -> None:
     fractions: list[float] = []
     fake_torch = SimpleNamespace(

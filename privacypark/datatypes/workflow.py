@@ -107,6 +107,7 @@ class Generator:
     fit_params: dict[str, Any] = Factory(dict)
     # Overrides the provider's GPU  allocation
     num_gpus: float | None = field(default=None, validator=optional(ge(0)))
+    timeout: int | None = field(default=None, validator=optional(gt(0)))
     name: str | None = None  # set by the orchestrator from the key under 'generators:'
 
 
