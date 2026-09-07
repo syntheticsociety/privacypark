@@ -490,36 +490,31 @@ class GeneratorFlow(AbstractModule):
         self.resource_pool = ResourcePool(num_gpus=num_gpus, num_cpus=num_cpus, monitor=monitor)
         self.timeout = cfg.settings.timeout
 
-    async def run_each(self, generator_config: Generator) -> None:
-        # Check every sample before starting any of them, to catch missing domain files
+    def _find_samples(self) -> list[tuple[int, Path, Path, Path]]:
+        """Check every sample before starting any run, to catch missing files early."""
         samples = []
         for rep in range(self.reps):
             rep_folder = self.output_path / f"rep={rep}"
-            all_sample_paths = sorted(rep_folder.glob("*.sample.csv"))
-
-            log.debug(
-                "[%s] rep=%d: found %d sample(s)",
-                generator_config.name,
-                rep,
-                len(all_sample_paths),
-            )
-
-            if not all_sample_paths:
+            sample_paths = sorted(rep_folder.glob("*.sample.csv"))
+            log.debug("rep=%d: found %d sample(s)", rep, len(sample_paths))
+            if not sample_paths:
                 raise MissingSamplesError(rep_folder, rep)
-
-            for sample_df_path in all_sample_paths:
+            for sample_df_path in sample_paths:
                 domain_path = sample_df_path.with_name(sample_df_path.name + ".json")
                 if not domain_path.exists():
                     raise MissingDomainError(sample_df_path, domain_path)
                 samples.append((rep, rep_folder, sample_df_path, domain_path))
+        return samples
 
-        # This helps ensure that a typo fails before any run starts
+    def _build_runners(
+        self, generator_config: Generator, samples: list[tuple[int, Path, Path, Path]]
+    ) -> list[SingleRunGenerator]:
+        # Instantiate the actor once, so a typo in the parameters fails before any run starts
         provider_config, model_name = GeneratorRegistry.resolve_config(generator_config)
         provider_config.actor(
             model_name, generator_config.model_params, generator_config.fit_params, generator_config.gen_params
         )
-
-        futures = [
+        return [
             SingleRunGenerator(
                 module_name=self.name,
                 sample_df_path=sample_df_path,
@@ -530,21 +525,39 @@ class GeneratorFlow(AbstractModule):
                 output_path=rep_folder / f"model={generator_config.name}",
                 resource_pool=self.resource_pool,
                 timeout=self.timeout,
-            ).run()
+            )
             for rep, rep_folder, sample_df_path, domain_path in samples
         ]
 
-        log.debug("[%s] Queued %d generator task(s)", generator_config.name, len(futures))
-        await self._collect_futures_with_progress(futures, generator_config.name)
+    async def _run_and_mark_done(self, runner: SingleRunGenerator) -> pd.DataFrame:
+        """Run one task, then mark it done in the pool even if it never acquired resources."""
+        try:
+            return await runner.run()
+        finally:
+            await self.resource_pool.task_done(runner.run_id)
+
+    async def run_each(self, generator_name: str, runners: list[SingleRunGenerator]) -> None:
+        log.debug("[%s] Queued %d generator task(s)", generator_name, len(runners))
+        futures = [self._run_and_mark_done(runner) for runner in runners]
+        await self._collect_futures_with_progress(futures, generator_name)
 
     async def run(self) -> None:
         await asyncio.to_thread(
             validate_pixi_envs,
             GeneratorRegistry.iter_pixi_envs(self.cfg.generators.values(), has_gpus=self.resource_pool.has_gpus),
         )
-        tasks = [
-            self.run_each(evolve(generator, name=generator_name))
+        samples = self._find_samples()
+        runners = {
+            generator_name: self._build_runners(evolve(generator, name=generator_name), samples)
             for generator_name, generator in self.cfg.generators.items()
+        }
+        self.resource_pool.plan(
+            (runner.run_id, runner.provider_config.num_gpus, runner.provider_config.num_cpus)
+            for generator_runners in runners.values()
+            for runner in generator_runners
+        )
+        tasks = [
+            self.run_each(generator_name, generator_runners) for generator_name, generator_runners in runners.items()
         ]
         # Isolate generators: a failure in one must not cancel the others
         results = await asyncio.gather(*tasks, return_exceptions=True)

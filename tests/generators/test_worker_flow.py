@@ -403,6 +403,6 @@ def test_a_repetition_with_no_samples_is_reported(tmp_path: Path) -> None:
     flow = GeneratorFlow("modules.generation", config, None)
 
     with pytest.raises(MissingSamplesError, match="nothing to generate from") as caught:
-        asyncio.run(flow.run_each(flow.cfg.generators["hist"]))
+        flow._find_samples()
 
     assert ".symlinks.chk" in str(caught.value)
