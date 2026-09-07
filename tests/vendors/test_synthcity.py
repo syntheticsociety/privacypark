@@ -56,3 +56,15 @@ class TestUnconfiguredPrivacyBudget:
             model_instance(actor)
 
         assert "takes a privacy budget" not in caplog.text
+
+
+def test_pategan_records_delta_actually_used():
+    import numpy as np
+    import pandas as pd
+
+    data = pd.DataFrame({"x": np.arange(100.0)})
+    actor = make_actor("synthcity", "pategan", {"epsilon": 1.0, "delta": 1e-5, "n_iter": 1})
+
+    actor.build_model(data, **actor._model_params)
+
+    assert actor.run_metadata["effective_delta"] == pytest.approx(1 / (100 * np.sqrt(100)))

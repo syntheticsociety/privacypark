@@ -409,7 +409,21 @@ def test_failed_runs_are_classified_by_their_exit_code(return_code, outcome) -> 
     assert _failure_outcome(return_code) == outcome
 
 
-def test_worker_caps_torch_memory_to_the_granted_share(monkeypatch) -> None:
+def test_worker_metadata_reaches_profile(tmp_path: Path) -> None:
+    from privacypark.generators.profiling import RunProfile, WorkerTimings
+
+    timings = WorkerTimings(metadata={"effective_delta": 2e-6})
+    timings.write(tmp_path / "timings.json")
+    profile = RunProfile(run_id="run", generator="g", model="m", repetition=0, sample="s")
+
+    read_back = WorkerTimings.read(tmp_path / "timings.json")
+    profile.merge_worker(read_back, spawned_at=None)
+    profile.write(tmp_path / "profile.json")
+
+    assert json.loads((tmp_path / "profile.json").read_text())["metadata"] == {"effective_delta": 2e-6}
+
+
+def test_worker_caps_torch_memory_to_granted_share(monkeypatch) -> None:
     fractions: list[float] = []
     fake_torch = SimpleNamespace(
         cuda=SimpleNamespace(is_available=lambda: True, set_per_process_memory_fraction=fractions.append)
