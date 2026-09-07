@@ -20,6 +20,7 @@ from textual.events import Print
 from textual.widgets import DataTable, Footer, Header, RichLog, Static, TabbedContent, TabPane, Tree
 
 from privacypark.core.exceptions import is_expected_failure
+from privacypark.generators.profiling import free_host_memory_mb
 from privacypark.modules.base.progress import TaskProgress
 from privacypark.ui.dispatch import dispatch
 from privacypark.ui.runtime import (
@@ -284,6 +285,21 @@ class TextualUI(App):
             return
         self.set_interval(1.0, self._refresh_runtime)
         self._refresh_runtime()
+        self.set_interval(self.HEARTBEAT_SECONDS, self._log_heartbeat)
+
+    def _log_heartbeat(self) -> None:
+        """Log a status line every HEARTBEAT_SECONDS. This helps debugging: if the run dies silently,
+        we can now see the last line in the log with its final known state."""
+        snapshot = self.monitor.snapshot()
+        active = sum(record.status in {"running", "launching"} for record in snapshot.processes)
+        free_slots = sum(slot is None for slot in snapshot.resources.cpu_slots)
+        memory = free_host_memory_mb()
+        log.info(
+            "Heartbeat: %d active worker(s), %d free CPU slot(s), %s free host memory",
+            active,
+            free_slots,
+            "unknown" if memory is None else f"{memory} MiB",
+        )
 
     def _refresh_runtime(self) -> None:
         if self.monitor is None:

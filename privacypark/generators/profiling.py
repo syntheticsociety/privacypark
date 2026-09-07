@@ -8,12 +8,12 @@ import time
 
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
 
 #: File the worker writes next to its output parquet, merged into the profile by the orchestrator
@@ -33,6 +33,18 @@ def phase(phases: dict[str, float], name: str) -> Iterator[None]:
 def max_rss_mb() -> float:
     """Peak resident memory of this process, in MiB."""
     return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
+
+
+def free_host_memory_mb() -> int | None:
+    """Return available host memory in MiB, and None if /proc/meminfo is missing or unreadable (non-Linux hosts)."""
+    try:
+        with Path("/proc/meminfo").open(encoding="ascii") as meminfo:
+            for line in meminfo:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) // 1024
+    except OSError:
+        return None
+    return None
 
 
 @dataclass
