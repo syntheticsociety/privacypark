@@ -51,7 +51,7 @@ def build_domain(
     pixi_env="env-dpmm",
     nominal_encoder="OrdinalEncoder",
     continuous_encoder="minmax",
-    num_cpus=2.0,
+    num_cpus=1.0,
     needs_bounds=True,
 )
 class DPMMActor(BoundsMixin, AbstractActor[DPMMModelProtocol]):
