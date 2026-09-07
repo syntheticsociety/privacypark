@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from privacypark.core.exceptions import ExceptionGroup
+from privacypark.core.exceptions import ExceptionGroup, UnknownParameterError
 from privacypark.datatypes.domain import DomainConfig
 from privacypark.datatypes.workflow import Dataset, GenerationModule, Generator, Modules, WorkflowConfig
 from privacypark.generators.columns import restore_dtypes
@@ -136,8 +136,32 @@ async def test_run_starts_nothing_when_a_domain_is_missing(tmp_path: Path, mocke
 
 
 @pytest.mark.asyncio
-async def test_run_isolates_generator_failures(tmp_path: Path) -> None:
-    """One generator failing must not cancel its siblings; run() aggregates the failures."""
+async def test_a_bad_fit_parameter_stops_the_run_before_anything_starts(tmp_path: Path, mocker) -> None:
+    """Configuration errors must stop the whole workflow up front, not vanish mid-run."""
+    out = tmp_path / "out"
+    (out / "rep=0").mkdir(parents=True)
+    (out / "rep=0" / "alpha.sample.csv").write_text("x\n1\n")
+    (out / "rep=0" / "alpha.sample.csv.json").write_text("{}")
+    cfg = WorkflowConfig(
+        modules=Modules(generation=GenerationModule(output_path=str(out), reps=1)),
+        generators={
+            "typo": Generator(model="dpart:privbayes", fit_params={"nonsense": 1}, name="typo"),
+            "ok": Generator(model="builtin:head", name="ok"),
+        },
+    )
+    flow = GeneratorFlow("module.generation", cfg, ui=None)
+    run = mocker.patch.object(SingleRunGenerator, "run")
+
+    with pytest.raises(UnknownParameterError, match="nonsense"):
+        await flow.run()
+
+    run.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_run_isolates_generator_failures(tmp_path: Path, caplog) -> None:
+    """One generator failing must not cancel its siblings; run() logs each failure by name
+    and raises them together."""
     out = tmp_path / "out"
     (out / "rep=0").mkdir(parents=True)
     (out / "rep=0" / "alpha.sample.csv").write_text("x\n1\n")
@@ -161,11 +185,12 @@ async def test_run_isolates_generator_failures(tmp_path: Path) -> None:
 
     flow.run_each = fake_run_each
 
-    with pytest.raises(ExceptionGroup) as excinfo:
+    with caplog.at_level(logging.ERROR), pytest.raises(ExceptionGroup) as excinfo:
         await flow.run()
 
-    assert completed == ["ok"]  # sibling ran to completion despite the sibling failure
+    assert completed == ["ok"]  # 'ok' ran to completion despite 'boom' failing
     assert len(excinfo.value.exceptions) == 1
+    assert "Generator 'boom' failed: boom failed" in caplog.text
 
 
 @pytest.mark.asyncio

@@ -608,8 +608,14 @@ class GeneratorFlow(AbstractModule):
             ]
             # Isolate generators: a failed generator should not cancel the others
             results = await asyncio.gather(*tasks, return_exceptions=True)
-        # We catch BaseException to also include asyncio.CancelledError:
-        failures = [result for result in results if isinstance(result, BaseException)]
+        # We use BaseException so that asyncio.CancelledError also counts as a failure
+        failures = {
+            generator_name: result
+            for generator_name, result in zip(runners.keys(), results, strict=True)
+            if isinstance(result, BaseException)
+        }
+        for generator_name, failure in failures.items():
+            log.error("Generator '%s' failed: %s", generator_name, failure)
         if failures:
             msg = f"{len(failures)}/{len(tasks)} generator(s) failed"
-            raise BaseExceptionGroup(msg, failures)
+            raise BaseExceptionGroup(msg, list(failures.values()))
