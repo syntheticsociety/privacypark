@@ -119,12 +119,13 @@ async def run_workflow(
     config_path: Path,
     no_rich_ui: bool = False,
     verbose: int = 0,
+    force: bool = False,
 ) -> None:
     """Run a PrivacyPark workflow defined in a YAML configuration file."""
     log_dir = Path(cfg.settings.log_dir).resolve() if cfg.settings.log_dir else (config_path.parent / "logs").resolve()
 
     # Fail early if we detect a mismatch between configuration and saved manifest
-    check_workflow_manifest(cfg)
+    check_workflow_manifest(cfg, force=force)
 
     if no_rich_ui:
         setup_logging(log_dir, verbose=verbose)
