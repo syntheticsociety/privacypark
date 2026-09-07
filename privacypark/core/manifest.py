@@ -96,8 +96,10 @@ def _recorded(manifest_path: Path) -> Any:
         return None
 
 
-def check_workflow_manifest(cfg: WorkflowConfig) -> None:
+def check_workflow_manifest(cfg: WorkflowConfig, *, force: bool = False) -> None:
     """Record the configuration next to the checkpoints, or refuse to run when it no longer matches.
+
+    With ``force``, override manifests that no longer match the current configuration.
 
     Raises:
         CheckpointConfigMismatchError: the recorded configuration differs from this one.
@@ -112,7 +114,14 @@ def check_workflow_manifest(cfg: WorkflowConfig) -> None:
             # We warn if the environment changes, instead of invalidating the checkpoints
             was = recorded.pop("environment", None)
             if differences := _differences(recorded, current):
-                raise CheckpointConfigMismatchError(manifest_path, differences)
+                error = CheckpointConfigMismatchError(manifest_path, differences)
+                if not force:
+                    raise error
+                log.warning("%s -- rewriting the manifest because --force was provided", error)
+                manifest_path.write_text(
+                    json.dumps({**current, "environment": environment}, indent=2, sort_keys=True), encoding="utf-8"
+                )
+                continue
             if was is not None and was != environment:
                 log.warning(
                     "%s records results produced with %s, and this run uses %s. The same "

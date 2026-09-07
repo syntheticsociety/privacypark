@@ -115,6 +115,18 @@ def test_changed_generator_timeout_does_not_block_rerun(tmp_path: Path) -> None:
     check_workflow_manifest(make_config(tmp_path, **{"generators.g": generator}))
 
 
+def test_force_rewrites_mismatched_manifest_and_logs_differences(tmp_path: Path, caplog) -> None:
+    check_workflow_manifest(make_config(tmp_path))
+
+    with caplog.at_level(logging.WARNING):
+        check_workflow_manifest(make_config(tmp_path, **{"settings.seed": 8}), force=True)
+
+    (manifest_path,) = manifest_paths(make_config(tmp_path))
+    assert json.loads(manifest_path.read_text())["settings"]["seed"] == 8
+    assert "settings.seed: 7 -> 8" in caplog.text
+    check_workflow_manifest(make_config(tmp_path, **{"settings.seed": 8}))  # the rewrite now matches
+
+
 def test_results_without_a_manifest_are_refused(tmp_path: Path) -> None:
     """Checkpoints written before this check existed could come from any configuration."""
     (tmp_path / "out" / "rep=0").mkdir(parents=True)

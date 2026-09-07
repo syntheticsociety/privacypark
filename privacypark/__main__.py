@@ -58,6 +58,7 @@ def main(
     verbose: Annotated[int, arg(aliases=["-v"]), UseCounterAction] = 0,
     rich_ui: bool = True,
     tqdm: bool = True,
+    force: bool = False,
 ) -> None:
     """Run the workflow defined in a configuration file.
 
@@ -66,6 +67,7 @@ def main(
         verbose: Verbosity level (-v for INFO, -vv for DEBUG).
         rich_ui: Displays an interactive UI.
         tqdm: Enables TQDM progress bars.
+        force: Overrides manifests that no longer match provided configuration.
     """
     if not config.exists():
         sys.exit(f"error: workflow configuration file does not exist: {config}")
@@ -88,7 +90,7 @@ def main(
         # Disable TQDM progress bar
         os.environ["TQDM_DISABLE"] = "1"
 
-    workflow = run_workflow(cfg, config_path=config, no_rich_ui=not rich_ui, verbose=verbose)
+    workflow = run_workflow(cfg, config_path=config, no_rich_ui=not rich_ui, verbose=verbose, force=force)
     asyncio.run(run_until_signalled(workflow))
 
 
