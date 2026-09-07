@@ -61,13 +61,15 @@ def test_two_arms_get_a_verdict_per_phase_and_failures_are_reported(tmp_path: Pa
         _write(tmp_path, _profile("ctgan-gpu", "gpu", rep, gpu_fit, gpu_gen))
     failed = _profile("ctgan-cpu", "cpu", 3, 1, 1, status="failed")
     _write(tmp_path, failed)
+    _write(tmp_path, {**_profile("ctgan-cpu", "cpu", 4, 1, 1, status="failed"), "outcome": "timeout"})
 
     result = _summarize(tmp_path / "out")
 
     assert result.returncode == 0, result.stderr
     assert "GPU x2.9 faster" in result.stdout  # fit: medians 13s vs 4.5s
     assert "no measurable difference" in result.stdout  # generate: the IQRs overlap
-    assert "ctgan-cpu (cpu): 1 failed" in result.stdout
+    assert "ctgan-cpu (cpu): 1 failed" in result.stdout  # a profile without an outcome falls back to its status
+    assert "ctgan-cpu (cpu): 1 timeout" in result.stdout
     assert "3 CPU / 3 GPU" in result.stdout
 
 

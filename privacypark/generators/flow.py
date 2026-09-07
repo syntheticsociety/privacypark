@@ -74,9 +74,18 @@ class MissingSamplesError(PrivacyParkError, FileNotFoundError):
 class GeneratorProcessError(PrivacyParkError, RuntimeError):
     """A generator process failed."""
 
-    def __init__(self, message: str, return_code: int) -> None:
+    def __init__(self, message: str, return_code: int, outcome: str | None = None) -> None:
         self.return_code = return_code
+        self.outcome = outcome  # set when the raiser knows more than the return code says
         super().__init__(message)
+
+
+def _failure_outcome(return_code: int | None) -> str:
+    if return_code == -signal.SIGABRT:
+        return "abort"
+    if return_code is not None and return_code < 0:
+        return "killed"  # no information about provenance, so generic label
+    return "error"
 
 
 _FRAMEWORK_ENV_PREFIXES = ("XLA_", "TF_", "OMP_", "MKL_", "CUDA_")
@@ -322,7 +331,7 @@ class SingleRunGenerator:
                 message,
                 self.worker_log_path,
             )
-            raise GeneratorProcessError(message, process.returncode or -signal.SIGKILL) from None
+            raise GeneratorProcessError(message, process.returncode or -signal.SIGKILL, outcome="timeout") from None
 
     async def _load_result(
         self,
@@ -369,9 +378,11 @@ class SingleRunGenerator:
         *,
         return_code: int | None = None,
         error: str | None = None,
+        outcome: str | None = None,
     ) -> None:
         """Save the timings of a generation run, after a successful or failed run."""
         profile.status = status
+        profile.outcome = outcome
         profile.return_code = return_code
         profile.error = error
         if spawned_at is not None:
@@ -445,7 +456,9 @@ class SingleRunGenerator:
                 result = await self._load_result(output_path, return_code, stdout, stderr)
             except asyncio.CancelledError:
                 self.resource_pool.monitor.mark_process_failed(run_id=run_id, error="cancelled")
-                self._write_profile(profile, scratch_dir, spawned_at, "cancelled", error="cancelled")
+                self._write_profile(
+                    profile, scratch_dir, spawned_at, "cancelled", error="cancelled", outcome="cancelled"
+                )
                 raise
             except GeneratorProcessError as exc:
                 self.resource_pool.monitor.mark_process_failed(
@@ -454,16 +467,24 @@ class SingleRunGenerator:
                     return_code=exc.return_code,
                 )
                 self._write_profile(
-                    profile, scratch_dir, spawned_at, "failed", return_code=exc.return_code, error=str(exc)[:500]
+                    profile,
+                    scratch_dir,
+                    spawned_at,
+                    "failed",
+                    return_code=exc.return_code,
+                    error=str(exc)[:500],
+                    outcome=exc.outcome or _failure_outcome(exc.return_code),
                 )
                 raise
             except Exception as exc:
                 self.resource_pool.monitor.mark_process_failed(run_id=run_id, error=str(exc))
-                self._write_profile(profile, scratch_dir, spawned_at, "failed", error=str(exc)[:500])
+                self._write_profile(profile, scratch_dir, spawned_at, "failed", error=str(exc)[:500], outcome="error")
                 raise
 
             self.resource_pool.monitor.mark_process_finished(run_id=run_id, return_code=return_code)
-            self._write_profile(profile, scratch_dir, spawned_at, "succeeded", return_code=return_code)
+            self._write_profile(
+                profile, scratch_dir, spawned_at, "succeeded", return_code=return_code, outcome="success"
+            )
             return result
 
     @checkpoint(relative_path="{self.sample_df_path.stem}.encoded.parquet")

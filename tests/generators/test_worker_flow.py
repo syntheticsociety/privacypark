@@ -105,6 +105,7 @@ async def test_a_successful_run_writes_its_timing_profile(tmp_path: Path) -> Non
 
     profile = json.loads((tmp_path / "out" / "sample.profile.json").read_text())
     assert profile["status"] == "succeeded"
+    assert profile["outcome"] == "success"
     assert profile["return_code"] == 0
     assert profile["generator"] == "head"
     assert profile["model"] == "builtin:head"
@@ -123,6 +124,7 @@ async def test_a_failed_run_still_writes_its_timing_profile(tmp_path: Path) -> N
 
     profile = json.loads((tmp_path / "out" / "sample.profile.json").read_text())
     assert profile["status"] == "failed"
+    assert profile["outcome"] == "error"
     assert profile["return_code"] != 0
     assert profile["error"]
     assert profile["phases"]["process"] > 0
@@ -205,9 +207,10 @@ async def test_worker_that_never_finishes_is_stopped(tmp_path: Path, caplog) -> 
         start_new_session=True,
     )
 
-    with caplog.at_level(logging.ERROR), pytest.raises(GeneratorProcessError, match="did not finish within 1s"):
+    with caplog.at_level(logging.ERROR), pytest.raises(GeneratorProcessError, match="did not finish within 1s") as exc:
         await runner._run_until_timeout(process)
 
+    assert exc.value.outcome == "timeout"
     assert process.returncode is not None
 
     cancelled = [record for record in caplog.records if "Cancelled" in record.getMessage()]
@@ -394,6 +397,16 @@ def test_generator_timeout_overrides_workflow_timeout(tmp_path: Path) -> None:
 
     assert runner.timeout == 5
     assert flow.timeout == 3600  # other generators keep the workflow-wide value
+
+
+@pytest.mark.parametrize(
+    ("return_code", "outcome"),
+    [(-signal.SIGABRT, "abort"), (-signal.SIGKILL, "killed"), (1, "error"), (None, "error")],
+)
+def test_failed_runs_are_classified_by_their_exit_code(return_code, outcome) -> None:
+    from privacypark.generators.flow import _failure_outcome
+
+    assert _failure_outcome(return_code) == outcome
 
 
 def test_worker_caps_torch_memory_to_the_granted_share(monkeypatch) -> None:

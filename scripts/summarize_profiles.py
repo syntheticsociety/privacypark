@@ -72,9 +72,11 @@ def print_failures(profiles: pd.DataFrame) -> None:
     if failed.empty:
         return
     print(f"\n{len(failed)} run(s) did not succeed and are left out of the timings:")
-    counts = failed.groupby(["generator", "device", "status"]).size()
-    for (generator, device, status), count in counts.items():
-        print(f"  {generator} ({device}): {count} {status}")
+    outcomes = failed.get("outcome")  # for older profiles
+    failed = failed.assign(outcome=failed["status"] if outcomes is None else outcomes.fillna(failed["status"]))
+    counts = failed.groupby(["generator", "device", "outcome"]).size()
+    for (generator, device, outcome), count in counts.items():
+        print(f"  {generator} ({device}): {count} {outcome}")
 
 
 def _overlaps(one: pd.Series, other: pd.Series) -> bool:
