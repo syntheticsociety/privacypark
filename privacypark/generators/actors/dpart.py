@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import itertools
+import math
 import random
 import warnings
 
@@ -57,6 +58,7 @@ def _seeded_diffprivlib(seed: int | None) -> Iterator[None]:
 
 class DPartModelProtocol(Protocol):
     bounds: dict[str, dict[str, Any]]
+    methods: dict[str, Any]
 
     def fit(self, data: pd.DataFrame) -> Any: ...
     def sample(self, count: int) -> pd.DataFrame: ...
@@ -101,10 +103,44 @@ class DPartActor(BoundsMixin, AbstractActor[DPartModelProtocol]):
         )
         raise ValueError(msg)
 
+    def _feature_magnitudes(self) -> dict[str, float]:
+        """Largest value each encoded column can reach.
+
+        For DPart, we encode categorical features as ordinals (0 .. n-1) and use min-max for numeric ones in [0, 1].
+        """
+        magnitudes: dict[str, float] = {}
+        for column, bound in (self._bounds or {}).items():
+            categories = bound.get("categories")
+            magnitudes[column] = float(max(len(categories) - 1, 0)) if categories is not None else 1.0
+        return magnitudes
+
+    def _classifier_data_norm(self) -> float:
+        """PATCH: Clipping norm for DPsynthpop's DP logistic regressions: dpart's constant ``__ROOT__``
+        feature gives the first fitted column an all-zero feature matrix, so diffprivlib derives
+        ``data_norm = 0`` from the data by mistake. Measuring it also leaks privacy."""
+        # DPart's default network gives each column at most n_parents=2 parents
+        largest = sorted(self._feature_magnitudes().values(), reverse=True)[:2]
+        return max(math.sqrt(sum(magnitude**2 for magnitude in largest)), 1.0)
+
+    def _default_dpsynthpop_methods(self, data: pd.DataFrame) -> dict[str, Any]:
+        from dpart.methods import LinearRegression, LogisticRegression
+
+        data_norm = self._classifier_data_norm()
+        self._log_debug("Using DP logistic regression clipping norm %s", data_norm)
+        return {
+            column: (
+                LogisticRegression(data_norm=data_norm) if data[column].dtype == "category" else LinearRegression()
+            )
+            for column in data.columns
+        }
+
     def fit(self, model: DPartModelProtocol, data: pd.DataFrame) -> None:
         """Fit the model without any keyword arguments."""
         if self._model_name == "dpsynthpop":
             self._reject_constant_columns(data)
+            if self._model_params.get("epsilon") is not None:
+                for column, method in self._default_dpsynthpop_methods(data).items():
+                    model.methods.setdefault(column, method)
         if self._model_params.get("epsilon") is None:
             self._log_warning(
                 "No 'epsilon' configured for dpart model %r: DPart fits without a privacy budget, "

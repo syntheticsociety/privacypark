@@ -3,6 +3,8 @@ import pytest
 
 pytest.importorskip("sklearn", reason="dpart's tests need scikit-learn; run `pixi run -e env-tests-dpart pytest`")
 
+import logging
+
 from types import SimpleNamespace
 
 import numpy as np
@@ -103,6 +105,20 @@ def test_dpsynthpop_rejects_constant_columns_it_cannot_fit(columns: list[str]) -
 
     with pytest.raises(ValueError, match="DPsynthpop fits a classifier per column"):
         actor.fit_and_generate(data, _random_seed=SEED)
+
+
+def test_dpsynthpop_fits_a_categorical_first_column(caplog) -> None:
+    # dpart's constant __ROOT__ feature gives the first fitted column an all-zero feature
+    # matrix; diffprivlib used to derive data_norm = 0 from it and refuse to clip
+    rng = np.random.default_rng(3)
+    data = pd.DataFrame({"cat": rng.choice(["a", "b", "c"], 120), "other": rng.choice(["x", "y"], 120)})
+    actor = make_actor("dpart", "dpsynthpop", {"epsilon": 1.0}, data=data)
+
+    with caplog.at_level(logging.WARNING):
+        generated = actor.fit_and_generate(data, _random_seed=SEED)
+
+    assert generated.shape == data.shape
+    assert "privacy issue" not in caplog.text
 
 
 def test_dpsynthpop_still_fits_when_every_column_varies() -> None:
