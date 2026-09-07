@@ -2,8 +2,11 @@ import asyncio
 import json
 import logging
 import signal
+import sys
 
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -11,7 +14,7 @@ import pytest
 
 from privacypark.datatypes.workflow import Generator
 from privacypark.generators.flow import GeneratorProcessError, SingleRunGenerator
-from privacypark.generators.worker import WORKER_LOG_PREFIX, MarkedRecordFormatter
+from privacypark.generators.worker import WORKER_LOG_PREFIX, MarkedRecordFormatter, _cap_torch_gpu_memory
 from privacypark.ui.runtime import RuntimeMonitor
 from privacypark.utils.resources import ResourcePool
 from privacypark.utils.stream_pipe import OutputReader
@@ -269,34 +272,37 @@ class TestMarginalsSurviveTheRoundTrip:
         assert abs(synthetic["bmi"].std() - df["bmi"].std()) < width + 0.5
 
 
+def _environment(tmp_path: Path, seed: int | None = None, **config: object) -> dict[str, str]:
+    """Build a worker environment, optionally overriding fields of the provider config."""
+    runner = _runner(tmp_path)
+    if config:
+        runner.provider_config = replace(runner.provider_config, **config)
+    return runner._worker_environment(seed, scratch=tmp_path)
+
+
 class TestTheWorkerEnvironment:
     def test_a_configured_seed_wins_over_the_environment(self, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.setenv("PYTHONHASHSEED", "random")  # as several CI runners export
 
-        assert _runner(tmp_path)._worker_environment(12345)["PYTHONHASHSEED"] == "12345"
+        assert _environment(tmp_path, seed=12345)["PYTHONHASHSEED"] == "12345"
 
     @pytest.mark.parametrize("seed", [7, None])
     def test_every_run_pins_every_thread_variable(self, tmp_path: Path, monkeypatch, seed) -> None:
         monkeypatch.setenv("OMP_NUM_THREADS", "64")
 
-        environment = _runner(tmp_path)._worker_environment(seed)
+        environment = _environment(tmp_path, seed=seed)
 
         for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
             assert environment[variable] == "1", variable
 
     def test_it_follows_the_cpus_the_provider_reserves(self, tmp_path: Path) -> None:
-        import dataclasses
-
-        runner = _runner(tmp_path)
-        runner.provider_config = dataclasses.replace(runner.provider_config, num_cpus=4.0)
-
-        assert runner._worker_environment(7)["OMP_NUM_THREADS"] == "4"
+        assert _environment(tmp_path, seed=7, num_cpus=4.0)["OMP_NUM_THREADS"] == "4"
 
     def test_without_a_seed_the_hash_seed_is_left_alone(self, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.setenv("PYTHONHASHSEED", "random")
         monkeypatch.delenv("CUBLAS_WORKSPACE_CONFIG", raising=False)
 
-        environment = _runner(tmp_path)._worker_environment(None)
+        environment = _environment(tmp_path)
 
         assert environment["PYTHONHASHSEED"] == "random"
         assert "CUBLAS_WORKSPACE_CONFIG" not in environment
@@ -304,7 +310,85 @@ class TestTheWorkerEnvironment:
     def test_a_deliberate_cublas_configuration_is_kept(self, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.setenv("CUBLAS_WORKSPACE_CONFIG", ":16:8")  # as deterministic as the default
 
-        assert _runner(tmp_path)._worker_environment(1)["CUBLAS_WORKSPACE_CONFIG"] == ":16:8"
+        assert _environment(tmp_path, seed=1)["CUBLAS_WORKSPACE_CONFIG"] == ":16:8"
+
+    def test_inherited_framework_variables_do_not_reach_the_worker(self, tmp_path: Path, monkeypatch) -> None:
+        polluted = ("XLA_FLAGS", "TF_CPP_MIN_LOG_LEVEL", "CUDA_LAUNCH_BLOCKING", "MKL_DEBUG_CPU_TYPE")
+        for variable in polluted:
+            monkeypatch.setenv(variable, "inherited junk")
+
+        environment = _environment(tmp_path)
+
+        assert not [variable for variable in polluted if variable in environment]
+
+    def test_provider_variables_are_applied_and_xla_flags_merge(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setattr("privacypark.utils.random.STRICT_DETERMINISM", True)
+
+        environment = _environment(
+            tmp_path,
+            env_vars={"TF_CPP_MIN_LOG_LEVEL": "3"},
+            cpu_env_vars={"XLA_FLAGS": "--from-cpu-config"},
+            deterministic_env_vars={"XLA_FLAGS": "--from-deterministic-config"},
+        )
+
+        assert environment["TF_CPP_MIN_LOG_LEVEL"] == "3"
+        assert environment["XLA_FLAGS"] == "--from-cpu-config --from-deterministic-config"
+
+    def test_the_scratch_placeholder_expands_to_the_shared_directory(self, tmp_path: Path) -> None:
+        environment = _environment(tmp_path, cpu_env_vars={"JAX_COMPILATION_CACHE_DIR": "{scratch}/jax"})
+
+        assert environment["JAX_COMPILATION_CACHE_DIR"] == f"{tmp_path}/jax"
+
+    def _gpu_runner(self, tmp_path: Path, share: float) -> SingleRunGenerator:
+        runner = _runner(tmp_path)
+        runner.resource_pool = ResourcePool(num_gpus=1, num_cpus=1)
+        runner.provider_config = replace(runner.provider_config, num_gpus=share, cpu_env_vars={"XLA_FLAGS": "--cpu"})
+        return runner
+
+    def test_a_gpu_run_skips_cpu_variables_and_caps_its_memory_share(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+        runner = self._gpu_runner(tmp_path, share=0.5)
+
+        environment = runner._worker_environment(None, scratch=tmp_path)
+
+        assert "XLA_FLAGS" not in environment
+        assert environment["XLA_PYTHON_CLIENT_PREALLOCATE"] == "false"
+        assert environment["XLA_PYTHON_CLIENT_MEM_FRACTION"] == "0.5"
+        assert environment["PRIVACYPARK_GPU_MEMORY_FRACTION"] == "0.5"
+
+    def test_a_full_gpu_share_is_not_capped(self, tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+        runner = self._gpu_runner(tmp_path, share=1.0)
+
+        environment = runner._worker_environment(None, scratch=tmp_path)
+
+        assert "XLA_PYTHON_CLIENT_MEM_FRACTION" not in environment
+        assert "PRIVACYPARK_GPU_MEMORY_FRACTION" not in environment
+
+
+def test_a_previous_worker_log_is_kept_not_deleted(tmp_path: Path) -> None:
+    runner = _runner(tmp_path)
+    runner.worker_log_path.write_text("previous attempt")
+
+    log_path = runner._rotate_worker_log()
+
+    assert log_path == runner.worker_log_path
+    assert not log_path.exists()
+    (kept,) = log_path.parent.glob("*.worker.log.*")
+    assert kept.read_text() == "previous attempt"
+
+
+def test_worker_caps_torch_memory_to_the_granted_share(monkeypatch) -> None:
+    fractions: list[float] = []
+    fake_torch = SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: True, set_per_process_memory_fraction=fractions.append)
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setenv("PRIVACYPARK_GPU_MEMORY_FRACTION", "0.5")
+
+    _cap_torch_gpu_memory()
+
+    assert fractions == [0.5]
 
 
 def _marked(message: str, *, level: int = logging.WARNING, **fields: object) -> str:

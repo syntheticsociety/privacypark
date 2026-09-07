@@ -26,6 +26,7 @@ class ProviderConfig:
     pixi_env: str | None = None
     cpu_pixi_env: str | None = None
     env_vars: dict[str, str] = field(default_factory=dict)
+    cpu_env_vars: dict[str, str] = field(default_factory=dict)
     deterministic_env_vars: dict[str, str] = field(default_factory=dict)  # applied only from settings.deterministic
     nominal_encoder: NominalEncoderType = "OrdinalEncoder"
     continuous_encoder: ContinuousEncoderType = "minmax"
