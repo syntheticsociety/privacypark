@@ -10,12 +10,6 @@ import pandas as pd
 from privacypark.generators import worker
 
 
-def test_worker_parser_accepts_params_file() -> None:
-    args = worker.build_parser().parse_args(["params.json"])
-
-    assert args.params_file == Path("params.json")
-
-
 def test_worker_loads_configuration_from_file(tmp_path: Path, monkeypatch, mocker) -> None:
     params = {
         "model": "test:example",
@@ -62,7 +56,7 @@ def test_worker_loads_configuration_from_file(tmp_path: Path, monkeypatch, mocke
     to_parquet = mocker.patch.object(pd.DataFrame, "to_parquet")
     seed_random = mocker.patch.object(worker, "seed_random")
 
-    worker.main([str(params_path)])
+    worker.main(params_path)
 
     read_parquet.assert_called_once_with(params["input"])
     ensure_numpy_dtypes.assert_called_once_with(source)

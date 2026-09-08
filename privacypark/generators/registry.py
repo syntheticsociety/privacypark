@@ -36,8 +36,6 @@ class ProviderConfig:
 
     def env_for(self, *, has_gpus: bool) -> str | None:
         """Return the pixi environment to run this provider in on this machine."""
-        if callable(self.num_gpus):
-            raise TypeError("env_for() needs a model-resolved config; resolve_provider() first.")
         if self.cpu_pixi_env is not None and (not has_gpus or self.num_gpus == 0):
             return self.cpu_pixi_env
         return self.pixi_env
@@ -47,10 +45,6 @@ class GeneratorRegistry:
     """Registry for synthetic data generator subprocess metadata."""
 
     _providers: ClassVar[dict[str, ProviderConfig]] = {}
-
-    @classmethod
-    def register(cls, provider: str, config: ProviderConfig) -> None:
-        cls._providers[provider] = config
 
     @staticmethod
     def provider_names() -> list[str]:
@@ -86,8 +80,6 @@ class GeneratorRegistry:
             config,
             num_cpus=cls._resolve_amount(config.num_cpus, model),
             num_gpus=cls._resolve_amount(config.num_gpus, model),
-            env_vars=dict(config.env_vars),
-            deterministic_env_vars=dict(config.deterministic_env_vars),
         )
 
     @classmethod
@@ -130,7 +122,7 @@ def register_provider(provider: str, **metadata: Any) -> Callable[[ActorT], Acto
         for flag, method in (("needs_bounds", "set_bounds"), ("needs_domain", "set_domain")):
             if getattr(config, flag) != hasattr(actor, method):
                 raise TypeError(f"{actor.__name__}: {flag} and {method}() must agree; declare both or neither.")
-        GeneratorRegistry.register(provider, config)
+        GeneratorRegistry._providers[provider] = config  # noqa: SLF001 (decorator is registry's only writer)
         return actor
 
     return decorator
