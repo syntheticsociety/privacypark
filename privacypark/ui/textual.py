@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 class ModuleProgress(Static):
     """Show module and task progress."""
 
-    STATUS_STYLES: ClassVar[dict[str, str]] = {"inprogress": "bold", "complete": "bold green", "failed": "bold red"}
+    STATUS_STYLES: ClassVar[dict[str, str]] = {"complete": "bold green", "failed": "bold red"}
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -97,7 +97,6 @@ class TextualUI(App):
 
     TITLE = "🦕 PrivacyPark 🦖"
     JOIN_TIMEOUT = 15.0
-    JOIN_GRACE = 15.0
     UPDATE_TIMEOUT = 5.0
     MAX_ACTIVITY_LINES = 2_000
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -108,7 +107,6 @@ class TextualUI(App):
     def __init__(self, callback, *, monitor=None, **kwargs):
         super().__init__(**kwargs)
         self.theme = "nord"
-        self.callback_started = False
         self.callback = callback
         self.callback_thread = None
         self.callback_loop: asyncio.AbstractEventLoop | None = None
@@ -132,10 +130,9 @@ class TextualUI(App):
 
     def _is_interactive(self) -> bool:
         """Whether someone is at the keyboard to read the final screen and quit."""
-        stream = sys.stdin
         try:
-            return stream is not None and stream.isatty()
-        except (AttributeError, ValueError):
+            return sys.stdin is not None and sys.stdin.isatty()
+        except ValueError:  # closed stream
             return False
 
     def _exit_when_unattended(self) -> None:
@@ -148,10 +145,7 @@ class TextualUI(App):
             with contextlib.suppress(RuntimeError):
                 loop.call_soon_threadsafe(self.exit)
 
-    def call_callback_once(self):
-        if self.callback_started:
-            return
-        self.callback_started = True
+    def start_callback(self) -> None:
         loop = asyncio.new_event_loop()
         task = loop.create_task(self.callback())
         self.callback_loop = loop
@@ -189,8 +183,8 @@ class TextualUI(App):
         if thread is not None and thread.is_alive():
             await asyncio.to_thread(thread.join, self.JOIN_TIMEOUT)
             if thread.is_alive():
-                log.warning("Still terminating workers... (forcing exit in %.0f s)", self.JOIN_GRACE)
-                await asyncio.to_thread(thread.join, self.JOIN_GRACE)
+                log.warning("Still terminating workers... (forcing exit in %.0f s)", self.JOIN_TIMEOUT)
+                await asyncio.to_thread(thread.join, self.JOIN_TIMEOUT)
                 if thread.is_alive():
                     log.error("Workers did not terminate; forcing process exit")
                     logging.shutdown()
@@ -226,7 +220,7 @@ class TextualUI(App):
         yield Footer()
 
         self.running_loop = asyncio.get_event_loop()
-        self.call_callback_once()
+        self.start_callback()
 
     def on_mount(self) -> None:
         if self.monitor is None:

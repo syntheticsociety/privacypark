@@ -59,7 +59,7 @@ async def test_shutdown_stops_callback_thread() -> None:
             raise
 
     ui = TextualUI(callback)
-    ui.call_callback_once()
+    ui.start_callback()
     assert started.wait(timeout=5)
 
     await ui.wait_for_callback()
@@ -77,7 +77,7 @@ async def test_cancelled_run_is_recorded_as_a_failure() -> None:
         raise BaseExceptionGroup("1/1 generator(s) failed", [asyncio.CancelledError()])
 
     ui = TextualUI(callback)
-    ui.call_callback_once()
+    ui.start_callback()
     await ui.wait_for_callback()
 
     assert isinstance(ui.callback_error, BaseExceptionGroup)
@@ -98,7 +98,7 @@ async def test_callback_state_is_set_before_thread_starts(mocker) -> None:
         start(thread)
 
     patched_start = mocker.patch.object(threading.Thread, "start", checked_start)
-    ui.call_callback_once()
+    ui.start_callback()
     mocker.stop(patched_start)
     await ui.wait_for_callback()
 
@@ -179,17 +179,10 @@ def test_unattended_run_closes_the_interface(mocker, at_the_keyboard: bool, clos
     assert ui.running_loop.call_soon_threadsafe.called is closes
 
 
-def test_headless_run_counts_as_unattended(mocker) -> None:
-    mocker.patch("privacypark.ui.textual.sys.stdin", Mock(isatty=Mock(return_value=False)))
-    mocker.patch.object(TextualUI, "is_headless", property(lambda self: True))
-
-    assert not TextualUI(_no_work)._is_interactive()
-
-
 @pytest.mark.asyncio
 async def test_waiting_for_the_callback_twice_is_harmless() -> None:
     ui = TextualUI(_no_work)
-    ui.call_callback_once()
+    ui.start_callback()
 
     await ui.wait_for_callback()
     await ui.wait_for_callback()
