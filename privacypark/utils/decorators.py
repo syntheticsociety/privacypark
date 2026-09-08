@@ -31,27 +31,18 @@ def deterministic(fn: Callable[P, T]) -> Callable[..., T]:
         )
         raise TypeError(msg)
 
-    def reset_seed(_random_seed: int | None = None, _random_seed_offset: int | None = None):
-        if _random_seed is None:
-            _random_seed = pp_random.RANDOM_SEED
-        if _random_seed_offset is None:
-            _random_seed_offset = 0
-        if _random_seed is None:
-            return
-        log.info("Seeding random number generators with seed %i", _random_seed + _random_seed_offset)
-        seed_random(_random_seed + _random_seed_offset)
-
     @functools.wraps(fn)
-    def decorated(*args: Any, _random_seed: int | None = None, _random_seed_offset: int | None = None, **kwargs: Any):
-        reset_seed(_random_seed, _random_seed_offset)
+    def decorated(*args: Any, _random_seed: int | None = None, **kwargs: Any):
+        seed = pp_random.RANDOM_SEED if _random_seed is None else _random_seed
+        if seed is not None:
+            log.info("Seeding random number generators with seed %i", seed)
+            seed_random(seed)
         return fn(*args, **kwargs)
 
     sig = inspect.signature(fn)
     params = list(sig.parameters.values())
     if "_random_seed" not in sig.parameters:
         params.append(inspect.Parameter("_random_seed", inspect.Parameter.KEYWORD_ONLY, default=None))
-    if "_random_seed_offset" not in sig.parameters:
-        params.append(inspect.Parameter("_random_seed_offset", inspect.Parameter.KEYWORD_ONLY, default=0))
     fn.__signature__ = sig.replace(parameters=params)  # type: ignore[attr-defined]
 
     return decorated
@@ -124,7 +115,7 @@ class CheckpointManager:
 
 def checkpoint(
     *, relative_path: Path | str, no_reload: bool = False
-) -> Callable[[Callable[P, T] | Callable[P, Awaitable[T]]], Callable[..., Any]]:
+) -> Callable[[Callable[P, Awaitable[T]]], Callable[..., Any]]:
     """This decorator prevents redundant function execution by checking for and creating checkpoint files.
     It can also persist and reload function results.
 
@@ -138,9 +129,11 @@ def checkpoint(
         Decorator for the method to checkpoint
     """
 
-    def decorate(fn: Callable[P, T] | Callable[P, Awaitable[T]]) -> Callable[..., Any]:
+    def decorate(fn: Callable[P, Awaitable[T]]) -> Callable[..., Any]:
         if next(iter(inspect.signature(fn).parameters), None) not in ("self", "cls"):
             raise ValueError(f"@checkpoint is only supported for instance methods, but {fn.__name__} is a function")
+        if not inspect.iscoroutinefunction(fn):
+            raise TypeError(f"@checkpoint is only supported for async methods, but {fn.__name__} is not async")
 
         def get_checkpoint_path(args, kwargs) -> Path:
             if not args:
@@ -152,29 +145,7 @@ def checkpoint(
             return Path(obj.output_path) / _format_path_with_params(fn, obj, args[1:], kwargs, relative_path)
 
         @functools.wraps(fn)
-        async def async_wrapper(*args, **kwargs):
-            checkpoint_path = get_checkpoint_path(args, kwargs)
-
-            # Return early if checkpoint exists and we're not forcing
-            if checkpoint_path.exists():
-                if no_reload or checkpoint_path.suffix == ".chk":
-                    return None
-                return CheckpointManager.load(checkpoint_path)
-
-            # Otherwise run the function (guarded by the iscoroutinefunction check below)
-            result = await fn(*args, **kwargs)  # type: ignore[misc]
-
-            # Save checkpoint or result
-            checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-            if checkpoint_path.suffix == ".chk":
-                checkpoint_path.touch()
-                return None
-            CheckpointManager.save(result, checkpoint_path)
-            return None if no_reload else result
-
-        @functools.wraps(fn)
-        def sync_wrapper(*args, **kwargs):
-            # Get checkpoint path
+        async def wrapper(*args, **kwargs):
             checkpoint_path = get_checkpoint_path(args, kwargs)
 
             # Return early if checkpoint exists
@@ -183,18 +154,16 @@ def checkpoint(
                     return None
                 return CheckpointManager.load(checkpoint_path)
 
-            # Otherwise run the function
-            result = fn(*args, **kwargs)
+            result = await fn(*args, **kwargs)
 
             # Save checkpoint or result
             checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
             if checkpoint_path.suffix == ".chk":
                 checkpoint_path.touch()
                 return None
-
             CheckpointManager.save(result, checkpoint_path)
             return None if no_reload else result
 
-        return async_wrapper if inspect.iscoroutinefunction(fn) else sync_wrapper
+        return wrapper
 
     return decorate

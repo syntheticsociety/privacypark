@@ -41,8 +41,8 @@ async def test_small_jobs_share_one_gpu() -> None:
     pool = ResourcePool(num_gpus=2, num_cpus=8)
 
     async with (
-        pool.acquire(num_gpus=0.1) as gpu_a,
-        pool.acquire(num_gpus=0.1) as gpu_b,
+        pool.acquire(num_gpus=0.1, run_id="a") as gpu_a,
+        pool.acquire(num_gpus=0.1, run_id="b") as gpu_b,
     ):
         assert gpu_a == 0
         assert gpu_b == 0
@@ -68,9 +68,9 @@ async def test_small_jobs_leave_second_gpu_free() -> None:
     pool = ResourcePool(num_gpus=2, num_cpus=8)
 
     async with (
-        pool.acquire(num_gpus=0.1),
-        pool.acquire(num_gpus=0.1),
-        pool.acquire(num_gpus=1.0, timeout=0.5) as gpu,
+        pool.acquire(num_gpus=0.1, run_id="a"),
+        pool.acquire(num_gpus=0.1, run_id="b"),
+        pool.acquire(num_gpus=1.0, run_id="large") as gpu,
     ):
         assert gpu == 1
 
@@ -80,14 +80,14 @@ async def test_released_gpu_is_fully_free() -> None:
     pool = ResourcePool(num_gpus=1, num_cpus=8)
 
     async with (
-        pool.acquire(num_gpus=0.1),
-        pool.acquire(num_gpus=0.1),
-        pool.acquire(num_gpus=0.1),
+        pool.acquire(num_gpus=0.1, run_id="a"),
+        pool.acquire(num_gpus=0.1, run_id="b"),
+        pool.acquire(num_gpus=0.1, run_id="c"),
     ):
         pass
 
     assert pool._gpus[0].used == 0.0
-    async with pool.acquire(num_gpus=1.0, timeout=0.5) as gpu:
+    async with pool.acquire(num_gpus=1.0, run_id="large") as gpu:
         assert gpu == 0
 
 
@@ -98,12 +98,12 @@ async def test_waiting_job_starts_when_gpu_is_free() -> None:
     selected_gpus: list[int | None] = []
 
     async def waiting_job() -> None:
-        async with pool.acquire(num_gpus=1.0) as gpu:
+        async with pool.acquire(num_gpus=1.0, run_id="waiting") as gpu:
             started.set()
             selected_gpus.append(gpu)
 
-    async with pool.acquire(num_gpus=1.0) as first_gpu:
-        async with pool.acquire(num_gpus=1.0) as second_gpu:
+    async with pool.acquire(num_gpus=1.0, run_id="first") as first_gpu:
+        async with pool.acquire(num_gpus=1.0, run_id="second") as second_gpu:
             task = asyncio.create_task(waiting_job())
             await asyncio.sleep(0.05)
             assert not started.is_set()
@@ -119,16 +119,16 @@ async def test_gpu_not_used_while_waiting_for_cpu() -> None:
     started = asyncio.Event()
     release_cpu = asyncio.Event()
 
-    async def cpu_only_job() -> None:
-        async with pool.acquire(num_gpus=0.0, num_cpus=1):
+    async def cpu_only_job(index: int) -> None:
+        async with pool.acquire(num_gpus=0.0, num_cpus=1, run_id=f"cpu{index}"):
             await release_cpu.wait()
 
     async def gpu_job() -> None:
-        async with pool.acquire(num_gpus=1.0, num_cpus=1):
+        async with pool.acquire(num_gpus=1.0, num_cpus=1, run_id="gpu"):
             started.set()
             await release_cpu.wait()
 
-    cpu_tasks = [asyncio.create_task(cpu_only_job()) for _ in range(2)]
+    cpu_tasks = [asyncio.create_task(cpu_only_job(index)) for index in range(2)]
     await asyncio.sleep(0.02)
 
     gpu_task = asyncio.create_task(gpu_job())
@@ -177,9 +177,9 @@ async def test_waiting_jobs_start_in_queue_order() -> None:
 async def test_gpu_request_without_gpus_falls_back_to_cpu(caplog) -> None:
     pool = ResourcePool(num_gpus=0, num_cpus=4)
     with caplog.at_level(logging.WARNING, logger="privacypark.utils.resources"):
-        async with pool.acquire(num_gpus=1.0) as gpu:
+        async with pool.acquire(num_gpus=1.0, run_id="a") as gpu:
             assert gpu is None
-        async with pool.acquire(num_gpus=0.5) as gpu:
+        async with pool.acquire(num_gpus=0.5, run_id="b") as gpu:
             assert gpu is None
     warnings = [r for r in caplog.records if "machine has none" in r.getMessage()]
     assert len(warnings) == 1
@@ -189,7 +189,7 @@ async def test_gpu_request_without_gpus_falls_back_to_cpu(caplog) -> None:
 async def test_request_larger_than_any_gpu_raises() -> None:
     pool = ResourcePool(num_gpus=2, num_cpus=8)
     with pytest.raises(RuntimeError, match="single GPU"):
-        async with pool.acquire(num_gpus=2.0):
+        async with pool.acquire(num_gpus=2.0, run_id="large"):
             pass
 
 
@@ -197,5 +197,5 @@ async def test_request_larger_than_any_gpu_raises() -> None:
 async def test_cpu_request_larger_than_pool_raises() -> None:
     pool = ResourcePool(num_gpus=1, num_cpus=2)
     with pytest.raises(RuntimeError, match="CPU slot"):
-        async with pool.acquire(num_gpus=0.1, num_cpus=4):
+        async with pool.acquire(num_gpus=0.1, num_cpus=4, run_id="greedy"):
             pass
