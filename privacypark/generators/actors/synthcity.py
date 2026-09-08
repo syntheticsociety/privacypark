@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+
 from typing import Any, Protocol
 
 import pandas as pd
@@ -57,8 +59,6 @@ class SynthCityActor(AbstractActor[SynthCityModelProtocol]):
 
     def _warn_unconfigured_budget(self, plugin_params: dict[str, Any]) -> None:
         """Warn when a differentially private plugin will fall back to the library's default budget."""
-        import inspect
-
         try:
             signature = inspect.signature(self._get_model_cls(self._model_name).__init__)
         except (TypeError, ValueError):  # pragma: no cover - a plugin without an inspectable init

@@ -13,8 +13,6 @@ from privacypark.generators.registry import register_provider
 
 
 class RAPppModelProtocol(Protocol):
-    seed: int
-
     def fit(self, data: pd.DataFrame, **kwargs: Any) -> Any: ...
     def sample(self, count: int) -> pd.DataFrame: ...
 

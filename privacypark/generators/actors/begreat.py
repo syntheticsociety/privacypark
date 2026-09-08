@@ -23,10 +23,6 @@ MAX_SAMPLE_ATTEMPTS = 4
 #: be-great default for ``sample(k=...)``, the generation batch size.
 DEFAULT_SAMPLE_BATCH = 100
 
-DEFAULT_MODEL_PARAMS: dict[str, Any] = {
-    "save_strategy": "no",  # stops the HF trainer from writing a full checkpoint every 500 steps
-}
-
 
 class GReaTModelProtocol(Protocol):
     def fit(self, data: pd.DataFrame, **kwargs: Any) -> Any: ...
@@ -52,35 +48,29 @@ class BeGreatActor(AbstractActor[GReaTModelProtocol]):
 
     def build_model(
         self,
-        data: pd.DataFrame,  # noqa: ARG002 - the model is built from parameters only
+        data: pd.DataFrame,
         *,
         llm: str = "distilgpt2",
         **model_params: Any,
     ) -> GReaTModelProtocol:
-        params = {**DEFAULT_MODEL_PARAMS, **model_params}
+        # save_strategy "no" stops HF trainer from writing a full checkpoint every 500 steps
+        params = {"save_strategy": "no", **model_params}
         self._set_seed(params, "seed")
         self._log_info("Fine-tuning %s", llm)
-        model_cls = self._get_model_cls(self._model_name)
-        return model_cls(llm=llm, **params)
-
-    def _max_length(self) -> int:
-        return max(MIN_MAX_LENGTH, TOKENS_PER_COLUMN * len(self._columns or []))
-
-    def _sample_once(self, model: GReaTModelProtocol, count: int, gen_params: dict[str, Any]) -> pd.DataFrame:
-        """Make one sampling attempt."""
-        params = {"max_length": self._max_length(), **gen_params}
-        params["k"] = max(1, min(int(params.get("k", DEFAULT_SAMPLE_BATCH)), count))
-        return model.sample(n_samples=count, **params)
+        return super().build_model(data, llm=llm, **params)
 
     def generate(
         self, model: GReaTModelProtocol, count: int, *, device: str = "auto", **gen_params: Any
     ) -> pd.DataFrame:
         """Sample exactly ``count`` rows, retrying short results."""
         gen_params["device"] = device
+        gen_params.setdefault("max_length", max(MIN_MAX_LENGTH, TOKENS_PER_COLUMN * len(self._columns or [])))
         frames: list[pd.DataFrame] = []
         generated = 0
         for attempt in range(MAX_SAMPLE_ATTEMPTS):
-            frame = self._sample_once(model, count - generated, gen_params)
+            remaining = count - generated
+            batch = max(1, min(int(gen_params.get("k", DEFAULT_SAMPLE_BATCH)), remaining))
+            frame = model.sample(n_samples=remaining, **{**gen_params, "k": batch})
             if not frame.empty:
                 frames.append(frame)
                 generated += len(frame)
