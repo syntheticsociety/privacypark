@@ -14,6 +14,7 @@ from privacypark.core.exceptions import ModelNotFoundError, UnknownParameterErro
 from privacypark.generators.registry import GeneratorRegistry
 
 from .helpers import DATASETS, SEED, dataset, make_actor, runs_here
+from tests.generators.actor.helpers import model_instance
 
 
 # Small config to keep test suite fast
@@ -223,7 +224,7 @@ def test_an_unknown_model_name_is_rejected(provider):
     actor = make_actor(provider, "nonexistent_model", quirks(provider, "params", {}))
 
     with pytest.raises(ModelNotFoundError):
-        actor.get_model_instance()
+        model_instance(actor)
 
 
 def test_every_provider_has_cases():

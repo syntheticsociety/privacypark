@@ -13,6 +13,7 @@ from privacypark.generators.registry import GeneratorRegistry
 from privacypark.utils import random as pp_random
 
 from .helpers import MockModel
+from tests.generators.actor.helpers import model_instance
 
 
 DATA = pd.DataFrame({"a": [1, 2, 3]})
@@ -118,7 +119,7 @@ CONSTRUCTOR_SEEDED = [
 def _model_instance(provider: str, model: str, mocker, model_params=None, *, seed: int | None):
     actor = GeneratorRegistry.provider_config(provider).actor(model, model_params=model_params or {}, seed=seed)
     mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
-    return actor.get_model_instance()
+    return model_instance(actor)
 
 
 @pytest.mark.parametrize(("provider", "model", "kwarg"), CONSTRUCTOR_SEEDED)

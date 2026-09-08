@@ -103,15 +103,9 @@ class AbstractActor(Generic[ModelT]):
         self._gen_params = bind_params(self.generate, gen_params, "gen_params")
         self.phase_timings: dict[str, float] = {}
 
-    def _log(self, level, *args, **kwargs) -> None:
-        logger = logging.getLogger(__name__)
-        prefix = f"[{self.get_class_name()}]"
-        if args:
-            message = f"{prefix} {args[0]}"
-            new_args = (message, *args[1:])
-        else:
-            new_args = (prefix,)
-        logger.log(level, *new_args, **kwargs)
+    def _log(self, level: int, message: str, *args: Any, **kwargs: Any) -> None:
+        prefixed = f"[{self.__class__.__name__}] {message}"
+        logging.getLogger(__name__).log(level, prefixed, *args, **kwargs)
 
     def _log_debug(self, *args, **kwargs) -> None:
         self._log(logging.DEBUG, *args, **kwargs)
@@ -125,9 +119,6 @@ class AbstractActor(Generic[ModelT]):
     @staticmethod
     def _load_models() -> Mapping[str, type[Any]]:
         return {}
-
-    def get_class_name(self) -> str:
-        return self.__class__.__name__
 
     def _get_model_cls(self, model_name: str) -> type[ModelT]:
         models = self._load_models()
@@ -165,10 +156,6 @@ class AbstractActor(Generic[ModelT]):
     def generate(self, model: ModelT, count: int, **gen_params: Any) -> pd.DataFrame:
         """Sample from the model; keyword-only arguments declare the accepted ``gen_params``."""
         return cast("ModelProtocol", model).sample(count, **gen_params)
-
-    def get_model_instance(self) -> ModelT:
-        """Build a model from the configured ``model_params`` without fitting it."""
-        return self.build_model(pd.DataFrame(), **self._model_params)
 
     def fit_model(self, data: pd.DataFrame) -> ModelT:
         self._columns = list(data.columns)
