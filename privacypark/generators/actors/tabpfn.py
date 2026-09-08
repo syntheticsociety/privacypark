@@ -66,7 +66,7 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
 
         return {"tabpfn_unsupervised": TabPFNUnsupervisedModel}
 
-    def download_models(self) -> Path:
+    def download_models(self) -> None:
         """Fetch TabPFN pre-trained models."""
         _pin_model_version()
 
@@ -88,7 +88,6 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
                 result = download_model(to=path, version=version, which=which, model_name=name)
                 if result != "ok":
                     raise RuntimeError(f"Could not download TabPFN checkpoint {name}: {result}")
-        return cache_dir
 
     def limits(self) -> tuple[int, int]:
         """Return a tuple of row and feature limits we enforce for TabPFN here."""
@@ -123,19 +122,17 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
 
         self._log_info("Training with %i samples of %i features", data.shape[0], data.shape[1])
 
-        data_arr = data.to_numpy()
-        has_na = pd.isna(data_arr).any()
-        has_inf = False if data_arr.dtype == object else np.isinf(data_arr).any()
-        if has_na or has_inf:
-            _count_nan = pd.isna(data_arr).sum()
-            _count_inf = np.isinf(data_arr).sum() if data_arr.dtype != object else 0
+        missing = int(data.isna().to_numpy().sum())
+        infinite = int(np.isinf(data.select_dtypes(include="number").to_numpy()).sum())
+        if missing or infinite:
             self._log_warning(
-                f"Input data contains {_count_nan} Na and {_count_inf} Inf values. This may cause issues during generation."
+                "Input data contains %d NaN and %d Inf values. This may cause issues during generation.",
+                missing,
+                infinite,
             )
         return data.infer_objects()
 
     def build_model(self, data: pd.DataFrame) -> TabPFNModelProtocol:  # noqa: ARG002 - declares no model_params
-        _pin_model_version()
         self.download_models()
 
         from tabpfn import TabPFNClassifier, TabPFNRegressor

@@ -92,19 +92,17 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
         self._log_info(f"Training TableDiffusion with epsilon={self._epsilon_target}, epochs={self._epoch_target}")
 
         kwargs: dict[str, Any] = {"n_epochs": self._epoch_target, "epsilon": self._epsilon_target}
-        discrete_cols = identify_discrete_columns(data) if "discrete_columns" in fit_signature else []
         self._added_dummy = False
-
-        if "discrete_columns" in fit_signature and not discrete_cols:
-            self._log_info("No discrete columns detected. Adding dummy categorical column for TableDiffusion.")
-            data = data.copy()
-            data["_tablediffusion_dummy_"] = "a"
-            discrete_cols = ["_tablediffusion_dummy_"]
-            self._added_dummy = True
-
         if "discrete_columns" in fit_signature:
+            discrete_cols = identify_discrete_columns(data)
+            if not discrete_cols:
+                self._log_info("No discrete columns detected. Adding dummy categorical column for TableDiffusion.")
+                data = data.copy()
+                data["_tablediffusion_dummy_"] = "a"
+                discrete_cols = ["_tablediffusion_dummy_"]
+                self._added_dummy = True
             kwargs["discrete_columns"] = discrete_cols
-            self._log_info("Identified discrete columns: %s", kwargs["discrete_columns"])
+            self._log_info("Identified discrete columns: %s", discrete_cols)
         if "verbose" in fit_signature:
             kwargs["verbose"] = verbose
 
