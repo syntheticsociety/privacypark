@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 
 from privacypark.datatypes.workflow import Generator
+from privacypark.generators import flow
 from privacypark.generators.flow import GeneratorProcessError, SingleRunGenerator
 from privacypark.generators.worker import WORKER_LOG_PREFIX, MarkedRecordFormatter, _cap_torch_gpu_memory
 from privacypark.ui.runtime import RuntimeMonitor
@@ -26,6 +27,7 @@ def _runner(
     generator: Generator | None = None,
     monitor: RuntimeMonitor | None = None,
     timeout: int | None = None,
+    attempts: int = 1,
 ) -> SingleRunGenerator:
     return SingleRunGenerator(
         module_name="module.generation",
@@ -37,6 +39,7 @@ def _runner(
         output_path=tmp_path / "out",
         resource_pool=ResourcePool(num_gpus=0, num_cpus=1, monitor=monitor),
         timeout=timeout,
+        attempts=attempts,
     )
 
 
@@ -107,6 +110,7 @@ async def test_a_successful_run_writes_its_timing_profile(tmp_path: Path) -> Non
     assert profile["status"] == "succeeded"
     assert profile["outcome"] == "success"
     assert profile["return_code"] == 0
+    assert profile["attempt"] == 1
     assert profile["generator"] == "head"
     assert profile["model"] == "builtin:head"
     assert profile["max_rss_mb"] > 0
@@ -369,16 +373,64 @@ class TestTheWorkerEnvironment:
         assert "PRIVACYPARK_GPU_MEMORY_FRACTION" not in environment
 
 
-def test_a_previous_worker_log_is_kept_not_deleted(tmp_path: Path) -> None:
+def test_a_previous_worker_log_and_profile_are_kept_not_deleted(tmp_path: Path) -> None:
     runner = _runner(tmp_path)
     runner.worker_log_path.write_text("previous attempt")
+    runner.profile_path.write_text("{}")
 
     log_path = runner._rotate_worker_log()
 
     assert log_path == runner.worker_log_path
     assert not log_path.exists()
+    assert not runner.profile_path.exists()
     (kept,) = log_path.parent.glob("*.worker.log.*")
     assert kept.read_text() == "previous attempt"
+    (kept,) = log_path.parent.glob("*.profile.json.*")
+    assert kept.read_text() == "{}"
+
+
+class TestRetries:
+    @pytest.fixture(autouse=True)
+    def _no_delay(self, monkeypatch) -> None:
+        monkeypatch.setattr(flow, "RETRY_DELAY", 0.0)
+
+    @staticmethod
+    async def _generate(runner: SingleRunGenerator, mocker, *outcomes: GeneratorProcessError | pd.DataFrame):
+        run = mocker.patch.object(runner, "run_generator_process", side_effect=list(outcomes))
+        result = await runner.generate_from_encoded_data(pd.DataFrame({"x": [1]}), preprocessor=None)
+        return run, result
+
+    @pytest.mark.asyncio
+    async def test_a_killed_worker_is_started_again(self, tmp_path: Path, mocker) -> None:
+        killed = GeneratorProcessError("killed", -signal.SIGKILL)
+        generated = pd.DataFrame({"x": [2]})
+
+        run, result = await self._generate(_runner(tmp_path, attempts=3), mocker, killed, killed, generated)
+
+        assert run.call_count == 3
+        assert [call.kwargs["attempt"] for call in run.call_args_list] == [1, 2, 3]
+        pd.testing.assert_frame_equal(result, generated)
+
+    @pytest.mark.asyncio
+    async def test_a_timed_out_worker_is_started_again(self, tmp_path: Path, mocker) -> None:
+        timed_out = GeneratorProcessError("timeout", -signal.SIGKILL, outcome="timeout")
+        generated = pd.DataFrame({"x": [2]})
+
+        run, _ = await self._generate(_runner(tmp_path, attempts=2), mocker, timed_out, generated)
+
+        assert run.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_a_python_error_is_not_started_again(self, tmp_path: Path, mocker) -> None:
+        with pytest.raises(GeneratorProcessError, match="Model not found"):
+            await self._generate(_runner(tmp_path, attempts=3), mocker, GeneratorProcessError("Model not found", 1))
+
+    @pytest.mark.asyncio
+    async def test_attempts_are_limited(self, tmp_path: Path, mocker) -> None:
+        killed = GeneratorProcessError("killed", -signal.SIGKILL)
+
+        with pytest.raises(GeneratorProcessError, match="killed"):
+            await self._generate(_runner(tmp_path, attempts=2), mocker, killed, killed, killed)
 
 
 def test_generator_timeout_overrides_workflow_timeout(tmp_path: Path) -> None:
