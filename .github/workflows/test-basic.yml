@@ -100,6 +100,7 @@ jobs:
           key: tabpfn-models-${{ matrix.environment }}
 
       - name: Cache Hugging Face models
+        if: contains(fromJSON('["begreat", "realtabformer", "mostlyai"]'), matrix.provider)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ~/.cache/huggingface
