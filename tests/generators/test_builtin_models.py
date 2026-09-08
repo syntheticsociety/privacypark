@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from privacypark.generators.builtin import HeadModel, IndHistModel, ResampleModel
+from privacypark.generators.builtin.models import HeadModel, IndHistModel, ResampleModel
 
 
 @pytest.fixture

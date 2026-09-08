@@ -12,9 +12,11 @@ import pytest
 
 from privacypark.datatypes import DomainConfig
 from privacypark.datatypes.workflow import Dataset, GenerationModule, Generator, Modules, WorkflowConfig
-from privacypark.modules.generation import DuplicateColumnError, InvalidSampleError, SingleColumnDatasetError
 from privacypark.modules.generation import GenerationModule as GenerationModuleRunner
 from privacypark.modules.generation.validation import (
+    DuplicateColumnError,
+    InvalidSampleError,
+    SingleColumnDatasetError,
     check_columns,
     read_header,
     validate_sample,

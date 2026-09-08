@@ -216,7 +216,7 @@ async def test_worker_that_never_finishes_is_stopped(tmp_path: Path, caplog) -> 
 class TestMarginalsSurviveTheRoundTrip:
     @staticmethod
     def _round_trip(df: pd.DataFrame, domain, nominal: str, continuous: str) -> pd.DataFrame:
-        from privacypark.generators.builtin import IndHistModel
+        from privacypark.generators.builtin.models import IndHistModel
         from privacypark.generators.preprocessing import inverse_transform_data, transform_data
 
         encoded, processor = transform_data(df, domain, nominal, continuous)
