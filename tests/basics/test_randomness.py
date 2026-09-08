@@ -227,10 +227,9 @@ def _seeded_draw() -> tuple[float, float, float]:
 
 
 class TestDeterministicDecorator:
-    def test_the_seed_and_its_offset_decide_the_draw(self) -> None:
+    def test_seed_is_reproducible(self) -> None:
         assert _seeded_draw(_random_seed=42) == _seeded_draw(_random_seed=42)
         assert _seeded_draw(_random_seed=42) != _seeded_draw(_random_seed=43)
-        assert _seeded_draw(_random_seed=41, _random_seed_offset=1) == _seeded_draw(_random_seed=42)
 
     def test_seed_zero_is_used_as_is_rather_than_treated_as_falsy(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(pp_random, "RANDOM_SEED", 42)

@@ -34,13 +34,7 @@ def seed_random(seed: int | None, *, strict: bool = False) -> None:
     import random
 
     random.seed(seed)
-
-    try:
-        import numpy.random
-
-        numpy.random.seed(seed)  # noqa: NPY002
-    except ImportError:
-        pass
+    np.random.seed(seed)  # noqa: NPY002
 
     try:
         import torch
@@ -102,15 +96,12 @@ def seeded_default_rng(seed: int | None, *, label: str = "") -> Iterator[None]:
         np.random.default_rng = original
 
 
-def make_rng(seed: int | None = None, offset: int = 0) -> np.random.Generator:
-    """Return a local numpy `Generator`, defaulting to ``RANDOM_SEED + offset``.
+def make_rng(seed: int | None = None) -> np.random.Generator:
+    """Return a local numpy `Generator`, defaulting to ``RANDOM_SEED``.
 
     Use this in async code paths instead of `@deterministic` so concurrent
     coroutines don't race on process-global RNG state.
     """
-
     if seed is None:
         seed = RANDOM_SEED
-    if seed is None:
-        return np.random.default_rng()
-    return np.random.default_rng(seed + offset)
+    return np.random.default_rng(seed)

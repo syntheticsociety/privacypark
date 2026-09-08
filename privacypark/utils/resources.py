@@ -114,7 +114,6 @@ class ResourcePool:
         self._cpu_slots: list[str | None] = [None] * self._cpu_count
         self._queue: deque[ResourceRequest] = deque()
         self._assigned: dict[str, ResourceAllocation] = {}
-        self._unnamed_count = 0
         self._warned_no_gpus = False
         self.monitor = monitor if monitor is not None else INACTIVE_MONITOR
         self.monitor.set_resource_source(self.snapshot)
@@ -152,17 +151,9 @@ class ResourcePool:
             return None
         return tuple(available[:count])
 
-    async def _acquire(
-        self,
-        *,
-        request_id: str,
-        gpu_count: float,
-        cpu_count: int,
-        deadline: float | None,
-    ) -> int | None:
-        loop = asyncio.get_running_loop()
+    async def _acquire(self, *, run_id: str, gpu_count: float, cpu_count: int) -> int | None:
         requests_gpu = gpu_count > 0.0
-        request = ResourceRequest(request_id, gpu_count, cpu_count, time.monotonic())
+        request = ResourceRequest(run_id, gpu_count, cpu_count, time.monotonic())
         async with self._condition:
             with self._lock:
                 self._queue.append(request)
@@ -181,29 +172,23 @@ class ResourcePool:
                             if gpu_id is not None:
                                 self._gpus[gpu_id].used += gpu_count
                             for slot in slots:
-                                self._cpu_slots[slot] = request_id
-                            self._assigned[request_id] = ResourceAllocation(
-                                request_id, gpu_id, gpu_count, slots, time.monotonic()
+                                self._cpu_slots[slot] = run_id
+                            self._assigned[run_id] = ResourceAllocation(
+                                run_id, gpu_id, gpu_count, slots, time.monotonic()
                             )
                             self._condition.notify_all()
                             return gpu_id
-                    timeout = None if deadline is None else deadline - loop.time()
-                    if timeout is not None and timeout <= 0:
-                        raise TimeoutError("Timed out waiting for resources")
-                    if timeout is None:
-                        await self._condition.wait()
-                    else:
-                        await asyncio.wait_for(self._condition.wait(), timeout=timeout)
+                    await self._condition.wait()
             finally:
                 with self._lock:
                     if request in self._queue:
                         self._queue.remove(request)
                         self._condition.notify_all()
 
-    async def _release(self, request_id: str) -> None:
+    async def _release(self, run_id: str) -> None:
         async with self._condition:
             with self._lock:
-                assigned = self._assigned.pop(request_id)
+                assigned = self._assigned.pop(run_id)
                 if assigned.gpu_id is not None:
                     remaining = self._gpus[assigned.gpu_id].used - assigned.gpu_count
                     self._gpus[assigned.gpu_id].used = 0.0 if remaining <= _EPSILON else remaining
@@ -212,21 +197,11 @@ class ResourcePool:
             self._condition.notify_all()
 
     @asynccontextmanager
-    async def acquire(
-        self,
-        *,
-        num_gpus: float = 0.0,
-        num_cpus: float = 1.0,
-        timeout: float | None = None,
-        run_id: str | None = None,
-    ) -> AsyncIterator[int | None]:
+    async def acquire(self, *, run_id: str, num_gpus: float = 0.0, num_cpus: float = 1.0) -> AsyncIterator[int | None]:
         """Yield the assigned GPU number, or ``None`` for CPU-only jobs."""
         gpu_count = float(num_gpus)
         cpu_count = 0 if num_cpus <= 0 else max(1, round(num_cpus))
         requests_gpu = gpu_count > 0.0
-        if run_id is None:
-            self._unnamed_count += 1
-        request_id = run_id or f"unnamed-{self._unnamed_count}"
 
         if requests_gpu and not self._gpus:
             if not self._warned_no_gpus:
@@ -234,7 +209,7 @@ class ResourcePool:
                 log.warning(
                     "Job '%s' requested %.2f GPU(s) but the machine has none; "
                     "generators will run on CPU instead. Set 'num_gpus' in workflow settings to use GPUs.",
-                    request_id,
+                    run_id,
                     gpu_count,
                 )
             gpu_count = 0.0
@@ -246,18 +221,9 @@ class ResourcePool:
         if cpu_count > self._cpu_count:
             raise RuntimeError(f"Generator requires {cpu_count} CPU slot(s) but only {self._cpu_count} are available.")
 
-        loop = asyncio.get_running_loop()
-        deadline = None if timeout is None else loop.time() + timeout
-
-        gpu_id = await self._acquire(
-            request_id=request_id,
-            gpu_count=gpu_count,
-            cpu_count=cpu_count,
-            deadline=deadline,
-        )
+        gpu_id = await self._acquire(run_id=run_id, gpu_count=gpu_count, cpu_count=cpu_count)
         try:
-            if run_id is not None:
-                self.monitor.mark_resources_ready(run_id=run_id)
+            self.monitor.mark_resources_ready(run_id=run_id)
             yield gpu_id
         finally:
-            await self._release(request_id)
+            await self._release(run_id)

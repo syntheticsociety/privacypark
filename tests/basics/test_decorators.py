@@ -1,7 +1,5 @@
 """Tests for the unified checkpoint decorator in privacypark.utils.decorators."""
 
-import asyncio
-
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -171,58 +169,63 @@ class TestCheckpointManager:
 class TestCheckpointDecorator:
     """Test the checkpoint decorator functionality."""
 
-    def test_saves_result_and_skips_subsequent_calls(self, output_holder: Mock, tmp_path: Path) -> None:
+    @pytest.mark.asyncio
+    async def test_saves_result_and_skips_subsequent_calls(self, output_holder: Mock, tmp_path: Path) -> None:
         """Test that decorator saves results and skips execution on subsequent calls."""
         call_count = 0
         result_data = pd.DataFrame({"a": [1, 2, 3]})
 
         @checkpoint(relative_path="result.csv", no_reload=True)
-        def sample_function(self: Any) -> pd.DataFrame:
+        async def sample_function(self: Any) -> pd.DataFrame:
             nonlocal call_count
             call_count += 1
             return result_data
 
         # First call should execute and save
-        assert sample_function(output_holder) is None
+        assert await sample_function(output_holder) is None
         assert call_count == 1
         pd.testing.assert_frame_equal(pd.read_csv(tmp_path / "result.csv"), result_data)
 
         # Second call should skip execution
-        sample_function(output_holder)
+        await sample_function(output_holder)
         assert call_count == 1
 
+    @pytest.mark.asyncio
     @pytest.mark.parametrize("name", ["abc", "def", "123"])
-    def test_marker_checkpoint_skips_subsequent_calls(self, output_holder: Mock, tmp_path: Path, name: str) -> None:
+    async def test_marker_checkpoint_skips_subsequent_calls(
+        self, output_holder: Mock, tmp_path: Path, name: str
+    ) -> None:
         """Test that a templated ".chk" marker is created once and drops the result."""
         call_count = 0
 
         @checkpoint(relative_path="checkpoints/test_{name}.chk")
-        def sample_function(self: Any, name: str) -> str:
+        async def sample_function(self: Any, name: str) -> str:
             nonlocal call_count
             call_count += 1
             return f"Result for {name}"
 
-        assert sample_function(output_holder, name) is None
+        assert await sample_function(output_holder, name) is None
         assert call_count == 1
         assert (tmp_path / "checkpoints" / f"test_{name}.chk").exists()
 
         # Second call should skip execution
-        sample_function(output_holder, name)
+        await sample_function(output_holder, name)
         assert call_count == 1
 
-    def test_reloads_saved_result(self, output_holder: Mock) -> None:
+    @pytest.mark.asyncio
+    async def test_reloads_saved_result(self, output_holder: Mock) -> None:
         """Test that a second call reloads the checkpoint instead of running the function again."""
         call_count = 0
         result_data = pd.DataFrame({"a": [1, 2, 3], "b": [1.5, 2.5, 3.5]})
 
         @checkpoint(relative_path="reload_test.parquet")
-        def sample_function(self: Any) -> pd.DataFrame:
+        async def sample_function(self: Any) -> pd.DataFrame:
             nonlocal call_count
             call_count += 1
             return result_data
 
-        pd.testing.assert_frame_equal(sample_function(output_holder), result_data)
-        pd.testing.assert_frame_equal(sample_function(output_holder), result_data)
+        pd.testing.assert_frame_equal(await sample_function(output_holder), result_data)
+        pd.testing.assert_frame_equal(await sample_function(output_holder), result_data)
         assert call_count == 1
 
     def test_plain_function_raises_error(self) -> None:
@@ -230,31 +233,12 @@ class TestCheckpointDecorator:
         with pytest.raises(ValueError, match="only supported for instance methods"):
 
             @checkpoint(relative_path="test.csv")
-            def sample_function(value: str) -> str:
+            async def sample_function(value: str) -> str:
                 return f"Result for {value}"
 
+    def test_it_refuses_sync_methods(self) -> None:
+        with pytest.raises(TypeError, match="only supported for async methods"):
 
-class TestAsyncCheckpoint:
-    """Test checkpoint decorator with async functions."""
-
-    @pytest.mark.asyncio
-    async def test_async_function_support(self, output_holder: Mock, tmp_path: Path) -> None:
-        """Test that checkpoint decorator works with async functions."""
-        call_count = 0
-        result_data = pd.DataFrame({"a": [1, 2, 3]})
-
-        @checkpoint(relative_path="async_test.parquet", no_reload=True)
-        async def sample_async_function(self: Any) -> pd.DataFrame:
-            nonlocal call_count
-            call_count += 1
-            await asyncio.sleep(0.01)
-            return result_data
-
-        # First call should execute and save
-        assert await sample_async_function(output_holder) is None
-        assert call_count == 1
-        pd.testing.assert_frame_equal(pd.read_parquet(tmp_path / "async_test.parquet"), result_data)
-
-        # Second call should skip execution
-        await sample_async_function(output_holder)
-        assert call_count == 1
+            @checkpoint(relative_path="test.csv")
+            def sample_function(self: Any) -> str:
+                return "result"
