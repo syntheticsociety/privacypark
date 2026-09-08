@@ -28,10 +28,6 @@ class TaskProgress:
                 parts.append(f"[{color}]{icon}{count}[/{color}]" if rich else f"{icon}{count}")
         return " ".join(parts)
 
-    def format_status_plain(self) -> str:
-        """Plain-text status. Thin alias kept for callers that don't want to thread a kwarg."""
-        return self.format_status(rich=False)
-
     @property
     def is_complete(self) -> bool:
         return self.success + self.failure == self.total

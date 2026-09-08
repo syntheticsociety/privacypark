@@ -91,13 +91,13 @@ class MockModuleMixedTasks(AbstractModule):
     def __init__(self, name: str, cfg: WorkflowConfig, ui: MockUI) -> None:
         super().__init__(name, cfg, ui)
 
-    async def run(self) -> list:
+    async def run(self) -> None:
         """Run mixed tasks with some failures."""
         tasks = [
             *[self._normal_task(i) for i in range(3)],
             *[self._crashing_task(i) for i in range(2)],
         ]
-        return await self._collect_futures_with_progress(tasks, "mixed_tasks")
+        await self._collect_futures_with_progress(tasks, "mixed_tasks")
 
     async def _normal_task(self, i: int) -> str:
         """Task that completes normally."""
@@ -117,14 +117,14 @@ class MockModuleAllFail(AbstractModule):
     def __init__(self, name: str, cfg: WorkflowConfig, ui: MockUI) -> None:
         super().__init__(name, cfg, ui)
 
-    async def run(self) -> list:
+    async def run(self) -> None:
         """Run tasks that all fail."""
         tasks = [
             self._crashing_task(0),
             self._crashing_task(1),
             self._crashing_task(2),
         ]
-        return await self._collect_futures_with_progress(tasks, "all_crash_tasks")
+        await self._collect_futures_with_progress(tasks, "all_crash_tasks")
 
     async def _crashing_task(self, i: int) -> str:
         """Task that crashes."""

@@ -77,11 +77,8 @@ class CPUOnlyProviderError(PrivacyParkError, ValueError):
 class ProviderNotFoundError(PrivacyParkError):
     """Error when a requested provider is not found."""
 
-    def __init__(self, provider_name: str, available_providers: list[str] | None = None) -> None:
-        message = f"Provider not found: {provider_name}"
-        if available_providers:
-            message += f". Available providers: {', '.join(available_providers)}"
-        super().__init__(message)
+    def __init__(self, provider_name: str, available_providers: list[str]) -> None:
+        super().__init__(f"Provider not found: {provider_name}. Available providers: {', '.join(available_providers)}")
 
 
 def is_expected_failure(error: BaseException) -> bool:

@@ -43,10 +43,9 @@ class AbstractModule(ABC):
     async def update_task(self, task: str, progress: TaskProgress):
         """Update a task's progress in the UI."""
         if self.ui is None or not await self.ui.dispatch_update(self.ui.update_task(self.name, task, progress)):
-            self.logger.info("Module %s: %s [%s]", self.name, task, progress.format_status_plain())
+            self.logger.info("Module %s: %s [%s]", self.name, task, progress.format_status(rich=False))
 
-    async def _collect_futures_with_progress(self, futures: list[Awaitable], task_name: str) -> list:
-        results = []
+    async def _collect_futures_with_progress(self, futures: list[Awaitable], task_name: str) -> None:
         errors: list[Exception] = []
         success_count = 0
         failure_count = 0
@@ -58,8 +57,7 @@ class AbstractModule(ABC):
 
         for future in asyncio.as_completed(futures):
             try:
-                result = await future
-                results.append(result)
+                await future
                 success_count += 1
                 self.logger.debug("Task %s completed successfully (%d/%d)", task_name, success_count, total)
             except Exception as exc:  # noqa: PERF203
@@ -87,5 +85,3 @@ class AbstractModule(ABC):
             msg = f"Task '{task_name}' failed: {progress.failure}/{progress.total} subtasks failed"
             cause: Exception = errors[0] if len(errors) == 1 else ExceptionGroup(msg, errors)
             raise RuntimeError(msg) from cause
-
-        return results

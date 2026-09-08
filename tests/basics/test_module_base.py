@@ -70,8 +70,8 @@ class _OneTaskModule(MockModuleSimple):
         super().__init__(name, cfg, ui)
         self.error = error
 
-    async def run(self) -> list:
-        return await self._collect_futures_with_progress([self._failing_task()], "one_task")
+    async def run(self) -> None:
+        await self._collect_futures_with_progress([self._failing_task()], "one_task")
 
     async def _failing_task(self) -> str:
         raise self.error
