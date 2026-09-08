@@ -102,17 +102,10 @@ def _category_mismatch_message(column: str, categories: list, observed: set) -> 
 class DomainConfig:
     """Configuration for a domain.
 
-    Including:
-    - features: Maps column names to feature types
-    - features_categories: Maps ordinal columns to their ordered categories
-    - preprocessing: Configuration options including:
-        - missing_ordinal_categories: "warn", "ignore", "error" (default: "warn")
-        - missing_ordinal_categories_in_data: "warn", "ignore", "error" (default: "error")
-        - continuous_binning: Number of bins for continuous features (default: 32)
-    """
+    Specifies each column's feature type, order in ordinal columns, and encoding options."""
 
     features: dict[str, FeatureType]
-    features_categories: dict[str, list[Any]] | None = field(
+    features_categories: dict[str, list[Any]] = field(
         default=Factory(dict),
         converter=_no_categories_if_none,
         validator=[validate_features_keys, validate_unique_categories, validate_ordinal_categories],
@@ -155,20 +148,19 @@ class DomainConfig:
                 msg += f" The following features are missing in the DataFrame: {domain_columns - df_columns}."
             raise ValueError(msg)
 
-        if self.features_categories:
-            for col, categories in self.features_categories.items():
-                # We do not use .unique() here, it misses values that sklearn's encoders would treat as unknown
-                unique_values = set(df[col].dropna().tolist())
-                if set(categories) == unique_values:
-                    continue
+        for col, categories in self.features_categories.items():
+            # We do not use .unique() here, it misses values that sklearn's encoders would treat as unknown
+            unique_values = set(df[col].dropna().tolist())
+            if set(categories) == unique_values:
+                continue
 
-                action = self.preprocessing.missing_ordinal_categories_in_data
-                if not unique_values - set(categories) and action == Action.error:
-                    # Every observed value declared, so the encoder handles this
-                    action = Action.warn
+            action = self.preprocessing.missing_ordinal_categories_in_data
+            if not unique_values - set(categories) and action == Action.error:
+                # Every observed value declared, so the encoder handles this
+                action = Action.warn
 
-                msg = _category_mismatch_message(col, categories, unique_values)
-                if action == Action.error:
-                    raise ValueError(msg)
-                if action == Action.warn:
-                    log.warning(msg)
+            msg = _category_mismatch_message(col, categories, unique_values)
+            if action == Action.error:
+                raise ValueError(msg)
+            if action == Action.warn:
+                log.warning(msg)

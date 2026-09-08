@@ -9,8 +9,9 @@ from typing import Any
 
 from attrs import Factory, define, field, fields
 from attrs.validators import ge, gt, lt, optional
+from cattrs.gen import make_dict_structure_fn, override
 
-from .converters import structure
+from .converters import converter, structure
 
 
 log = logging.getLogger(__name__)
@@ -42,7 +43,7 @@ def _module_names(value: Any) -> list[str]:
     return [f"modules.{name}" if name in known else name for name in names]
 
 
-def _expand_glob(value: str | list[str | Path]) -> list[Path]:
+def _expand_glob(value: str | list[str]) -> list[Path]:
     """Expand a glob pattern (or list of patterns) into a sorted list of Paths."""
     if not value:
         return []
@@ -106,7 +107,11 @@ class Generator:
     fit_params: dict[str, Any] = Factory(dict)
     # Overrides the provider's GPU  allocation
     num_gpus: float | None = field(default=None, validator=optional(ge(0)))
-    name: str | None = None  # TODO: deprecate this field in the future
+    name: str | None = None  # set by the orchestrator from the key under 'generators:'
+
+
+# A 'name:' key in the workflow file would be silently overwritten by the mapping key, so refuse it
+converter.register_structure_hook(Generator, make_dict_structure_fn(Generator, converter, name=override(omit=True)))
 
 
 @define
