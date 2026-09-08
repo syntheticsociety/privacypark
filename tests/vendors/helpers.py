@@ -72,8 +72,13 @@ def make_actor(provider, model, model_params=None, fit_params=None, gen_params=N
         seed=seed,
     )
     if config.needs_bounds and data is not None:
-        # Import here as it uses scikit-learn, which not all environments have installed
-        from privacypark.generators.preprocessing import infer_bounds
-
         actor.set_bounds(infer_bounds(data))
     return actor
+
+
+def infer_bounds(encoded_data):
+    # Import here as it uses scikit-learn, which not all environments have installed
+    from privacypark.generators.preprocessing import _finalize_bounds, _infer_dpart_bound
+
+    bounds = {column: _infer_dpart_bound(encoded_data[column]) for column in encoded_data.columns}
+    return _finalize_bounds(encoded_data, bounds)
