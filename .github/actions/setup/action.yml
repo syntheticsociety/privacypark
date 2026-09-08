@@ -11,17 +11,3 @@ runs:
         cache: true
         frozen: true
         environments: env-tests
-        global-environments: ruff
-        global-cache: false  # fail to install ruff otherwise
-
-    - name: Verify env-tests environment
-      run: pixi run -e env-tests python --version
-      shell: bash
-
-    - name: Check pytest available
-      run: pixi run -e env-tests pytest --version
-      shell: bash
-
-    - name: Check ruff available
-      run: ruff --version
-      shell: bash

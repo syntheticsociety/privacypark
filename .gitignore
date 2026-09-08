@@ -199,7 +199,8 @@ poetry.toml
 
 # LSP config files
 pyrightconfig.json
-.DS_Store# pixi environments
+
+# pixi environments
 .pixi
 *.egg-info
 .gitattributes
