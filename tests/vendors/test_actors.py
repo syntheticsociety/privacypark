@@ -21,8 +21,7 @@ RAPPP_FAST = {"num_random_projections": 200, "projection_epochs": 2, "marginal_e
 
 # provider, model, model_params, fit_params
 ALL_CASES = [
-    ("ctabgan", "ctabganplus", {"epochs": 5, "batch_size": 50}, {"infer_column_types": True}),
-    ("ctabgan", "ctabganplus", {"epochs": 5, "batch_size": 50}, {"infer_column_types": False}),
+    ("ctabgan", "ctabganplus", {"epochs": 5, "batch_size": 50}, {}),
     ("dpart", "privbayes", {"epsilon": 0.1}, {}),
     ("dpart", "privbayes", {"epsilon": 1000.0}, {}),
     ("dpart", "dpsynthpop", {"epsilon": 0.1}, {}),

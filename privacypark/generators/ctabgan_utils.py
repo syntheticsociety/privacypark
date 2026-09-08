@@ -8,20 +8,15 @@ import pandas as pd
 
 log = logging.getLogger(__name__)
 
+MIXED_HIGH_FREQUENCY_THRESHOLD = 0.05
+MIXED_MODE_MAX_RATIO = 0.5
+CAT_MIN_UNIQUE_THRESHOLD = 50
 
-def infer_column_types(
-    df: pd.DataFrame,
-    mixed_high_frequency_threshold: float = 0.05,
-    mixed_mode_max_ratio: float = 0.5,
-    cat_min_unique_threshold: int = 50,
-    continuous_as_general: bool = False,
-    *,
-    mixed_min_rows: int = 10,
-) -> dict[str, list[int] | dict[int, list[float]]]:
+
+def infer_column_types(df: pd.DataFrame, *, mixed_min_rows: int = 10) -> dict[str, list[int] | dict[int, list[float]]]:
     """Infer CTAB-GAN column groups from an encoded dataframe."""
     categorical: list[int] = []
     mixed: dict[int, list[float]] = {}
-    general: list[int] = []
     non_categorical: list[int] = []
 
     log.debug("Column dtypes before CTAB-GAN inference:\n%s", df.dtypes)
@@ -34,13 +29,13 @@ def infer_column_types(
             is_numeric and np.all(column.dropna() == column.dropna().astype(int))
         )
 
-        if not is_numeric or (is_integer and unique_count <= cat_min_unique_threshold):
+        if not is_numeric or (is_integer and unique_count <= CAT_MIN_UNIQUE_THRESHOLD):
             categorical.append(index)
             continue
 
         value_counts = column.value_counts(normalize=True)
-        modes = value_counts[value_counts > mixed_high_frequency_threshold].index.tolist()
-        if modes and len(modes) < unique_count * mixed_mode_max_ratio:
+        modes = value_counts[value_counts > MIXED_HIGH_FREQUENCY_THRESHOLD].index.tolist()
+        if modes and len(modes) < unique_count * MIXED_MODE_MAX_RATIO:
             remaining = (~column.isin(modes)).sum()
             if remaining >= mixed_min_rows:
                 mixed[index] = modes
@@ -53,25 +48,15 @@ def infer_column_types(
                 len(modes),
             )
 
-        if is_integer and unique_count > cat_min_unique_threshold:
+        if is_integer and unique_count > CAT_MIN_UNIQUE_THRESHOLD:
             categorical.append(index)
             non_categorical.append(index)
-            continue
-
-        if continuous_as_general:
-            general.append(index)
 
     log.info(
-        "CTAB-GAN inference complete: %d categorical, %d mixed, %d general, %d non-categorical",
+        "CTAB-GAN inference complete: %d categorical, %d mixed, %d non-categorical",
         len(categorical),
         len(mixed),
-        len(general),
         len(non_categorical),
     )
 
-    return {
-        "categorical": categorical,
-        "mixed": mixed,
-        "general": general,
-        "non_categorical": non_categorical,
-    }
+    return {"categorical": categorical, "mixed": mixed, "non_categorical": non_categorical}

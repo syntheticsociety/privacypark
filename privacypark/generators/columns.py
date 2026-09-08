@@ -117,9 +117,6 @@ class Prefixes(str, Enum):
     PASSTHROUGH = "passthrough"
     PASSTHROUGH_EXTRA = "passthrough_extra"
 
-    def __str__(self) -> str:
-        return str(self.value)
-
 
 ColumnKind = Literal["continuous", "categorical"]
 
@@ -172,17 +169,10 @@ def identify_column_types(df: pd.DataFrame) -> tuple[list[str], list[str]]:
     return continuous_cols, categorical_cols
 
 
-def identify_continuous(df: pd.DataFrame) -> list[str]:
-    """Return columns that were likely encoded as continuous features."""
-    return identify_column_types(df)[0]
+DISCRETE_NUNIQUE_THRESHOLD = 50  # integer columns with fewer distinct values count as discrete
 
 
-def identify_categorical(df: pd.DataFrame) -> list[str]:
-    """Return columns that were likely encoded as categorical features (nominal or ordinal)."""
-    return identify_column_types(df)[1]
-
-
-def identify_discrete_columns(df: pd.DataFrame, *, nunique_threshold: int = 50) -> list[str]:
+def identify_discrete_columns(df: pd.DataFrame) -> list[str]:
     """Return columns that common tabular models should treat as discrete."""
     return [
         column
@@ -191,6 +181,6 @@ def identify_discrete_columns(df: pd.DataFrame, *, nunique_threshold: int = 50) 
             isinstance(df[column].dtype, pd.CategoricalDtype)
             or pd.api.types.is_string_dtype(df[column].dtype)
             or pd.api.types.is_bool_dtype(df[column])
-            or (pd.api.types.is_integer_dtype(df[column]) and df[column].nunique() < nunique_threshold)
+            or (pd.api.types.is_integer_dtype(df[column]) and df[column].nunique() < DISCRETE_NUNIQUE_THRESHOLD)
         )
     ]
