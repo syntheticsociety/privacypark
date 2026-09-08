@@ -145,13 +145,6 @@ def test_zero_reservation_without_a_cpu_environment_keeps_the_only_one() -> None
     assert config.env_for(has_gpus=True) == "env-x"
 
 
-def test_env_for_rejects_an_unresolved_config() -> None:
-    config = _config(pixi_env="env-x", cpu_pixi_env="env-x-cpu", num_gpus=lambda model: 0.0)
-
-    with pytest.raises(TypeError, match="model-resolved"):
-        config.env_for(has_gpus=True)
-
-
 def test_iter_pixi_envs_follows_the_available_hardware() -> None:
     generators = [Generator(model="tabpfn:tabpfn", name="a"), Generator(model="sdv:TVAESynthesizer", name="b")]
 

@@ -8,12 +8,10 @@ from privacypark._libstdcxx import preload_env_libstdcxx
 
 preload_env_libstdcxx()
 
-import argparse
 import json
 import logging
 import sys
 
-from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -51,12 +49,6 @@ class WorkerParams:
         return cls(**json.loads(text))
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run a PrivacyPark generator in a subprocess.")
-    parser.add_argument("params_file", type=Path)
-    return parser
-
-
 WORKER_LOG_PREFIX = "privacypark-worker:"
 
 
@@ -83,9 +75,8 @@ def _mark_warnings_on_stderr() -> None:
     logging.getLogger("privacypark").addHandler(handler)
 
 
-def main(argv: Sequence[str] | None = None) -> None:
-    args = build_parser().parse_args(argv)
-    params = WorkerParams.from_json(args.params_file.read_text(encoding="utf-8"))
+def main(params_path: Path) -> None:
+    params = WorkerParams.from_json(params_path.read_text(encoding="utf-8"))
 
     timings = WorkerTimings()
     timings_path = Path(params.output).with_name(WORKER_TIMINGS_NAME)
@@ -132,4 +123,4 @@ def _generate(params: WorkerParams, timings: WorkerTimings, timings_path: Path) 
 
 if __name__ == "__main__":
     _mark_warnings_on_stderr()
-    main()
+    main(Path(sys.argv[1]))

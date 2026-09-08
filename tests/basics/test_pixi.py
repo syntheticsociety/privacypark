@@ -32,7 +32,7 @@ def test_validate_pixi_envs_reports_missing(monkeypatch) -> None:
         lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, stdout=stdout, stderr=""),
     )
 
-    pixi.validate_pixi_envs(["env-sdv", None])
+    pixi.validate_pixi_envs(["env-sdv"])
     with pytest.raises(ValueError, match=r"Missing pixi environment\(s\): env-tabpfn"):
         pixi.validate_pixi_envs(["env-sdv", "env-tabpfn"])
 
@@ -67,4 +67,4 @@ def test_validate_pixi_envs_skips_pixi_when_nothing_required(monkeypatch) -> Non
         pytest.fail("pixi should not be invoked when no environment is required")
 
     monkeypatch.setattr(pixi.subprocess, "run", fail)
-    pixi.validate_pixi_envs([None, None])
+    pixi.validate_pixi_envs([])

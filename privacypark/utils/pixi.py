@@ -27,9 +27,9 @@ def pixi_command(env_name: str | None) -> list[str]:
     return ["pixi", "run", "--manifest-path", str(MANIFEST_PATH), "--frozen", "-e", env_name, "python"]
 
 
-def validate_pixi_envs(env_names: Iterable[str | None]) -> None:
+def validate_pixi_envs(env_names: Iterable[str]) -> None:
     """Fail fast when a configured pixi environment is missing from the project."""
-    required = sorted({name for name in env_names if name})
+    required = sorted(set(env_names))
     if not required:
         return
 
