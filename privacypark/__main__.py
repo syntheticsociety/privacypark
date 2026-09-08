@@ -28,14 +28,14 @@ SHUTDOWN_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 async def run_until_signalled(workflow: Coroutine) -> None:
     """Run the workflow and stop it gracefully, terminating workers first when being shut down."""
     task = asyncio.current_task()
+    assert task is not None  # always awaited from asyncio.run()
     loop = asyncio.get_running_loop()
     received: list[int] = []
 
     def request_shutdown(signal_number: int) -> None:
         received.append(signal_number)
         log.warning("Received %s, stopping generators before shutting down", signal.Signals(signal_number).name)
-        if task is not None:
-            task.cancel()
+        task.cancel()
 
     for signal_number in SHUTDOWN_SIGNALS:
         with contextlib.suppress(NotImplementedError, RuntimeError):

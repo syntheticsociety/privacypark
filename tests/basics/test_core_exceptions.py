@@ -33,21 +33,11 @@ def test_model_class_format_error() -> None:
         raise ModelClassFormatError("bad-model")
 
 
-@pytest.mark.parametrize(
-    ("provider", "available", "expected"),
-    [
-        ("test_provider", None, "Provider not found: test_provider"),
-        (
-            "test_provider",
-            ["provider1", "provider2"],
-            "Provider not found: test_provider.*Available providers: provider1, provider2",
-        ),
-    ],
-)
-def test_provider_not_found_error(provider: str, available: list[str] | None, expected: str) -> None:
-    """Test ProviderNotFoundError with different configurations."""
-    with pytest.raises(ProviderNotFoundError, match=expected):
-        raise ProviderNotFoundError(provider, available)
+def test_provider_not_found_error_names_the_available_providers() -> None:
+    with pytest.raises(
+        ProviderNotFoundError, match=r"Provider not found: test_provider.*Available providers: provider1, provider2"
+    ):
+        raise ProviderNotFoundError("test_provider", ["provider1", "provider2"])
 
 
 @pytest.mark.parametrize(

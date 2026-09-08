@@ -27,8 +27,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-async def _update_status(ui: TextualUI, module: str, status: str) -> bool:
-    return await ui.dispatch_update(ui.update_status(module, status))
+async def _update_status(ui: TextualUI, module: str, status: str) -> None:
+    await ui.dispatch_update(ui.update_status(module, status))
 
 
 def _is_cancellation(error: BaseException) -> bool:
@@ -80,38 +80,6 @@ async def run_modules(cfg: WorkflowConfig, ui: TextualUI | None = None) -> None:
         log.info("Finished module %s", modpath)
 
 
-def _add_file_handlers(log_dir: Path, timestamp: str) -> dict[str, logging.Handler]:
-    """Create file handlers for privacypark logger."""
-    formatter = logging.Formatter(
-        "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
-
-    handler = logging.FileHandler(log_dir / f"privacypark_{timestamp}.log")
-    handler.setLevel(logging.DEBUG)
-    handler.setFormatter(formatter)
-    return {"privacypark": handler}
-
-
-def _setup_logging_common(log_dir: Path, console_handler: logging.Handler) -> None:
-    """Common logging setup for both regular and textual modes."""
-    log_dir.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-
-    # Setup root logger
-    file_handlers = _add_file_handlers(log_dir, timestamp)
-    logging.basicConfig(
-        level=logging.DEBUG,
-        format="%(message)s",
-        datefmt="[%X]",
-        handlers=[console_handler, file_handlers["privacypark"]],
-    )
-
-    # Silence verbose loggers
-    for logger_name in ("requests", "urllib3"):
-        logging.getLogger(logger_name).setLevel(logging.WARNING)
-
-
 def setup_logging(log_dir: Path, *, textual: bool = False, verbose: int = 0) -> None:
     """Configure logging with file and console handlers."""
     # The log file always records DEBUG; --verbose only controls the console
@@ -128,7 +96,20 @@ def setup_logging(log_dir: Path, *, textual: bool = False, verbose: int = 0) -> 
     else:
         console_handler = RichHandler(level=log_level)
 
-    _setup_logging_common(log_dir, console_handler)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    file_handler = logging.FileHandler(log_dir / f"privacypark_{timestamp}.log")
+    file_handler.setLevel(logging.DEBUG)
+    file_handler.setFormatter(
+        logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
+    )
+    logging.basicConfig(
+        level=logging.DEBUG, format="%(message)s", datefmt="[%X]", handlers=[console_handler, file_handler]
+    )
+
+    # Silence verbose loggers
+    for logger_name in ("requests", "urllib3"):
+        logging.getLogger(logger_name).setLevel(logging.WARNING)
 
 
 async def run_workflow(
