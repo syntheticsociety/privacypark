@@ -5,9 +5,7 @@ pytest.importorskip("dpmm", reason="dpmm not installed; run the dpmm vendor envi
 
 import pandas as pd
 
-from privacypark.generators.preprocessing import infer_bounds
-
-from .helpers import SEED, dataset, make_actor
+from .helpers import SEED, dataset, infer_bounds, make_actor
 
 
 def mixed_frame() -> pd.DataFrame:
