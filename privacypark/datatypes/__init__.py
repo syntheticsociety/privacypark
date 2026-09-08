@@ -1,7 +1,7 @@
 """Data types for privacypark."""
 
 # Import domain configuration
-from .domain import DomainConfig, FeatureType, PreprocessingConfig
+from .domain import DomainConfig, FeatureType
 
 # Import encoder types
 from .encoders import ContinuousEncoderType, NominalEncoderType
@@ -16,6 +16,5 @@ __all__ = [
     "FeatureType",
     "Generator",
     "NominalEncoderType",
-    "PreprocessingConfig",
     "WorkflowConfig",
 ]

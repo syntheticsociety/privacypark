@@ -17,7 +17,7 @@ from privacypark.generators.columns import restore_dtypes
 from privacypark.generators.flow import GeneratorFlow, MissingDomainError, SingleRunGenerator
 from privacypark.generators.preprocessing import inverse_transform_data, transform_data
 from privacypark.modules.generation import GenerationModule as GenerationModuleRunner
-from privacypark.modules.generation import SingleColumnDatasetError
+from privacypark.modules.generation.validation import SingleColumnDatasetError
 from privacypark.ui.runtime import RuntimeMonitor
 from privacypark.utils.resources import ResourcePool
 
