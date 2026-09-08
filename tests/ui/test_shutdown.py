@@ -27,7 +27,7 @@ async def test_terminate_process_kills_running_child() -> None:
     )
     assert process.returncode is None
 
-    await terminate_process(process, grace=5.0)
+    await terminate_process(process)
 
     assert process.returncode is not None
 

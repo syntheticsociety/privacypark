@@ -94,21 +94,21 @@ def _signal_reason(signal_number: int) -> str:
     return f"The generator process was killed by {name}."
 
 
+TERMINATE_GRACE_SECONDS = 5.0
+
+
 def _signal_process_group(process: asyncio.subprocess.Process, sig: signal.Signals) -> None:
-    try:
+    with contextlib.suppress(ProcessLookupError):
         os.killpg(process.pid, sig)
-    except ProcessLookupError:
-        with contextlib.suppress(ProcessLookupError):
-            process.send_signal(sig)
 
 
-async def terminate_process(process: asyncio.subprocess.Process, *, grace: float = 5.0) -> None:
+async def terminate_process(process: asyncio.subprocess.Process) -> None:
     """Terminate a still-running process, escalating to SIGKILL, so shutdown doesn't orphan it."""
     if process.returncode is not None:
         return
     _signal_process_group(process, signal.SIGTERM)
     try:
-        await asyncio.wait_for(process.wait(), timeout=grace)
+        await asyncio.wait_for(process.wait(), timeout=TERMINATE_GRACE_SECONDS)
     except TimeoutError:
         _signal_process_group(process, signal.SIGKILL)
         with contextlib.suppress(ProcessLookupError):
@@ -141,14 +141,7 @@ class SingleRunGenerator:
         self.output_path.mkdir(parents=True, exist_ok=True)
         self.resource_pool = resource_pool
         self.timeout = timeout
-
-        self.provider_config, model_name = GeneratorRegistry.resolve_config(self.generator_config)
-        self.provider_config.actor(
-            model_name,
-            self.generator_config.model_params,
-            self.generator_config.fit_params,
-            self.generator_config.gen_params,
-        )
+        self.provider_config, _ = GeneratorRegistry.resolve_config(self.generator_config)
 
     @property
     def run_id(self) -> str:
@@ -485,11 +478,12 @@ class GeneratorFlow(AbstractModule):
     ) -> None:
         super().__init__(module_name, cfg, ui)
 
-        module_name_short = module_name.rsplit(".", maxsplit=1)[-1]
-        module = getattr(cfg.modules, module_name_short)
+        module = cfg.modules.generation
+        assert module is not None
+
         self.reps = module.reps
         self.synth_count = module.synth_count
-        self.output_path = Path(module.output_path)  # Add after super().__init__
+        self.output_path = Path(module.output_path)
         num_cpus = cfg.settings.num_cpus if cfg.settings.num_cpus is not None else max(1, os.cpu_count() or 1)
         num_gpus = cfg.settings.num_gpus if cfg.settings.num_gpus is not None else available_gpu_count()
         monitor = ui.monitor if ui is not None else None
@@ -518,6 +512,12 @@ class GeneratorFlow(AbstractModule):
                 if not domain_path.exists():
                     raise MissingDomainError(sample_df_path, domain_path)
                 samples.append((rep, rep_folder, sample_df_path, domain_path))
+
+        # This helps ensure that a typo fails before any run starts
+        provider_config, model_name = GeneratorRegistry.resolve_config(generator_config)
+        provider_config.actor(
+            model_name, generator_config.model_params, generator_config.fit_params, generator_config.gen_params
+        )
 
         futures = [
             SingleRunGenerator(
