@@ -12,7 +12,7 @@ class IndHistModel:
     def sample(self, count: int):
         cols = self._df.columns
         data = {attr: self._df[attr].sample(count, replace=True, ignore_index=True) for attr in cols}
-        return pd.DataFrame(data, columns=cols)
+        return pd.DataFrame(data)
 
 
 class ResampleModel:

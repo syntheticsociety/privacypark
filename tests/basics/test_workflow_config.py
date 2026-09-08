@@ -141,3 +141,13 @@ class TestGeneratorNames:
     @pytest.mark.parametrize("name", ["hist", "a b", "eps_1.0", "rap:rap"])
     def test_an_ordinary_name_is_accepted(self, name: str) -> None:
         assert name in self._config(name).generators
+
+    def test_refuse_name_key_inside_generator(self) -> None:
+        with pytest.raises(ValueError, match=r"extra fields found \(name\)"):
+            structure_workflow_config(
+                {
+                    "settings": {"seed": 1, "num_gpus": 0},
+                    "generators": {"hist": {"model": "builtin:indhist", "name": "other"}},
+                    "modules": {"generation": {"output_path": "out"}},
+                }
+            )
