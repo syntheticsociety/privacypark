@@ -43,7 +43,7 @@ class REaLTabFormerActor(AbstractActor[REaLTabFormerModelProtocol]):
 
     def build_model(
         self,
-        data: pd.DataFrame,  # noqa: ARG002 - the model is built from parameters only
+        data: pd.DataFrame,
         *,
         epochs: int = 100,
         save_total_limit: int = 1,
@@ -60,13 +60,8 @@ class REaLTabFormerActor(AbstractActor[REaLTabFormerModelProtocol]):
             model_params.setdefault("save_strategy", "no")
 
         self._set_seed(model_params, "random_state")
-
-        model_cls = self._get_model_cls(self._model_name)
-        return model_cls(
-            model_type=self._model_name,
-            epochs=epochs,
-            save_total_limit=save_total_limit,
-            **model_params,
+        return super().build_model(
+            data, model_type=self._model_name, epochs=epochs, save_total_limit=save_total_limit, **model_params
         )
 
     def fit(

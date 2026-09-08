@@ -34,7 +34,7 @@ class MostlyAIActor(AbstractActor[ModelProtocol]):
 
     def build_model(
         self,
-        data: pd.DataFrame,  # noqa: ARG002 - the model is built from parameters only
+        data: pd.DataFrame,
         *,
         max_training_time: float = DEFAULT_MAX_TRAINING_TIME,
         differential_privacy: Mapping[str, Any] | None = None,
@@ -46,8 +46,7 @@ class MostlyAIActor(AbstractActor[ModelProtocol]):
             model_params["differential_privacy"] = DifferentialPrivacyConfig(**differential_privacy)
 
         self._set_seed(model_params, "random_state")
-        model_cls = self._get_model_cls(self._model_name)
-        return model_cls(max_training_time=max_training_time, **model_params)
+        return super().build_model(data, max_training_time=max_training_time, **model_params)
 
     def generate(self, model: ModelProtocol, count: int, **gen_params: Any) -> pd.DataFrame:
         return model.sample(n_samples=count, **gen_params)
