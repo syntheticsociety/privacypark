@@ -3,6 +3,7 @@ import logging
 import pytest
 
 from .helpers import make_actor, skip_unless_active
+from tests.generators.actor.helpers import model_instance
 
 
 pytestmark = skip_unless_active("synthcity")
@@ -21,7 +22,7 @@ def test_models_store_privacy_parameters(model_name, model_params, target, expec
     actor = make_actor("synthcity", model_name, model_params)
 
     with caplog.at_level(logging.WARNING):
-        model = actor.get_model_instance()
+        model = model_instance(actor)
     model = getattr(model, target) if target else model
 
     assert {name: getattr(model, name) for name in expected} == expected
@@ -35,7 +36,7 @@ class TestUnconfiguredPrivacyBudget:
         actor = make_actor("synthcity", "privbayes")
 
         with caplog.at_level(logging.WARNING):
-            actor.get_model_instance()
+            model_instance(actor)
 
         assert "takes a privacy budget and none is configured" in caplog.text
         assert "epsilon=1.0" in caplog.text
@@ -44,7 +45,7 @@ class TestUnconfiguredPrivacyBudget:
         actor = make_actor("synthcity", "privbayes", {"epsilon": 0.5})
 
         with caplog.at_level(logging.WARNING):
-            actor.get_model_instance()
+            model_instance(actor)
 
         assert "takes a privacy budget" not in caplog.text
 
@@ -52,6 +53,6 @@ class TestUnconfiguredPrivacyBudget:
         actor = make_actor("synthcity", "marginal_distributions")
 
         with caplog.at_level(logging.WARNING):
-            actor.get_model_instance()
+            model_instance(actor)
 
         assert "takes a privacy budget" not in caplog.text

@@ -8,6 +8,7 @@ from privacypark.core.exceptions import ModelNotFoundError, UnknownParameterErro
 from privacypark.generators.actors.base import AbstractActor, ModelProtocol
 
 from .helpers import MockModel
+from tests.generators.actor.helpers import model_instance
 
 
 class PassthroughActor(AbstractActor[ModelProtocol]):
@@ -54,13 +55,12 @@ def test_abstract_actor_init_params() -> None:
     assert actor._gen_params == {"gen_p1": 3}
 
 
-def test_abstract_actor_get_model_instance() -> None:
-    """Verify get_model_instance creates the model with the configured params."""
+def test_abstract_actor_builds_model_from_model_params() -> None:
     actor = PassthroughActor("mock_model", model_params={"extra_model": "val"})
-    model_instance = actor.get_model_instance()
+    model = model_instance(actor)
 
-    assert isinstance(model_instance, MockModel)
-    assert model_instance.init_kwargs == {"extra_model": "val"}
+    assert isinstance(model, MockModel)
+    assert model.init_kwargs == {"extra_model": "val"}
 
 
 def test_abstract_actor_fit_model(sample_dataframe: pd.DataFrame) -> None:

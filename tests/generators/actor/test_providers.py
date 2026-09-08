@@ -13,6 +13,7 @@ from privacypark.generators.registry import GeneratorRegistry
 from privacypark.utils import random as pp_random
 
 from .helpers import MockModel
+from tests.generators.actor.helpers import model_instance
 
 
 # TODO: we do not yet include TabPFN as its model weights to be downloaded first from HuggingFace.abs
@@ -89,7 +90,7 @@ def test_dpart_rejects_fit_params() -> None:
 @pytest.mark.parametrize("model_name", ["aim", "mst"])
 def test_privatepgm_models_store_privacy_parameters(model_name: str) -> None:
     actor = actor_class("privatepgm")(model_name, model_params={"epsilon": 2.0, "delta": 3e-6})
-    model = actor.get_model_instance()
+    model = model_instance(actor)
 
     assert (model.epsilon, model.delta) == (2.0, 3e-6)
 
@@ -107,7 +108,7 @@ def test_privatepgm_rejects_impossible_privacy_budgets(budget: dict, offender: s
     actor = actor_class("privatepgm")("aim", model_params=budget)
 
     with pytest.raises(ValueError, match=offender):
-        actor.get_model_instance()
+        model_instance(actor)
 
 
 @pytest.mark.parametrize(("budget", "offender"), BAD_BUDGETS)
@@ -193,7 +194,7 @@ def test_misspelled_privacy_parameters_fail_before_a_worker_starts(provider: str
 
 def _rapsoftmax_actor(mocker: Mock, **fit_params: object) -> tuple[Any, Mock, Mock]:
     actor = actor_class("rap")("rapsoftmax", fit_params=fit_params)
-    model = actor.get_model_instance()
+    model = model_instance(actor)
     mocker.patch.object(actor, "build_model", return_value=model)
     model.generator = Mock()
     query_manager = Mock()
@@ -294,18 +295,18 @@ MODEL_PARAMS = {"privatepgm": {"epsilon": 1.0, "delta": 1e-9}, "dpmm": {"epsilon
 
 
 @pytest.mark.parametrize("provider", PROVIDERS)
-def test_actor_get_model_instance(provider: str, mocker: Mock) -> None:
+def test_providers_build_model_from_model_params(provider: str, mocker: Mock) -> None:
     model_params = MODEL_PARAMS.get(provider, {"extra_model": "val"})
     actor = actor_class(provider)("mock_model", model_params=model_params)
     mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
     if provider == "sdv":
         mocker.patch.object(actor, "generate_metadata", return_value=Mock())
 
-    model_instance = actor.get_model_instance()
+    model = model_instance(actor)
 
-    assert isinstance(model_instance, MockModel)
+    assert isinstance(model, MockModel)
     expected = {**model_params, **BUILD_DEFAULTS.get(provider, {})}
-    assert {key: model_instance.init_kwargs[key] for key in expected} == expected
+    assert {key: model.init_kwargs[key] for key in expected} == expected
 
 
 class TestSmallSyntheticFileByMistake:

@@ -6,6 +6,7 @@ pytest.importorskip("dpmm", reason="dpmm not installed; run the dpmm vendor envi
 import pandas as pd
 
 from .helpers import SEED, dataset, infer_bounds, make_actor
+from tests.generators.actor.helpers import model_instance
 
 
 def mixed_frame() -> pd.DataFrame:
@@ -30,7 +31,7 @@ def budgets(pipeline) -> tuple[float, float]:
 
 @pytest.mark.parametrize("model", ["aim", "mst", "privbayes"])
 def test_budget_and_privtree_policy_are_fixed(model: str) -> None:
-    pipeline = dpmm_actor(model, {"epsilon": 2.0}).get_model_instance()
+    pipeline = model_instance(dpmm_actor(model, {"epsilon": 2.0}))
 
     assert budgets(pipeline) == (pytest.approx(1.8), pytest.approx(0.2))
     assert pipeline.proc.binner_type == "priv-tree"
