@@ -115,6 +115,11 @@ def test_changed_generator_timeout_does_not_block_rerun(tmp_path: Path) -> None:
     check_workflow_manifest(make_config(tmp_path, **{"generators.g": generator}))
 
 
+def test_changed_attempts_does_not_block_rerun(tmp_path: Path) -> None:
+    check_workflow_manifest(make_config(tmp_path))
+    check_workflow_manifest(make_config(tmp_path, **{"settings.attempts": 1}))
+
+
 def test_force_rewrites_mismatched_manifest_and_logs_differences(tmp_path: Path, caplog) -> None:
     check_workflow_manifest(make_config(tmp_path))
 

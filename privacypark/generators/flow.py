@@ -7,6 +7,7 @@ import contextlib
 import json
 import logging
 import os
+import random
 import shlex
 import signal
 import time
@@ -32,7 +33,7 @@ from privacypark.generators.preprocessing import (
 )
 from privacypark.generators.profiling import WORKER_TIMINGS_NAME, RunProfile, WorkerTimings
 from privacypark.generators.registry import GeneratorRegistry
-from privacypark.generators.worker import WORKER_LOG_PREFIX, WorkerParams
+from privacypark.generators.worker import PARENT_PID_ENV, WORKER_LOG_PREFIX, WorkerParams
 from privacypark.modules.base.module import AbstractModule
 from privacypark.utils.decorators import checkpoint
 from privacypark.utils.pixi import pixi_command, validate_pixi_envs
@@ -71,21 +72,31 @@ class MissingSamplesError(PrivacyParkError, FileNotFoundError):
         super().__init__(msg)
 
 
-class GeneratorProcessError(PrivacyParkError, RuntimeError):
-    """A generator process failed."""
-
-    def __init__(self, message: str, return_code: int, outcome: str | None = None) -> None:
-        self.return_code = return_code
-        self.outcome = outcome  # set when the raiser knows more than the return code says
-        super().__init__(message)
-
-
 def _failure_outcome(return_code: int | None) -> str:
     if return_code == -signal.SIGABRT:
         return "abort"
     if return_code is not None and return_code < 0:
         return "killed"  # no information about provenance, so generic label
     return "error"
+
+
+class GeneratorProcessError(PrivacyParkError, RuntimeError):
+    """A generator process failed."""
+
+    def __init__(self, message: str, return_code: int, outcome: str | None = None) -> None:
+        self.return_code = return_code
+        self.outcome = outcome or _failure_outcome(return_code)
+        super().__init__(message)
+
+    @property
+    def transient(self) -> bool:
+        """Whether the process was stopped from outside (signal like OOM or timeout).
+        Aims to ignore Python errors that are more likely deterministic, and not worth another attempt."""
+        return self.outcome in {"timeout", "killed", "abort"}
+
+
+#: Seconds to wait before a retry, with jitter, so workers that peaked together don't do so again
+RETRY_DELAY = 30.0
 
 
 _FRAMEWORK_ENV_PREFIXES = ("XLA_", "TF_", "OMP_", "MKL_", "CUDA_")
@@ -151,6 +162,7 @@ class SingleRunGenerator:
         output_path: Path,
         resource_pool: ResourcePool,
         timeout: int | None = None,
+        attempts: int = 1,
         shared_scratch: Path | None = None,
     ) -> None:
         self.module_name = module_name
@@ -163,6 +175,7 @@ class SingleRunGenerator:
         self.output_path.mkdir(parents=True, exist_ok=True)
         self.resource_pool = resource_pool
         self.timeout = timeout
+        self.attempts = attempts
         self.shared_scratch = shared_scratch
         self.provider_config, _ = GeneratorRegistry.resolve_config(self.generator_config)
 
@@ -251,6 +264,7 @@ class SingleRunGenerator:
             _logged_env_providers.add(provider)
             log.debug("[%s] Worker environment values: %s", provider, provider_values)
         env.update(provider_values)
+        env[PARENT_PID_ENV] = str(os.getpid())
         if seed is not None:
             # Override any inherited value; CI runners often export PYTHONHASHSEED=random
             env["PYTHONHASHSEED"] = str(seed)
@@ -288,12 +302,17 @@ class SingleRunGenerator:
         self.resource_pool.monitor.mark_process_started(run_id=self.run_id, process_id=process.pid)
         return process
 
+    @property
+    def profile_path(self) -> Path:
+        return self.output_path / f"{self.sample_df_path.stem}.profile.json"
+
     def _rotate_worker_log(self) -> Path:
         """Rotate and rename an existing worker log with a timestamp suffix."""
-        log_path = self.worker_log_path
-        if log_path.exists():
-            log_path.rename(log_path.with_name(f"{log_path.name}.{time.strftime('%Y%m%d-%H%M%S')}"))
-        return log_path
+        suffix = time.strftime("%Y%m%d-%H%M%S")
+        for path in (self.worker_log_path, self.profile_path):
+            if path.exists():
+                path.rename(path.with_name(f"{path.name}.{suffix}"))
+        return self.worker_log_path
 
     async def _wait_for_process(self, process: asyncio.subprocess.Process) -> tuple[int, OutputReader, OutputReader]:
         log.debug(
@@ -391,7 +410,7 @@ class SingleRunGenerator:
         worker_timings = WorkerTimings.read(scratch_dir / WORKER_TIMINGS_NAME)
         if worker_timings is not None:
             profile.merge_worker(worker_timings, spawned_at=spawned_at)
-        profile.write(self.output_path / f"{self.sample_df_path.stem}.profile.json")
+        profile.write(self.profile_path)
 
     async def run_generator_process(
         self,
@@ -399,6 +418,7 @@ class SingleRunGenerator:
         *,
         bounds: dict[str, dict[str, object]] | None = None,
         domain: dict[str, int] | None = None,
+        attempt: int = 1,
     ) -> pd.DataFrame:
         """Run one generator in a separate process."""
         with TemporaryDirectory(prefix="privacypark-generator-") as temp_dir:
@@ -418,6 +438,7 @@ class SingleRunGenerator:
                 model=self.generator_config.model,
                 repetition=self.rep,
                 sample=self.sample_df_path.stem,
+                attempt=attempt,
                 seed=seed,
                 pixi_env=self.provider_config.env_for(has_gpus=self.resource_pool.has_gpus),
                 num_gpus=gpu_count,
@@ -473,7 +494,7 @@ class SingleRunGenerator:
                     "failed",
                     return_code=exc.return_code,
                     error=str(exc)[:500],
-                    outcome=exc.outcome or _failure_outcome(exc.return_code),
+                    outcome=exc.outcome,
                 )
                 raise
             except Exception as exc:
@@ -498,7 +519,24 @@ class SingleRunGenerator:
             domain = get_domain_from_preprocessor(preprocessor)
             log.info("[%s] Using domain from the preprocessor: %s", self.run_id, domain)
 
-        return await self.run_generator_process(encoded_data, bounds=bounds, domain=domain)
+        attempt = 1
+        while True:
+            try:
+                return await self.run_generator_process(encoded_data, bounds=bounds, domain=domain, attempt=attempt)
+            except GeneratorProcessError as exc:  # noqa: PERF203 -- a retry loop
+                if attempt >= self.attempts or not exc.transient:
+                    raise
+                delay = RETRY_DELAY * random.uniform(0.5, 1.5)  # noqa: S311
+                log.warning(
+                    "[%s] Attempt %d/%d ended with outcome '%s'; retrying in %.0fs",
+                    self.run_id,
+                    attempt,
+                    self.attempts,
+                    exc.outcome,
+                    delay,
+                )
+                await asyncio.sleep(delay)
+                attempt += 1
 
     @checkpoint(relative_path="{self.sample_df_path.stem}.synthetic.csv", no_reload=True)
     async def run(self) -> pd.DataFrame:
@@ -552,6 +590,7 @@ class GeneratorFlow(AbstractModule):
         monitor = ui.monitor if ui is not None else None
         self.resource_pool = ResourcePool(num_gpus=num_gpus, num_cpus=num_cpus, monitor=monitor)
         self.timeout = cfg.settings.timeout
+        self.attempts = cfg.settings.attempts
 
     def _find_samples(self) -> list[tuple[int, Path, Path, Path]]:
         """Check every sample before starting any run, to catch missing files early."""
@@ -588,6 +627,7 @@ class GeneratorFlow(AbstractModule):
                 output_path=rep_folder / f"model={generator_config.name}",
                 resource_pool=self.resource_pool,
                 timeout=generator_config.timeout if generator_config.timeout is not None else self.timeout,
+                attempts=self.attempts,
                 shared_scratch=shared_scratch,
             )
             for rep, rep_folder, sample_df_path, domain_path in samples

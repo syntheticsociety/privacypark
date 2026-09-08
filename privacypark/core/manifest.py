@@ -19,7 +19,7 @@ from privacypark.generators.registry import GeneratorRegistry
 log = logging.getLogger(__name__)
 
 MANIFEST_NAME = "workflow.manifest.json"
-_IGNORED_SETTINGS = frozenset({"num_cpus", "num_gpus", "log_dir", "modules", "timeout"})
+_IGNORED_SETTINGS = frozenset({"num_cpus", "num_gpus", "log_dir", "modules", "timeout", "attempts"})
 _IGNORED_GENERATOR_FIELDS = frozenset({"num_gpus", "timeout"})
 _IGNORED_MODULE_FIELDS = frozenset({"reps"})
 

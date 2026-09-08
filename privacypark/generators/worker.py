@@ -12,6 +12,8 @@ import json
 import logging
 import os
 import sys
+import threading
+import time
 
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -51,6 +53,30 @@ class WorkerParams:
 
 
 WORKER_LOG_PREFIX = "privacypark-worker:"
+#: Environment variable holding the orchestrator's pid
+PARENT_PID_ENV = "PRIVACYPARK_PARENT_PID"
+
+
+def _exit_with_parent(interval: float = 5.0) -> None:
+    """
+    Exit with the orchestrator, to avoid ghost workers after a SIGKILL.
+
+    Because we run pixi between orchestrator and worker, we have to pass the orchestrator's pid to
+    the worker. Check every few seconds that the orchestrator is still alive, and exit if not.
+    """
+    pid = int(os.environ.get(PARENT_PID_ENV, "0"))
+    if pid <= 0:
+        return
+
+    def watch() -> None:
+        while True:
+            time.sleep(interval)
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                os._exit(1)
+
+    threading.Thread(target=watch, daemon=True).start()
 
 
 class MarkedRecordFormatter(logging.Formatter):
@@ -78,6 +104,7 @@ def _mark_warnings_on_stderr() -> None:
 
 def main(params_path: Path) -> None:
     params = WorkerParams.from_json(params_path.read_text(encoding="utf-8"))
+    _exit_with_parent()
 
     timings = WorkerTimings()
     timings_path = Path(params.output).with_name(WORKER_TIMINGS_NAME)

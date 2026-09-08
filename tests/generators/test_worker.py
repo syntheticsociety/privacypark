@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 
@@ -114,3 +115,20 @@ def test_column_helpers_stay_free_of_encoders() -> None:
     )
 
     subprocess.run([sys.executable, "-c", code], check=True)  # noqa: S603  # trusted interpreter and source
+
+
+def test_worker_exits_when_the_orchestrator_dies() -> None:
+    parent = subprocess.Popen(["sleep", "30"])  # noqa: S607  # stands in for the orchestrator
+    code = (
+        "from privacypark.generators import worker\n"
+        "import time\n"
+        "worker._exit_with_parent(interval=0.05)\n"
+        "time.sleep(10)\n"
+    )
+    env = {**os.environ, worker.PARENT_PID_ENV: str(parent.pid)}
+    child = subprocess.Popen([sys.executable, "-c", code], env=env)  # noqa: S603  # trusted interpreter and source
+
+    parent.kill()
+    parent.wait()
+
+    assert child.wait(timeout=5) == 1
