@@ -148,7 +148,7 @@ class TestIntegrationWithMocks:
 
     def test_preprocessor_creation_with_mocks(self, mocker: MockerFixture) -> None:
         """Test preprocessor factory with mocked sklearn components."""
-        mock_minmax = mocker.patch("privacypark.generators.preprocessing._CheckedMinMaxScaler")
+        mock_minmax = mocker.patch("privacypark.generators.preprocessing.MinMaxScaler")
         mock_onehot = mocker.patch("privacypark.generators.preprocessing._ReversibleOneHotEncoder")
 
         config = DomainConfigFactory.create({"cont": "continuous", "cat": "nominal"})
@@ -227,13 +227,6 @@ class TestGeneratorOutputThatIsNotNumbers:
         negative["ordinal_manual__size"] = code
 
         assert inverse_transform_data(negative, processor)["size"].isna().all()
-
-    def test_a_column_whose_range_overflows_float64_is_refused_by_minmax(self) -> None:
-        data = pd.DataFrame({"value": [-1.5e308, 1.5e308, 0.0]})
-        config = DomainConfig.from_dict({"features": {"value": "continuous"}})
-
-        with pytest.raises(ValueError, match="range that overflows float64"):
-            transform_data(data, config, "passthrough", "minmax")
 
     def test_a_fully_missing_column_still_scales(self) -> None:
         data = pd.DataFrame({"value": [np.nan, np.nan], "other": [1.0, 2.0]})

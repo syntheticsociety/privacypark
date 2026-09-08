@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import logging
-import warnings
 
-from typing import TypeAlias
+from typing import Any, TypeAlias
 
 import numpy as np
 import pandas as pd
@@ -23,19 +22,6 @@ log = logging.getLogger(__name__)
 DPartBound: TypeAlias = dict[str, float | list]
 
 
-def _refuse_overflowing_spans(values: np.ndarray, encoder: str) -> None:
-    """Reject columns whose value range does not fit float64, which no encoder can scale or bin."""
-    has_values = ~np.isnan(values).all(axis=0)
-    with np.errstate(over="ignore", invalid="ignore"), warnings.catch_warnings():
-        warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN columns are checked separately
-        spans = np.nanmax(values, axis=0) - np.nanmin(values, axis=0)
-    if overflowing := np.flatnonzero(has_values & ~np.isfinite(spans)).tolist():
-        raise ValueError(
-            f"Cannot fit {encoder}: column(s) at position(s) {overflowing} have a value "
-            f"range that overflows float64 (or contain infinity); rescale the data first."
-        )
-
-
 class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
     """A binning encoder (KBinsDiscretizer) that can restore constant and missing values."""
 
@@ -50,10 +36,6 @@ class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
     def fit(self, X, y=None, **fit_params):
         values = np.asarray(X, dtype=float)
         mask = np.isnan(values)
-        if mask.all(axis=0).any():
-            all_nan = [index for index in range(values.shape[1]) if mask[:, index].all()]
-            raise ValueError(f"Cannot fit KBinsDiscretizer: column(s) at position(s) {all_nan} contain only NaN.")
-        _refuse_overflowing_spans(values, "KBinsDiscretizer")
         if mask.any():
             # These bin edges depend only on the smallest and largest values.
             # Filling a gap with the smallest value therefore does not change them.
@@ -93,17 +75,6 @@ class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
             values[:, index] = constant
         values[mask] = np.nan
         return values
-
-
-class _CheckedMinMaxScaler(MinMaxScaler):
-    """A MinMaxScaler that rejects a column whose value range overflows float64.
-
-    An infinite range makes the scale zero: every value would encode to 0.0 and decode to NaN.
-    """
-
-    def fit(self, X, y=None):
-        _refuse_overflowing_spans(np.atleast_2d(np.asarray(X, dtype=float)), "MinMaxScaler")
-        return super().fit(X, y)
 
 
 class _ReversibleOneHotEncoder(OneHotEncoder):
@@ -148,7 +119,7 @@ def make_preprocessor_from_domain_config(
 
     if continuous_cols:
         if continuous_encoder == "minmax":
-            transformers.append((Prefixes.MINMAX.value, _CheckedMinMaxScaler(), continuous_cols))
+            transformers.append((Prefixes.MINMAX.value, MinMaxScaler(), continuous_cols))
         elif continuous_encoder == "kbin":
             transformers.append(
                 (
@@ -229,7 +200,7 @@ def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> 
         slice_frame = data.iloc[:, processor.output_indices_[name]]
         keeps_labels = name == Prefixes.PASSTHROUGH.value
         slice_data = slice_frame.to_numpy().copy() if keeps_labels else _as_numeric_array(slice_frame, name)
-        pieces.append(inverse_transform_columns(data, t, t_cols, slice_data))
+        pieces.append(_inverse_transform_columns(data, t, t_cols, slice_data))
 
     return pd.concat(pieces, axis=1)[processor.feature_names_in_]
 
@@ -271,11 +242,11 @@ def _restore_category_dtypes(inv_cols: pd.DataFrame, t_cols: list, categories: l
             log.warning("Could not restore dtype %s for column %s.", dtype, col)
 
 
-def inverse_transform_columns(
+def _inverse_transform_columns(
     data: pd.DataFrame, t: str | BaseEstimator, t_cols: list, slice_data: np.ndarray
 ) -> pd.DataFrame:
     """Restore the columns produced by one fitted converter."""
-    if t == "passthrough":
+    if isinstance(t, FunctionTransformer):  # a fitted ColumnTransformer stores "passthrough" as an identity
         values = slice_data
     elif isinstance(t, KBinsDiscretizer):
         # Keep bin numbers as floats because missing floats cannot safely become
@@ -319,15 +290,18 @@ def inverse_transform_columns(
             values = values.astype(object)
             for i, rows in enumerate(missing):
                 values[rows, i] = np.nan
-    elif isinstance(t, FunctionTransformer):
-        values = t.inverse_transform(slice_data)
     else:
-        raise ValueError(f"Unsupported transformer type: {type(t)}")
+        raise TypeError(f"Unsupported transformer type: {type(t)}")
 
     inv_cols = pd.DataFrame(values, columns=t_cols, index=data.index)
     if isinstance(t, OrdinalEncoder | OneHotEncoder):
         _restore_category_dtypes(inv_cols, t_cols, t.categories_)
     return inv_cols
+
+
+def _as_python_scalar(value: Any) -> Any:
+    """Return a value NumPy types cannot pass past JSON serialization."""
+    return value.item() if isinstance(value, np.generic) else value
 
 
 def _infer_dpart_bound(column: pd.Series) -> DPartBound:
@@ -345,7 +319,7 @@ def _infer_dpart_bound(column: pd.Series) -> DPartBound:
 
     categories = []
     for value in column.unique():
-        category = value.item() if isinstance(value, np.generic) else value
+        category = _as_python_scalar(value)
         if isinstance(category, float) and not np.isfinite(category):
             msg = f"Encoded column {column.name!r} contains non-finite values."
             raise ValueError(msg)
@@ -363,6 +337,12 @@ def _prepare_dpart_range(column: pd.Series, bound: DPartBound) -> DPartBound:
     """Validate a numeric bound against its data."""
     lower, upper = float(bound["min"]), float(bound["max"])
     values = column.to_numpy(dtype=float)
+    if np.isnan(values).any():
+        msg = f"Encoded column {column.name!r} contains missing values. Impute or drop them before fitting."
+        raise ValueError(msg)
+    if not np.isfinite(values).all():
+        msg = f"Encoded column {column.name!r} contains non-finite values."
+        raise ValueError(msg)
     # Rounding can put a converted value just beyond the stated range. For
     # example, MinMaxScaler can return 1.0000000000000002 instead of 1.
     tolerance = max(abs(lower), abs(upper), upper - lower, 1.0) * 1e-9
@@ -371,31 +351,11 @@ def _prepare_dpart_range(column: pd.Series, bound: DPartBound) -> DPartBound:
         invalid_values = sorted(np.unique(values[outside]).tolist())
         msg = (
             f"Encoded column {column.name!r} contains values {invalid_values} outside its bounds "
-            f"[{lower}, {upper}]; impute or drop missing and unknown values before fitting."
+            f"[{lower}, {upper}]. Impute or drop missing and unknown values before fitting."
         )
         raise ValueError(msg)
-
-    if lower < upper:
-        return {"min": lower, "max": upper}
-
-    # DPart feeds these bounds to MinMaxScaler, which rejects an empty range.
-    # Pad proportionally so the padding survives float64 for tiny and huge values
-    padding = max(abs(lower), 1.0) * 1e-8
-    padded_upper = lower + padding
-    if np.isfinite(padded_upper) and padded_upper > lower:
-        return {"min": lower, "max": padded_upper}
-
-    padded_lower = lower - padding
-    if np.isfinite(padded_lower) and padded_lower < lower:
-        return {"min": padded_lower, "max": upper}
-
-    msg = f"Could not construct finite DPart bounds for constant column {column.name!r}."
-    raise ValueError(msg)
-
-
-def _as_python_scalar(value: object) -> object:
-    """Return a value NumPy types cannot smuggle past JSON serialization."""
-    return value.item() if isinstance(value, np.generic) else value
+    # A constant column has lower == upper here; _finalize_bounds describes it as one category
+    return {"min": lower, "max": upper}
 
 
 def _is_constant(column: pd.Series) -> bool:
@@ -426,7 +386,7 @@ def get_bounds_from_preprocessor(encoded_data: pd.DataFrame, preprocessor: Colum
     round-trips correctly through DPart's OrdinalEncoder instead.
     """
     output_columns = list(preprocessor.get_feature_names_out())
-    bounds = {column: _infer_dpart_bound(encoded_data[column]) for column in output_columns}
+    bounds: dict[str, DPartBound] = {}
 
     for name, transformer, _ in preprocessor.transformers_:
         output_cols = output_columns[preprocessor.output_indices_[name]]
@@ -442,8 +402,8 @@ def get_bounds_from_preprocessor(encoded_data: pd.DataFrame, preprocessor: Colum
             column_bounds = [{"min": float(lower), "max": float(upper)} for _ in output_cols]
         elif isinstance(transformer, KBinsDiscretizer):
             column_bounds = [{"categories": list(range(int(n_bins)))} for n_bins in transformer.n_bins_]
-        else:
-            continue
+        else:  # passthrough: only the sample can say which values the column holds
+            column_bounds = [_infer_dpart_bound(encoded_data[column]) for column in output_cols]
 
         bounds.update(zip(output_cols, column_bounds, strict=True))
 
@@ -499,14 +459,3 @@ def _finalize_bounds(encoded_data: pd.DataFrame, bounds: dict[str, DPartBound]) 
             bounds[column] = {"categories": [_as_python_scalar(encoded_data[column].iloc[0])]}
 
     return bounds
-
-
-def infer_bounds(encoded_data: pd.DataFrame) -> dict[str, DPartBound]:
-    """Return one bound per column of an already-encoded dataframe, without a fitted converter.
-
-    ``get_bounds_from_preprocessor`` should be preferred: a fitted converter knows the full allowed
-    range, while a sample may not contain every value. Use this only when encoded data is available
-    but its converter is not.
-    """
-    bounds = {column: _infer_dpart_bound(encoded_data[column]) for column in encoded_data.columns}
-    return _finalize_bounds(encoded_data, bounds)
