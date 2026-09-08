@@ -12,7 +12,7 @@ import pandas as pd
 from filelock import FileLock
 
 from privacypark.generators.actors.base import AbstractActor
-from privacypark.generators.columns import identify_categorical, identify_continuous
+from privacypark.generators.columns import identify_column_types
 from privacypark.generators.devices import torch_device
 from privacypark.generators.registry import register_provider
 
@@ -151,8 +151,7 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
     def fit(self, model: TabPFNModelProtocol, data: pd.DataFrame) -> None:
         import torch
 
-        cat_cols = set(identify_categorical(data))
-        con_cols = set(identify_continuous(data))
+        con_cols, cat_cols = identify_column_types(data)
 
         self._log_info("Feature types: %d categorical, %d continuous", len(cat_cols), len(con_cols))
 

@@ -38,17 +38,8 @@ class CTABGANActor(AbstractActor[CTABGANModelProtocol]):
         reject_missing_values(data, "CTAB-GAN+")
         return data.infer_objects()
 
-    def fit(
-        self,
-        model: CTABGANModelProtocol,
-        data: pd.DataFrame,
-        *,
-        infer_column_types: bool = False,
-    ) -> None:
-        if infer_column_types:
-            model.fit(data, **ctabgan_utils.infer_column_types(data))
-        else:
-            model.fit(data)
+    def fit(self, model: CTABGANModelProtocol, data: pd.DataFrame) -> None:
+        model.fit(data, **ctabgan_utils.infer_column_types(data))
 
     def generate(self, model: CTABGANModelProtocol, count: int) -> pd.DataFrame:
         return pd.DataFrame(model.sample(count), columns=self._columns)

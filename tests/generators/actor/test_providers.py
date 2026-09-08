@@ -70,14 +70,14 @@ def test_dp_parameters_are_forwarded(
     assert {key: model.fit_kwargs[key] for key in fit_params} == fit_params
 
 
-def test_ctabgan_fits(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
+def test_ctabgan_passes_inferred_column_types(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
     actor = actor_class("ctabgan")("ctabganplus")
     mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
 
     model = actor.fit_model(sample_dataframe)
 
     assert model.init_kwargs == {}
-    assert model.fit_kwargs == {}
+    assert set(model.fit_kwargs) == {"categorical", "mixed", "non_categorical"}
 
 
 def test_dpart_rejects_fit_params() -> None:
