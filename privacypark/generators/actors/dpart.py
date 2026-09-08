@@ -12,7 +12,7 @@ from typing import Any, Protocol
 
 import pandas as pd
 
-from privacypark.generators.actors.base import AbstractActor
+from privacypark.generators.actors.base import AbstractActor, BoundsMixin
 from privacypark.generators.registry import register_provider
 from privacypark.utils.random import derive_seed
 
@@ -69,19 +69,14 @@ class DPartModelProtocol(Protocol):
     continuous_encoder="kbin",
     needs_bounds=True,
 )
-class DPartActor(AbstractActor[DPartModelProtocol]):
+class DPartActor(BoundsMixin, AbstractActor[DPartModelProtocol]):
     """Run DPart models."""
-
-    _bounds: dict[str, dict[str, Any]] | None = None
 
     @classmethod
     def _load_models(cls) -> Mapping[str, type[Any]]:
         from dpart.engines import DPsynthpop, Independent, PrivBayes
 
         return {"privbayes": PrivBayes, "independent": Independent, "dpsynthpop": DPsynthpop}
-
-    def set_bounds(self, bounds: dict[str, dict[str, Any]]) -> None:
-        self._bounds = bounds
 
     def prepare_data(self, data: pd.DataFrame) -> pd.DataFrame:
         """Give each column the data type matching its DP bound."""

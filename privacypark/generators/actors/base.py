@@ -67,6 +67,13 @@ def validate_privacy_budget(epsilon: float, delta: float | None = None) -> None:
         raise ValueError(f"delta must be between 0 and 1, got {delta!r}.")
 
 
+class BoundsMixin:
+    _bounds: dict[str, dict[str, Any]] | None = None
+
+    def set_bounds(self, bounds: dict[str, dict[str, Any]]) -> None:
+        self._bounds = bounds
+
+
 class DomainMixin:
     _domain: Mapping[str, int] | None = None
 

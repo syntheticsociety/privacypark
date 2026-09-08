@@ -7,7 +7,7 @@ from typing import Any, Protocol
 
 import pandas as pd
 
-from privacypark.generators.actors.base import AbstractActor, validate_privacy_budget
+from privacypark.generators.actors.base import AbstractActor, BoundsMixin, validate_privacy_budget
 from privacypark.generators.columns import identify_column_types
 from privacypark.generators.registry import register_provider
 
@@ -54,10 +54,9 @@ def build_domain(
     num_cpus=2.0,
     needs_bounds=True,
 )
-class DPMMActor(AbstractActor[DPMMModelProtocol]):
+class DPMMActor(BoundsMixin, AbstractActor[DPMMModelProtocol]):
     """Run dpmm AIM, MST, and PrivBayes with fixed PrivTree preprocessing."""
 
-    _bounds: dict[str, dict[str, Any]] | None = None
     _domain: dict[str, dict[str, Any]] | None = None
 
     @staticmethod
@@ -65,9 +64,6 @@ class DPMMActor(AbstractActor[DPMMModelProtocol]):
         from dpmm.pipelines import AIMPipeline, MSTPipeline, PrivBayesPipeline
 
         return {"aim": AIMPipeline, "mst": MSTPipeline, "privbayes": PrivBayesPipeline}
-
-    def set_bounds(self, bounds: dict[str, dict[str, Any]]) -> None:
-        self._bounds = bounds
 
     def prepare_data(self, data: pd.DataFrame) -> pd.DataFrame:
         """Build the domain and mark category codes as categorical."""
@@ -91,7 +87,7 @@ class DPMMActor(AbstractActor[DPMMModelProtocol]):
 
     def build_model(
         self,
-        data: pd.DataFrame,  # noqa: ARG002
+        data: pd.DataFrame,
         *,
         epsilon: float = 1.0,
         delta: float = 1e-5,
@@ -100,7 +96,6 @@ class DPMMActor(AbstractActor[DPMMModelProtocol]):
         """Build dpmm with a fixed 90/10 model and preprocessing budget split."""
         validate_privacy_budget(epsilon, delta)
         proc_epsilon = epsilon * PROCESSING_FRACTION
-        model_cls = self._get_model_cls(self._model_name)
         self._log_info(
             "Fitting dpmm:%s with model epsilon=%g and processing epsilon=%g at delta=%g",
             self._model_name,
@@ -108,11 +103,8 @@ class DPMMActor(AbstractActor[DPMMModelProtocol]):
             proc_epsilon,
             delta,
         )
-        return model_cls(
-            epsilon=epsilon - proc_epsilon,
-            proc_epsilon=proc_epsilon,
-            delta=delta,
-            n_jobs=n_jobs,
+        return super().build_model(
+            data, epsilon=epsilon - proc_epsilon, proc_epsilon=proc_epsilon, delta=delta, n_jobs=n_jobs
         )
 
     def fit(self, model: DPMMModelProtocol, data: pd.DataFrame) -> None:
