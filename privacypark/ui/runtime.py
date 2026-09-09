@@ -18,7 +18,8 @@ if TYPE_CHECKING:
     from privacypark.utils.resources import ResourceAllocation
 
 
-ProcessStatus = Literal["queued", "launching", "running", "succeeded", "failed"]
+ProcessStatus = Literal["queued", "launching", "running", "restarting", "succeeded", "failed"]
+ACTIVE_STATUSES = {"launching", "running", "restarting"}
 
 
 @dataclass(slots=True)
@@ -30,6 +31,7 @@ class ProcessRecord:
     repetition: int
     sample_name: str
     status: ProcessStatus = "queued"
+    attempt: int = 1
     queued_at: float = field(default_factory=time.monotonic)
     resources_ready_at: float | None = None
     started_at: float | None = None
@@ -74,9 +76,15 @@ def _status_style(status: ProcessStatus) -> str:
         "queued": "yellow",
         "launching": "cyan",
         "running": "green",
+        "restarting": "magenta",
         "succeeded": "bright_green",
         "failed": "red",
     }[status]
+
+
+def _status_label(record: ProcessRecord) -> str:
+    label = record.status.upper()
+    return label if record.attempt == 1 else f"{label} (attempt {record.attempt})"
 
 
 class RuntimeMonitor:
@@ -127,6 +135,17 @@ class RuntimeMonitor:
             record.status = "running"
             record.started_at = time.monotonic()
             record.process_id = process_id
+
+    def mark_process_restarting(self, *, run_id: str, attempt: int) -> None:
+        with self._lock:
+            record = self._processes.get(run_id)
+            if record is None:
+                return
+            record.status = "restarting"
+            record.attempt = attempt
+            record.resources_ready_at = time.monotonic()
+            record.started_at = None
+            record.process_id = None
 
     def mark_process_finished(self, *, run_id: str, return_code: int) -> None:
         self._finish_process(run_id=run_id, status="succeeded", return_code=return_code)
@@ -207,7 +226,7 @@ def runtime_view(snapshot: RuntimeSnapshot) -> View:
     processes = sorted(
         snapshot.processes,
         key=lambda record: (
-            record.status not in {"running", "launching", "queued"},
+            record.status not in ACTIVE_STATUSES and record.status != "queued",
             -(record.started_at or record.resources_ready_at or record.queued_at),
             record.generator_name,
         ),
@@ -221,7 +240,7 @@ def runtime_view(snapshot: RuntimeSnapshot) -> View:
             (
                 record.run_id,
                 [
-                    Text(record.status.upper(), style=_status_style(record.status)),
+                    Text(_status_label(record), style=_status_style(record.status)),
                     record.generator_name,
                     record.sample_name,
                     str(record.repetition),
@@ -232,7 +251,7 @@ def runtime_view(snapshot: RuntimeSnapshot) -> View:
                 ],
             )
         )
-    active = sum(record.status in {"running", "launching"} for record in snapshot.processes)
+    active = sum(record.status in ACTIVE_STATUSES for record in snapshot.processes)
     waiting = sum(record.status == "queued" for record in snapshot.processes)
     total = active + waiting + snapshot.succeeded_total + snapshot.failed_total
     return View(f"active={active}  waiting={waiting}  failed={snapshot.failed_total}  total={total}", rows)

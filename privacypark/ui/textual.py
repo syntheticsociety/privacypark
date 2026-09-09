@@ -24,6 +24,7 @@ from privacypark.generators.profiling import free_host_memory_mb
 from privacypark.modules.base.progress import TaskProgress
 from privacypark.ui.dispatch import dispatch
 from privacypark.ui.runtime import (
+    ACTIVE_STATUSES,
     QUEUE_COLUMNS,
     RESOURCE_COLUMNS,
     RUNTIME_COLUMNS,
@@ -291,7 +292,7 @@ class TextualUI(App):
         """Log a status line every HEARTBEAT_SECONDS. This helps debugging: if the run dies silently,
         we can now see the last line in the log with its final known state."""
         snapshot = self.monitor.snapshot()
-        active = sum(record.status in {"running", "launching"} for record in snapshot.processes)
+        active = sum(record.status in ACTIVE_STATUSES for record in snapshot.processes)
         free_slots = sum(slot is None for slot in snapshot.resources.cpu_slots)
         memory = free_host_memory_mb()
         log.info(
