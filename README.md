@@ -232,7 +232,7 @@ generation/
 
 Sample files are symlinked to the source dataset when `sample_count` is `null`; otherwise a CSV sample is written. Each run also writes a `*.profile.json` summary with status, outcome, timings, and resource usage. You can run `scripts/summarize_profiles.py` to aggregate them.
 
-A small manifest file will be created in the output directory to record the configuration used for the run, to detect when the config has changed and prevent mixing results from different configurations. Pass `--force` to override the manifest, rewriting it and continuing anyway.
+A small manifest file will be created in the output directory to record the configuration used for the run, to detect when the config has changed and prevent mixing results from different configurations. When the configuration changes, the CLI shows a diff and asks `Override the manifest and continue? [y/N]`. Pass `--force` to override the manifest and continue without prompting.
 
 ## Reproducibility
 
