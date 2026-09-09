@@ -12,6 +12,7 @@ import shlex
 import signal
 import time
 
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
@@ -42,6 +43,8 @@ from privacypark.utils.stream_pipe import OutputReader
 
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable
+
     from privacypark.ui.textual import TextualUI
 
 
@@ -418,9 +421,8 @@ class SingleRunGenerator:
         *,
         bounds: dict[str, dict[str, object]] | None = None,
         domain: dict[str, int] | None = None,
-        attempt: int = 1,
     ) -> pd.DataFrame:
-        """Run one generator in a separate process."""
+        """Run one generator in a separate process, starting it again after a timeout or a kill."""
         with TemporaryDirectory(prefix="privacypark-generator-") as temp_dir:
             scratch_dir = Path(temp_dir)
             params_path, output_path, seed = await self._write_input(data, scratch_dir, bounds=bounds, domain=domain)
@@ -438,13 +440,11 @@ class SingleRunGenerator:
                 model=self.generator_config.model,
                 repetition=self.rep,
                 sample=self.sample_df_path.stem,
-                attempt=attempt,
                 seed=seed,
                 pixi_env=self.provider_config.env_for(has_gpus=self.resource_pool.has_gpus),
                 num_gpus=gpu_count,
                 num_cpus=cpu_count,
             )
-            spawned_at: float | None = None
             self.resource_pool.monitor.register_process(
                 run_id=run_id,
                 generator_name=name or self.generator_config.model,
@@ -459,54 +459,104 @@ class SingleRunGenerator:
                     num_cpus=cpu_count,
                     run_id=run_id,
                 ) as gpu_id:
-                    profile.phases["queue_wait"] = round(time.perf_counter() - queued, 3)
+                    queue_wait = round(time.perf_counter() - queued, 3)
                     if gpu_id is not None:
                         env["CUDA_VISIBLE_DEVICES"] = self.resource_pool.cuda_visible_device(gpu_id)
                     else:
                         env["CUDA_VISIBLE_DEVICES"] = ""  # Reserved no GPU, so no CUDA devices for this worker
+                    profile.phases["queue_wait"] = queue_wait
                     profile.gpu_id = gpu_id
                     profile.cuda_visible_devices = env.get("CUDA_VISIBLE_DEVICES")
                     profile.threads = int(threads) if (threads := env.get("OMP_NUM_THREADS")) else None
-                    spawned_at = time.time()
-                    process = await self._start_process(command, env, gpu_id, cwd=scratch_dir)
-                    profile.process_id = process.pid
-                    return_code, stdout, stderr = await self._run_until_timeout(process)
-                    profile.phases["process"] = round(time.time() - spawned_at, 3)
-                    log.debug("[%s] Process finished (id=%s, return code=%s)", name, process.pid, return_code)
-
-                result = await self._load_result(output_path, return_code, stdout, stderr)
-            except asyncio.CancelledError:
-                self.resource_pool.monitor.mark_process_failed(run_id=run_id, error="cancelled")
+                    for attempt in range(1, self.attempts + 1):
+                        if attempt > 1:
+                            profile = replace(
+                                profile,
+                                status="running",
+                                outcome=None,
+                                attempt=attempt,
+                                process_id=None,
+                                return_code=None,
+                                error=None,
+                                max_rss_mb=None,
+                                phases={"queue_wait": queue_wait},
+                                metadata={},
+                            )
+                        try:
+                            result = await self._run_attempt(
+                                profile,
+                                command=command,
+                                env=env,
+                                gpu_id=gpu_id,
+                                scratch_dir=scratch_dir,
+                                output_path=output_path,
+                            )
+                            break
+                        except GeneratorProcessError as exc:
+                            if attempt >= self.attempts or not exc.transient:
+                                raise
+                            outcome = exc.outcome
+                        delay = RETRY_DELAY * random.uniform(0.5, 1.5)  # noqa: S311 -- jitter, not security
+                        log.warning(
+                            "[%s] Attempt %d/%d ended with outcome '%s'; starting again in %.0fs",
+                            run_id,
+                            attempt,
+                            self.attempts,
+                            outcome,
+                            delay,
+                        )
+                        self.resource_pool.monitor.mark_process_restarting(run_id=run_id, attempt=attempt + 1)
+                        for stale in (output_path, scratch_dir / WORKER_TIMINGS_NAME):
+                            stale.unlink(missing_ok=True)
+                        await asyncio.sleep(delay)
+            except BaseException as exc:
+                if isinstance(exc, asyncio.CancelledError):
+                    status = outcome = error = "cancelled"
+                else:
+                    status, outcome, error = "failed", getattr(exc, "outcome", "error"), str(exc)[:500]
+                return_code = getattr(exc, "return_code", None)
+                self.resource_pool.monitor.mark_process_failed(run_id=run_id, error=error, return_code=return_code)
                 self._write_profile(
-                    profile, scratch_dir, spawned_at, "cancelled", error="cancelled", outcome="cancelled"
+                    profile, scratch_dir, None, status, return_code=return_code, error=error, outcome=outcome
                 )
-                raise
-            except GeneratorProcessError as exc:
-                self.resource_pool.monitor.mark_process_failed(
-                    run_id=run_id,
-                    error=str(exc),
-                    return_code=exc.return_code,
-                )
-                self._write_profile(
-                    profile,
-                    scratch_dir,
-                    spawned_at,
-                    "failed",
-                    return_code=exc.return_code,
-                    error=str(exc)[:500],
-                    outcome=exc.outcome,
-                )
-                raise
-            except Exception as exc:
-                self.resource_pool.monitor.mark_process_failed(run_id=run_id, error=str(exc))
-                self._write_profile(profile, scratch_dir, spawned_at, "failed", error=str(exc)[:500], outcome="error")
                 raise
 
-            self.resource_pool.monitor.mark_process_finished(run_id=run_id, return_code=return_code)
-            self._write_profile(
-                profile, scratch_dir, spawned_at, "succeeded", return_code=return_code, outcome="success"
-            )
+            self.resource_pool.monitor.mark_process_finished(run_id=run_id, return_code=0)
             return result
+
+    async def _run_attempt(
+        self,
+        profile: RunProfile,
+        *,
+        command: list[str],
+        env: dict[str, str],
+        gpu_id: int | None,
+        scratch_dir: Path,
+        output_path: Path,
+    ) -> pd.DataFrame:
+        """Start the worker once and return its output."""
+        spawned_at = time.time()
+        try:
+            process = await self._start_process(command, env, gpu_id, cwd=scratch_dir)
+            profile.process_id = process.pid
+            return_code, stdout, stderr = await self._run_until_timeout(process)
+            profile.phases["process"] = round(time.time() - spawned_at, 3)
+            log.debug(
+                "[%s] Process finished (id=%s, return code=%s)", self.generator_config.name, process.pid, return_code
+            )
+            result = await self._load_result(output_path, return_code, stdout, stderr)
+        except BaseException as exc:
+            if isinstance(exc, asyncio.CancelledError):
+                status = outcome = error = "cancelled"
+            else:
+                status, outcome, error = "failed", getattr(exc, "outcome", "error"), str(exc)[:500]
+            return_code = getattr(exc, "return_code", None)
+            self._write_profile(
+                profile, scratch_dir, spawned_at, status, return_code=return_code, error=error, outcome=outcome
+            )
+            raise
+        self._write_profile(profile, scratch_dir, spawned_at, "succeeded", return_code=return_code, outcome="success")
+        return result
 
     @checkpoint(relative_path="{self.sample_df_path.stem}.encoded.parquet")
     async def generate_from_encoded_data(self, encoded_data: pd.DataFrame, preprocessor: object) -> pd.DataFrame:
@@ -519,24 +569,7 @@ class SingleRunGenerator:
             domain = get_domain_from_preprocessor(preprocessor)
             log.info("[%s] Using domain from the preprocessor: %s", self.run_id, domain)
 
-        attempt = 1
-        while True:
-            try:
-                return await self.run_generator_process(encoded_data, bounds=bounds, domain=domain, attempt=attempt)
-            except GeneratorProcessError as exc:  # noqa: PERF203 -- a retry loop
-                if attempt >= self.attempts or not exc.transient:
-                    raise
-                delay = RETRY_DELAY * random.uniform(0.5, 1.5)  # noqa: S311
-                log.warning(
-                    "[%s] Attempt %d/%d ended with outcome '%s'; retrying in %.0fs",
-                    self.run_id,
-                    attempt,
-                    self.attempts,
-                    exc.outcome,
-                    delay,
-                )
-                await asyncio.sleep(delay)
-                attempt += 1
+        return await self.run_generator_process(encoded_data, bounds=bounds, domain=domain)
 
     @checkpoint(relative_path="{self.sample_df_path.stem}.synthetic.csv", no_reload=True)
     async def run(self) -> pd.DataFrame:
@@ -640,10 +673,9 @@ class GeneratorFlow(AbstractModule):
         finally:
             await self.resource_pool.task_done(runner.run_id)
 
-    async def run_each(self, generator_name: str, runners: list[SingleRunGenerator]) -> None:
-        log.debug("[%s] Queued %d generator task(s)", generator_name, len(runners))
-        futures = [self._run_and_mark_done(runner) for runner in runners]
-        await self._collect_futures_with_progress(futures, generator_name)
+    async def run_each(self, generator_name: str, tasks: list[Awaitable[pd.DataFrame]]) -> None:
+        log.debug("[%s] Queued %d generator task(s)", generator_name, len(tasks))
+        await self._collect_futures_with_progress(tasks, generator_name)
 
     async def run(self) -> None:
         await asyncio.to_thread(
@@ -663,8 +695,12 @@ class GeneratorFlow(AbstractModule):
                 for generator_runners in runners.values()
                 for runner in generator_runners
             )
+            # Start runs in a random order, so one generator's runs do not all peak at the same time
+            order = [runner for generator_runners in runners.values() for runner in generator_runners]
+            random.shuffle(order)
+            started = {runner.run_id: asyncio.create_task(self._run_and_mark_done(runner)) for runner in order}
             tasks = [
-                self.run_each(generator_name, generator_runners)
+                self.run_each(generator_name, [started[runner.run_id] for runner in generator_runners])
                 for generator_name, generator_runners in runners.items()
             ]
             # Isolate generators: a failed generator should not cancel the others

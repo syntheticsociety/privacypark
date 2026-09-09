@@ -1,6 +1,7 @@
 """Sample/domain pairing is keyed by dataset stem and survives partial-failure reruns."""
 
 import asyncio
+import json
 import logging
 
 from dataclasses import replace
@@ -177,7 +178,9 @@ async def test_run_isolates_generator_failures(tmp_path: Path, caplog) -> None:
 
     completed = []
 
-    async def fake_run_each(generator_name: str, runners: list) -> None:
+    async def fake_run_each(generator_name: str, tasks: list) -> None:
+        for task in tasks:
+            task.cancel()
         if generator_name == "boom":
             raise RuntimeError("boom failed")
         await asyncio.sleep(0.01)  # still in flight when boom fails
@@ -221,6 +224,9 @@ async def test_resource_configuration_error_marks_queued_process_failed(tmp_path
 
     (record,) = monitor.snapshot().processes
     assert record.status == "failed"
+    profile = json.loads(runner.profile_path.read_text())
+    assert profile["status"] == "failed"
+    assert profile["outcome"] == "error"
     assert record.finished_at is not None
     assert record.error is not None
     assert "only 1 are available" in record.error

@@ -396,29 +396,71 @@ class TestRetries:
 
     @staticmethod
     async def _generate(runner: SingleRunGenerator, mocker, *outcomes: GeneratorProcessError | pd.DataFrame):
-        run = mocker.patch.object(runner, "run_generator_process", side_effect=list(outcomes))
-        result = await runner.generate_from_encoded_data(pd.DataFrame({"x": [1]}), preprocessor=None)
-        return run, result
+        mocker.patch.object(runner, "_start_process", return_value=SimpleNamespace(pid=4321))
+        waited = mocker.patch.object(
+            runner,
+            "_run_until_timeout",
+            side_effect=[
+                outcome if isinstance(outcome, GeneratorProcessError) else (0, _read(), _read()) for outcome in outcomes
+            ],
+        )
+        mocker.patch.object(runner, "_load_result", side_effect=[o for o in outcomes if isinstance(o, pd.DataFrame)])
+        acquire = mocker.spy(runner.resource_pool, "acquire")
+        result = await runner.run_generator_process(pd.DataFrame({"x": [1]}))
+        return SimpleNamespace(attempts=waited.call_count, acquisitions=acquire.call_count), result
 
     @pytest.mark.asyncio
     async def test_a_killed_worker_is_started_again(self, tmp_path: Path, mocker) -> None:
         killed = GeneratorProcessError("killed", -signal.SIGKILL)
         generated = pd.DataFrame({"x": [2]})
+        runner = _runner(tmp_path, attempts=3)
 
-        run, result = await self._generate(_runner(tmp_path, attempts=3), mocker, killed, killed, generated)
+        run, result = await self._generate(runner, mocker, killed, killed, generated)
 
-        assert run.call_count == 3
-        assert [call.kwargs["attempt"] for call in run.call_args_list] == [1, 2, 3]
+        assert run.attempts == 3
+        assert json.loads(runner.profile_path.read_text())["attempt"] == 3
         pd.testing.assert_frame_equal(result, generated)
+
+    @pytest.mark.asyncio
+    async def test_restarted_worker_keeps_resources(self, tmp_path: Path, mocker) -> None:
+        killed = GeneratorProcessError("killed", -signal.SIGKILL)
+
+        run, _ = await self._generate(_runner(tmp_path, attempts=3), mocker, killed, killed, pd.DataFrame({"x": [2]}))
+
+        assert run.acquisitions == 1
+
+    @pytest.mark.asyncio
+    async def test_restarted_worker_discards_the_previous_attempts_profile_data(self, tmp_path: Path, mocker) -> None:
+        killed = GeneratorProcessError("killed", -signal.SIGKILL)
+        stale = flow.WorkerTimings(max_rss_mb=123.0, metadata={"stale": True})
+        mocker.patch.object(flow.WorkerTimings, "read", side_effect=[stale, None])
+        runner = _runner(tmp_path, attempts=2)
+
+        await self._generate(runner, mocker, killed, pd.DataFrame({"x": [2]}))
+
+        profile = json.loads(runner.profile_path.read_text())
+        assert profile["attempt"] == 2
+        assert profile["max_rss_mb"] is None
+        assert profile["metadata"] == {}
+
+    @pytest.mark.asyncio
+    async def test_restart_visible_in_monitor(self, tmp_path: Path, mocker) -> None:
+        monitor = RuntimeMonitor()
+        killed = GeneratorProcessError("killed", -signal.SIGKILL)
+
+        await self._generate(_runner(tmp_path, attempts=2, monitor=monitor), mocker, killed, pd.DataFrame({"x": [2]}))
+
+        (record,) = monitor.snapshot().processes
+        assert record.status == "succeeded"
+        assert record.attempt == 2
 
     @pytest.mark.asyncio
     async def test_a_timed_out_worker_is_started_again(self, tmp_path: Path, mocker) -> None:
         timed_out = GeneratorProcessError("timeout", -signal.SIGKILL, outcome="timeout")
-        generated = pd.DataFrame({"x": [2]})
 
-        run, _ = await self._generate(_runner(tmp_path, attempts=2), mocker, timed_out, generated)
+        run, _ = await self._generate(_runner(tmp_path, attempts=2), mocker, timed_out, pd.DataFrame({"x": [2]}))
 
-        assert run.call_count == 2
+        assert run.attempts == 2
 
     @pytest.mark.asyncio
     async def test_a_python_error_is_not_started_again(self, tmp_path: Path, mocker) -> None:

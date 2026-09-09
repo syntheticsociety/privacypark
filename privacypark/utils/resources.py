@@ -53,6 +53,7 @@ class InactiveMonitor:
     register_process = staticmethod(_do_nothing)
     mark_resources_ready = staticmethod(_do_nothing)
     mark_process_started = staticmethod(_do_nothing)
+    mark_process_restarting = staticmethod(_do_nothing)
     mark_process_finished = staticmethod(_do_nothing)
     mark_process_failed = staticmethod(_do_nothing)
 
@@ -120,8 +121,8 @@ class ResourcePool:
         self._cpu_slots: list[str | None] = [None] * self._cpu_count
         self._gpu_queue: list[ResourceRequest] = []
         self._cpu_queue: deque[ResourceRequest] = deque()
-        self._planned_gpu_tasks: dict[str, tuple[float, int]] = {}  # run_id -> (share, cpu slots)
-        self._reservation_cap = 0
+        self._planned_gpu_tasks: dict[str, tuple[float, int]] = {}  # run_id -> (GPU share, CPU slots)
+        self._reserve = 0
         self._assigned: dict[str, ResourceAllocation] = {}
         self._warned_no_gpus = False
         self.monitor = monitor if monitor is not None else INACTIVE_MONITOR
@@ -146,34 +147,28 @@ class ResourcePool:
             )
 
     def plan(self, tasks: Iterable[tuple[str, float, float]]) -> None:
-        """Take the ``(run_id, num_gpus, num_cpus)`` of every upcoming ``acquire()``, to run the
-        largest GPU shares first and keep CPU slots free for them. Each planned task must
-        eventually report ``task_done()``, or it blocks smaller GPU tasks forever."""
+        """
+        Plan the GPU and CPU resources that will be needed by upcoming runs.
+
+        Assign priority to GPU requests, and reserve a few CPU slots for them.
+        """
         tasks = list(tasks)
         with self._lock:
             self._planned_gpu_tasks = {
-                run_id: (float(gpus), _slot_count(cpus)) for run_id, gpus, cpus in tasks if self._gpus and gpus > 0
+                run_id: (gpus, _slot_count(cpus)) for run_id, gpus, cpus in tasks if self._gpus and gpus > 0
             }
-            if not self._planned_gpu_tasks:
-                self._reservation_cap = 0
-                return
-            shares = [share for share, _ in self._planned_gpu_tasks.values()]
-            concurrent = min(len(shares), len(self._gpus) * int(1 / min(shares) + _EPSILON))
-            needed = concurrent * max(slots for _, slots in self._planned_gpu_tasks.values())
-            cap = self._cpu_count - max(_slot_count(cpus) for _, _, cpus in tasks)
-            self._reservation_cap = max(0, min(needed, cap))
-        log.info("Reserving up to %d CPU slot(s) for %d planned GPU task(s)", self._reservation_cap, len(shares))
+            widest_cpu_task = max((_slot_count(cpus) for _, gpus, cpus in tasks if gpus <= 0), default=0)
+            gpu_cpu_widths = sorted((cpus for _, cpus in self._planned_gpu_tasks.values()), reverse=True)
+            needed = sum(gpu_cpu_widths[: len(self._gpus)])
+            self._reserve = min(needed, max(0, self._cpu_count - widest_cpu_task))
+        log.info("Keeping %d CPU slot(s) free for %d planned GPU task(s)", self._reserve, len(self._planned_gpu_tasks))
 
     async def task_done(self, run_id: str) -> None:
         """Drop a task from the plan (safe for runs that never took resources, e.g. checkpointed)."""
         async with self._condition:
             with self._lock:
                 self._planned_gpu_tasks.pop(run_id, None)
-            self._condition.notify_all()
-
-    def _reserved_cpu_slots(self) -> int:
-        """CPU slots to keep free for planned GPU tasks that have not started yet."""
-        return min(self._reservation_cap, sum(slots for _, slots in self._planned_gpu_tasks.values()))
+                self._schedule()
 
     def _find_gpu(self, requested: float) -> int | None:
         selected, smallest_gap = None, float("inf")
@@ -190,40 +185,41 @@ class ResourcePool:
             return None
         return tuple(available[:count])
 
-    def _try_assign(self, request: ResourceRequest) -> bool:
-        """Assign the request its resources if it is first in its queue and they are free.
-
-        Separate queues keep a GPU task blocked on its device from stalling CPU-only work.
-        GPU requests go largest share first, waiting for larger planned tasks even when those
-        have not queued yet; CPU-only requests go in arrival order and only use the slots not
-        reserved for GPU tasks.
-        """
-        if request.gpu_count > 0:
-            largest_planned = max((share for share, _ in self._planned_gpu_tasks.values()), default=0.0)
-            if self._gpu_queue[0] is not request or request.gpu_count < largest_planned - _EPSILON:
-                return False
-            gpu_id = self._find_gpu(request.gpu_count)
-            slots = self._find_cpu_slots(request.cpu_count)
-            if gpu_id is None or slots is None:
-                return False
-            self._gpu_queue.pop(0)
+    def _assign(self, request: ResourceRequest, gpu_id: int | None, slots: tuple[int, ...]) -> None:
+        if gpu_id is not None:
             self._gpus[gpu_id].used += request.gpu_count
-        else:
-            if self._cpu_queue[0] is not request:
-                return False
-            slots = self._find_cpu_slots(request.cpu_count, keep_free=self._reserved_cpu_slots())
-            if slots is None:
-                return False
-            self._cpu_queue.popleft()
-            gpu_id = None
         for slot in slots:
             self._cpu_slots[slot] = request.run_id
         self._planned_gpu_tasks.pop(request.run_id, None)
         self._assigned[request.run_id] = ResourceAllocation(
             request.run_id, gpu_id, request.gpu_count, slots, time.monotonic()
         )
+
+    def _schedule(self) -> None:
+        """Start every request that fits resources: GPU queue first, then CPU queue."""
+        cpu_slots_wanted_by_gpu_head = 0
+        while self._gpu_queue:
+            head = self._gpu_queue[0]
+            largest_planned = max((share for share, _ in self._planned_gpu_tasks.values()), default=0.0)
+            if head.gpu_count < largest_planned - _EPSILON:
+                break
+            gpu_id = self._find_gpu(head.gpu_count)
+            if gpu_id is None:
+                break
+            slots = self._find_cpu_slots(head.cpu_count)
+            if slots is None:
+                cpu_slots_wanted_by_gpu_head = head.cpu_count
+                break
+            self._assign(self._gpu_queue.pop(0), gpu_id, slots)
+        planned_cpu_widths = sorted((cpus for _, cpus in self._planned_gpu_tasks.values()), reverse=True)
+        reserved = min(self._reserve, sum(planned_cpu_widths[: len(self._gpus)]))
+        keep_free = max(reserved, cpu_slots_wanted_by_gpu_head)
+        while self._cpu_queue:
+            slots = self._find_cpu_slots(self._cpu_queue[0].cpu_count, keep_free=keep_free)
+            if slots is None:
+                break
+            self._assign(self._cpu_queue.popleft(), None, slots)
         self._condition.notify_all()
-        return True
 
     async def _acquire(self, *, run_id: str, gpu_count: float, cpu_count: int) -> int | None:
         request = ResourceRequest(run_id, gpu_count, cpu_count, time.monotonic())
@@ -234,28 +230,33 @@ class ResourcePool:
                     bisect.insort(self._gpu_queue, request, key=lambda queued: -queued.gpu_count)
                 else:
                     self._cpu_queue.append(request)
+                self._schedule()
             try:
-                while True:
-                    with self._lock:
-                        if self._try_assign(request):
-                            return self._assigned[run_id].gpu_id
+                while run_id not in self._assigned:
                     await self._condition.wait()
-            finally:
+            except BaseException:
                 with self._lock:
                     if request in queue:
                         queue.remove(request)
-                        self._condition.notify_all()
+                    if run_id in self._assigned:
+                        self._free(run_id)
+                    self._schedule()
+                raise
+            return self._assigned[run_id].gpu_id
+
+    def _free(self, run_id: str) -> None:
+        assigned = self._assigned.pop(run_id)
+        if assigned.gpu_id is not None:
+            remaining = self._gpus[assigned.gpu_id].used - assigned.gpu_count
+            self._gpus[assigned.gpu_id].used = 0.0 if remaining <= _EPSILON else remaining
+        for slot in assigned.cpu_slots:
+            self._cpu_slots[slot] = None
 
     async def _release(self, run_id: str) -> None:
         async with self._condition:
             with self._lock:
-                assigned = self._assigned.pop(run_id)
-                if assigned.gpu_id is not None:
-                    remaining = self._gpus[assigned.gpu_id].used - assigned.gpu_count
-                    self._gpus[assigned.gpu_id].used = 0.0 if remaining <= _EPSILON else remaining
-                for slot in assigned.cpu_slots:
-                    self._cpu_slots[slot] = None
-            self._condition.notify_all()
+                self._free(run_id)
+                self._schedule()
 
     @asynccontextmanager
     async def acquire(self, *, run_id: str, num_gpus: float = 0.0, num_cpus: float = 1.0) -> AsyncIterator[int | None]:

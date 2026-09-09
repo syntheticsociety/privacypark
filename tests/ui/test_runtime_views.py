@@ -50,6 +50,19 @@ def _cells(view: View) -> list[list[str]]:
     return [[str(cell) for cell in cells] for _, cells in view.rows]
 
 
+def test_restarting_process() -> None:
+    monitor = RuntimeMonitor()
+    monitor.register_process(run_id="run-1", generator_name="head", repetition=0, sample_name="alpha")
+    monitor.mark_process_started(run_id="run-1", process_id=10)
+
+    monitor.mark_process_restarting(run_id="run-1", attempt=2)
+
+    view = runtime_view(monitor.snapshot())
+    assert view.summary.startswith("active=1  waiting=0")
+    assert _cells(view)[0][:1] == ["RESTARTING (attempt 2)"]
+    assert _cells(view)[0][4] == "-"
+
+
 def test_runtime_counts_and_describes_each_process() -> None:
     view = runtime_view(_snapshot())
 

@@ -235,15 +235,67 @@ async def test_a_finished_planned_task_stops_blocking_smaller_shares() -> None:
 
 
 @pytest.mark.asyncio
-async def test_reservation_is_capped_so_the_largest_cpu_job_still_fits() -> None:
-    pool = ResourcePool(num_gpus=1, num_cpus=4)
+async def test_reserved_slots_for_gpu_tasks() -> None:
+    pool = ResourcePool(num_gpus=2, num_cpus=8)
+    pool.plan([(f"gpu-{index}", 0.01, 1) for index in range(30)] + [("cpu", 0.0, 1)])
+    started = asyncio.Event()
 
-    pool.plan([(f"gpu-{index}", 0.25, 1) for index in range(4)] + [("wide", 0.0, 3)])
+    async def cpu_job(index: int) -> None:
+        async with pool.acquire(num_cpus=1, run_id=f"cpu-{index}"):
+            if index == 6:
+                started.set()
+            await asyncio.sleep(0.05)
 
-    # Four concurrent GPU tasks want four slots, but the cap keeps num_cpus - 3 = 1
-    assert pool._reservation_cap == 1
+    jobs = [asyncio.create_task(cpu_job(index)) for index in range(7)]
+    await asyncio.sleep(0.02)
+
+    assert sum(slot is not None for slot in pool.snapshot().cpu_slots) == 6
+    assert not started.is_set()
+    await asyncio.gather(*jobs)
+
+
+def test_reserved_slots_account_for_gpu_tasks_cpu_width() -> None:
+    pool = ResourcePool(num_gpus=1, num_cpus=8)
+
+    pool.plan([("gpu", 1.0, 4), ("cpu", 0.0, 1)])
+
+    assert pool._reserve == 4
+
+
+@pytest.mark.asyncio
+async def test_the_reserve_shrinks_so_the_widest_cpu_job_still_fits() -> None:
+    pool = ResourcePool(num_gpus=2, num_cpus=4)
+    pool.plan([("gpu-a", 0.25, 1), ("gpu-b", 0.25, 1), ("wide", 0.0, 3)])
+
+    assert pool._reserve == 1
     async with pool.acquire(num_cpus=3, run_id="wide") as gpu:
         assert gpu is None
+
+
+@pytest.mark.asyncio
+async def test_gpu_cpu_requests_priority() -> None:
+    pool = ResourcePool(num_gpus=1, num_cpus=2)
+    order = []
+    release = {run_id: asyncio.Event() for run_id in ("cpu-0", "cpu-1", "cpu-late", "gpu")}
+
+    async def job(run_id: str, share: float) -> None:
+        async with pool.acquire(num_gpus=share, num_cpus=1, run_id=run_id):
+            order.append(run_id)
+            await release[run_id].wait()
+
+    jobs = [asyncio.create_task(job("cpu-0", 0.0)), asyncio.create_task(job("cpu-1", 0.0))]
+    await asyncio.sleep(0.02)
+    jobs += [asyncio.create_task(job("cpu-late", 0.0)), asyncio.create_task(job("gpu", 0.5))]
+    await asyncio.sleep(0.02)
+    assert order == ["cpu-0", "cpu-1"]
+
+    release["cpu-0"].set()
+    await asyncio.sleep(0.02)
+    assert order == ["cpu-0", "cpu-1", "gpu"]
+
+    for event in release.values():
+        event.set()
+    await asyncio.gather(*jobs)
 
 
 @pytest.mark.asyncio
