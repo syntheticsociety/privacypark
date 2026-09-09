@@ -15,7 +15,7 @@ We encode input data using population parameters provided in `<stem>.domain.json
 
 | Providers | Nominal variables | Continuous variables | Ordinal variables |
 |---|---|---|---|
-| builtin, synthyverse, mostlyai, begreat, realtabformer | Text | Unchanged | Ordered codes |
+| builtin, synthyverse, mostlyai, begreat, realtabformer, ttvae | Text | Unchanged | Ordered codes |
 | sdv, synthcity | Text | Scaled to [0, 1] | OrderedCodes |
 | ctabgan, tablediffusion, tabpfn, dpmm, rappp | Category codes | Scaled to [0, 1] | Ordered codes |
 | privatepgm, dpart, rap | Category codes | Shared bin codes | Ordered codes |
@@ -119,6 +119,10 @@ We use be-great 0.0.14 with distilgpt2. We made changes to escape and restore la
 We use REaLTabFormer 0.2.4’s tabular model. We reduce the default training limit from 1,000 to 100 epochs, which also shortens its learning-rate schedule. We retain its critic, which checks every five epochs whether generated rows are unusually close to training rows compared with held-out rows and stops after two ‘failed’ checks. We patched its handling of text to preserve labels such as "01" as is, adjusted the allowed number length to accommodate the input values, and patched a formatting bug. Literal NaN and <NA> labels can still become missing values in columns that already contain missing data, we do not patch this but only warn.
 
 
+## ttvae
+
+We use [TTVAE](https://github.com/coksvictoria/TTVAE) with its default parameters. We pass nominal labels and continuous values through unchanged, as expected by TTVAE's own data preprocessing code. We added checks to flag unsupported inputs before training. We stop missing data being passed to TTVAE, although this could tentatively be relaxed in the future (TTVAE fails to generate continuous variables with missing values, not categorical). We removed `verbose=True` from `ReduceLROnPlateau` because the version of PyTorch we use no longer accepts that option. We also removed code that save checkpoint model files we do not use.
+
 ## Disabled models
 
 We disabled a number of models for which we identified privacy or implementation issues.
@@ -142,6 +146,7 @@ Providers and models handle missing values differently, and we could not find a 
 |---|---|---|
 | builtin | Copied | Copied |
 | dpart, dpmm, rap, rappp, privatepgm | Rejected | Rejected |
+| ttvae | Rejected | Rejected |
 | ctabgan, tablediffusion | Rejected | Category code `-1` |
 | synthcity ctgan, rtvae, ddpm | Library error | Category |
 | Other synthcity plugins | Not checked | Category |

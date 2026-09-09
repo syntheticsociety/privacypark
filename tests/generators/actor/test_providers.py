@@ -34,6 +34,7 @@ PROVIDERS = [
     "begreat",
     "realtabformer",
     "synthyverse",
+    "ttvae",
 ]
 
 

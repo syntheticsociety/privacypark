@@ -110,6 +110,7 @@ def test_privatepgm_cpu_flags() -> None:
         ("mostlyai", "env-mostlyai", "env-mostlyai-cpu"),
         ("begreat", "env-begreat", "env-begreat-cpu"),
         ("realtabformer", "env-realtabformer", "env-realtabformer-cpu"),
+        ("ttvae", "env-ttvae", "env-ttvae-cpu"),
         ("synthyverse", "env-synthyverse", "env-synthyverse-cpu"),
         ("synthcity", "env-synthcity", "env-synthcity-cpu"),
     ],

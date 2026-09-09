@@ -48,6 +48,7 @@ ALL_CASES = [
     ("mostlyai", "argn", {"max_training_time": 0.2}, {}),
     ("begreat", "great", {"epochs": 3}, {}),
     ("realtabformer", "tabular", {"epochs": 3}, {}),
+    ("ttvae", "ttvae", {"epochs": 3, "batch_size": 64}, {}),
     ("synthyverse", "univariate", {}, {}),
     ("synthyverse", "arf", {}, {}),
     ("synthyverse", "synthpop", {}, {}),
@@ -72,6 +73,7 @@ PROVIDERS = {
     "mostlyai": {"params": {"max_training_time": 0.2}},
     "begreat": {"datasets": ["mixed_types"], "fits": "mixed_types", "params": {"epochs": 3}},
     "realtabformer": {"datasets": ["mixed_types"], "fits": "mixed_types", "params": {"epochs": 3}},
+    "ttvae": {"params": {"epochs": 3, "batch_size": 64}},
 }
 
 

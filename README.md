@@ -201,6 +201,7 @@ See [MODELS.md](MODELS.md) for further details on all supported model and privac
 | MOSTLY AI | LanguageModel | mostlyai:lm | differential_privacy (model_params) |
 | be-great | GReaT | begreat:great | - |
 | REaLTabFormer | REaLTabFormer | realtabformer:tabular | - |
+| TTVAE | TTVAE | ttvae:ttvae | - |
 
 ### Modules Configuration
 
@@ -310,6 +311,7 @@ PrivacyPark follows a subprocess-based architecture:
       ```
 
   5. You should now be able to run TabPFN!
+
 
 
 ## Contributing

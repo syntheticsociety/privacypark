@@ -73,6 +73,8 @@ jobs:
           - provider: realtabformer
             environment: env-tests-realtabformer-cpu
             timeout: 60
+          - provider: ttvae
+            environment: env-tests-ttvae-cpu
           - provider: rap
             environment: env-tests-rap-cpu
           - provider: rappp

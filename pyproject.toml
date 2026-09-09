@@ -45,6 +45,7 @@ test-vendors = {depends-on = [
     {task = "pytest-dir", environment = "env-tests-mostlyai-cpu", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-begreat-cpu", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-realtabformer-cpu", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-ttvae-cpu", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-rap-cpu", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-rappp-cpu", args = ["tests/vendors"]},
 ]}
@@ -63,6 +64,7 @@ test-vendors = {depends-on = [
     {task = "pytest-dir", environment = "env-tests-mostlyai", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-begreat", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-realtabformer", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-ttvae", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-rap", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-rappp", args = ["tests/vendors"]},
 ]}
@@ -121,6 +123,10 @@ env-realtabformer = {features = ["cuda", "torch-gpu", "realtabformer", "min-reqs
 env-tests-realtabformer = {features = ["cuda", "torch-gpu", "realtabformer", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "realtabformer"}
 env-realtabformer-cpu = {features = ["portable", "torch-cpu", "mkl", "realtabformer", "min-reqs", "py312"], no-default-feature = true, solve-group = "realtabformer-cpu"}
 env-tests-realtabformer-cpu = {features = ["portable", "torch-cpu", "mkl", "realtabformer", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "realtabformer-cpu"}
+env-ttvae = {features = ["cuda", "torch-gpu", "ttvae", "min-reqs", "py312"], no-default-feature = true, solve-group = "ttvae"}
+env-tests-ttvae = {features = ["cuda", "torch-gpu", "ttvae", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "ttvae"}
+env-ttvae-cpu = {features = ["portable", "torch-cpu", "mkl", "ttvae", "min-reqs", "py312"], no-default-feature = true, solve-group = "ttvae-cpu"}
+env-tests-ttvae-cpu = {features = ["portable", "torch-cpu", "mkl", "ttvae", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "ttvae-cpu"}
 env-synthyverse = {features = ["cuda", "torch-gpu", "synthyverse", "min-reqs", "py312"], no-default-feature = true, solve-group = "synthyverse"}
 env-tests-synthyverse = {features = ["cuda", "torch-gpu", "synthyverse", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "synthyverse"}
 env-synthyverse-cpu = {features = ["portable", "torch-cpu", "mkl", "synthyverse", "min-reqs", "py312"], no-default-feature = true, solve-group = "synthyverse-cpu"}
@@ -318,6 +324,15 @@ fsspec = "<=2026.6.0"
 realtabformer = ">=0.2.4,<0.3"
 transformers = {version = ">=4.46,<5", extras = ["sentencepiece", "torch"]}
 
+[tool.pixi.feature.ttvae.dependencies]
+pandas = ">=2,<3"  # TTVAE doesn't pin an upper bound, we set <3 conservatively
+numpy = "*"
+scikit-learn = "*"
+joblib = "*"
+tqdm = "*"
+fastparquet = "*"
+rdt = ">=1.22,<2"  # TTVAE uses the rdt 1.x transformer API (ClusterBasedNormalizer, OneHotEncoder)
+
 [tool.pixi.feature.synthyverse.dependencies]
 pandas = ">=2,<3"  # we add <3 as synthyverse doesn't pin an upper bound
 fastparquet = "*"
@@ -426,6 +441,7 @@ site-package-path = [
     ".pixi/envs/env-mostlyai-cpu/lib/python3.12/site-packages",
     ".pixi/envs/env-begreat-cpu/lib/python3.12/site-packages",
     ".pixi/envs/env-realtabformer-cpu/lib/python3.12/site-packages",
+    ".pixi/envs/env-ttvae-cpu/lib/python3.12/site-packages",
     ".pixi/envs/env-rappp-cpu/lib/python3.12/site-packages",
 ]
 
