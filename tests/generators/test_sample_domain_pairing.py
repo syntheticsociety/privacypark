@@ -6,6 +6,7 @@ import logging
 
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -196,6 +197,46 @@ async def test_run_isolates_generator_failures(tmp_path: Path, caplog) -> None:
     assert "Generator 'boom' failed: boom failed" in caplog.text
 
 
+async def test_flow_connects_monitor_to_resources_and_worker_lifecycle(tmp_path: Path, mocker) -> None:
+    rep_folder = tmp_path / "rep=0"
+    rep_folder.mkdir()
+    (rep_folder / "alpha.sample.csv").write_text("x\n1\n2\n")
+    (rep_folder / "alpha.sample.csv.json").write_text("{}")
+    cfg = WorkflowConfig(modules=Modules(generation=GenerationModule(output_path=str(tmp_path), reps=1)))
+    cfg.settings.num_cpus = 1
+    cfg.settings.num_gpus = 0
+    monitor = RuntimeMonitor()
+    flow = GeneratorFlow("module.generation", cfg, SimpleNamespace(monitor=monitor))
+    (runner,) = flow._build_runners(Generator(model="builtin:head", name="head"), flow._find_samples(), tmp_path)
+    snapshots = []
+    mark_ready = monitor.mark_resources_ready
+    mark_started = monitor.mark_process_started
+
+    def on_ready(**kwargs):
+        mark_ready(**kwargs)
+        snapshots.append(monitor.snapshot())
+
+    def on_started(**kwargs):
+        mark_started(**kwargs)
+        snapshots.append(monitor.snapshot())
+
+    mocker.patch.object(monitor, "mark_resources_ready", side_effect=on_ready)
+    mocker.patch.object(monitor, "mark_process_started", side_effect=on_started)
+    await runner.run_generator_process(pd.DataFrame({"x": [1, 2]}))
+
+    ready, started = snapshots
+    assert ready.processes[0].status == "launching"
+    assert started.processes[0].status == "running"
+    assert started.processes[0].process_id is not None
+    assert ready.resources.assigned[0].run_id == runner.run_id
+    assert started.resources.cpu_slots == (runner.run_id,)
+    finished = monitor.snapshot()
+    assert finished.processes[0].status == "succeeded"
+    assert finished.succeeded_total == 1
+    assert finished.resources.cpu_slots == (None,)
+    assert not finished.resources.assigned
+
+
 @pytest.mark.asyncio
 async def test_resource_configuration_error_marks_queued_process_failed(tmp_path: Path, mocker) -> None:
     """A RuntimeError before launch must kick the process out of the queued state."""
@@ -204,7 +245,7 @@ async def test_resource_configuration_error_marks_queued_process_failed(tmp_path
     sample_path.write_text("x\n1\n")
     domain_path.write_text("{}")
     monitor = RuntimeMonitor()
-    pool = ResourcePool(num_gpus=0, num_cpus=1, monitor=monitor)
+    pool = ResourcePool(num_gpus=0, num_cpus=1)
     runner = SingleRunGenerator(
         module_name="module.generation",
         sample_df_path=sample_path,
@@ -214,6 +255,7 @@ async def test_resource_configuration_error_marks_queued_process_failed(tmp_path
         synth_count=1,
         output_path=tmp_path / "out",
         resource_pool=pool,
+        monitor=monitor,
     )
     # Ask for more CPU slots than the pool owns, which the pool refuses before it starts anything
     runner.provider_config = replace(runner.provider_config, num_cpus=2)

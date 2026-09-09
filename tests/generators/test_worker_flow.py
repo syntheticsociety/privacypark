@@ -19,7 +19,7 @@ from privacypark.generators.profiling import RunProfile, WorkerTimings
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.generators.worker import WORKER_LOG_PREFIX, MarkedRecordFormatter, _cap_torch_gpu_memory
 from privacypark.generators.worker_runner import GeneratorProcessError, WorkerRunner
-from privacypark.ui.runtime import RuntimeMonitor
+from privacypark.ui.runtime import INACTIVE_MONITOR, InactiveMonitor, RuntimeMonitor
 from privacypark.utils.resources import ResourcePool
 from privacypark.utils.stream_pipe import OutputReader
 
@@ -28,7 +28,7 @@ def _runner(
     tmp_path: Path,
     *,
     generator: Generator | None = None,
-    monitor: RuntimeMonitor | None = None,
+    monitor: RuntimeMonitor | InactiveMonitor = INACTIVE_MONITOR,
     timeout: int | None = None,
     attempts: int = 1,
 ) -> WorkerRunner:
@@ -45,7 +45,8 @@ def _runner(
         synth_count=1,
         worker_log_path=output_path / "sample.worker.log",
         profile_path=output_path / "sample.profile.json",
-        resource_pool=ResourcePool(num_gpus=0, num_cpus=1, monitor=monitor),
+        resource_pool=ResourcePool(num_gpus=0, num_cpus=1),
+        monitor=monitor,
         seed=None,
         timeout=timeout,
         attempts=attempts,
@@ -219,6 +220,50 @@ async def test_cancellation_while_queued_writes_profile_only(tmp_path: Path, moc
     (record,) = monitor.snapshot().processes
     assert record.status == "failed"
     assert record.error == "cancelled"
+
+
+async def test_monitor_failure_after_acquisition_releases_resources(tmp_path: Path, mocker) -> None:
+    monitor = RuntimeMonitor()
+    runner = _runner(tmp_path, monitor=monitor)
+    start = mocker.spy(runner, "_start_process")
+
+    def fail_when_ready(*, run_id: str) -> None:
+        assert runner.resource_pool.snapshot().assigned[0].run_id == run_id
+        raise RuntimeError("monitor unavailable")
+
+    mocker.patch.object(monitor, "mark_resources_ready", side_effect=fail_when_ready)
+    with pytest.raises(RuntimeError, match="monitor unavailable"):
+        await runner.run_generator_process(pd.DataFrame({"x": [1]}))
+
+    start.assert_not_called()
+    assert not runner.resource_pool.snapshot().assigned
+    assert runner.resource_pool.snapshot().cpu_slots == (None,)
+    assert json.loads(runner.profile_path.read_text())["status"] == "failed"
+    (record,) = monitor.snapshot().processes
+    assert record.status == "failed"
+
+
+async def test_monitor_failure_after_spawn_terminates_the_worker(tmp_path: Path, mocker) -> None:
+    monitor = RuntimeMonitor()
+    runner = _runner(tmp_path, monitor=monitor)
+    start = mocker.spy(runner, "_start_process")
+    mocker.patch.object(runner, "_build_worker_command", return_value=["sleep", "30"])
+    mocker.patch.object(monitor, "mark_process_started", side_effect=RuntimeError("monitor unavailable"))
+
+    try:
+        with pytest.raises(RuntimeError, match="monitor unavailable"):
+            await runner.run_generator_process(pd.DataFrame({"x": [1]}))
+
+        process = start.spy_return
+        assert process.returncode is not None
+        assert not runner.resource_pool.snapshot().assigned
+        assert runner.resource_pool.snapshot().cpu_slots == (None,)
+        profile = json.loads(runner.profile_path.read_text())
+        assert profile["status"] == "failed"
+        assert profile["process_id"] == process.pid
+    finally:
+        if start.spy_return is not None:
+            await worker_runner.terminate_process(start.spy_return)
 
 
 @pytest.mark.asyncio
@@ -457,7 +502,7 @@ class TestRetries:
 
     @staticmethod
     async def _generate(runner: WorkerRunner, mocker, *outcomes: GeneratorProcessError | pd.DataFrame):
-        mocker.patch.object(runner, "_start_process", return_value=SimpleNamespace(pid=4321))
+        mocker.patch.object(runner, "_start_process", return_value=SimpleNamespace(pid=4321, returncode=0))
         waited = mocker.patch.object(
             runner,
             "_run_until_timeout",

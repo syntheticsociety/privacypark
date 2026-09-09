@@ -19,8 +19,6 @@ from typing import TYPE_CHECKING, NamedTuple
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Iterable
 
-    from privacypark.ui.runtime import RuntimeMonitor
-
 
 log = logging.getLogger(__name__)
 
@@ -40,25 +38,6 @@ def visible_cuda_devices() -> tuple[str, ...] | None:
     devices = tuple(map(str.strip, configured.split(",")))
     usable = next((index for index, device in enumerate(devices) if device in ("", "-1")), len(devices))
     return devices[:usable]
-
-
-def _do_nothing(*_args: object, **_kwargs: object) -> None:
-    pass
-
-
-class InactiveMonitor:
-    """Monitor used when the UI is disabled."""
-
-    set_resource_source = staticmethod(_do_nothing)
-    register_process = staticmethod(_do_nothing)
-    mark_resources_ready = staticmethod(_do_nothing)
-    mark_process_started = staticmethod(_do_nothing)
-    mark_process_restarting = staticmethod(_do_nothing)
-    mark_process_finished = staticmethod(_do_nothing)
-    mark_process_failed = staticmethod(_do_nothing)
-
-
-INACTIVE_MONITOR = InactiveMonitor()
 
 
 class ResourceAllocation(NamedTuple):
@@ -96,13 +75,7 @@ class _GPU:
 
 
 class ResourcePool:
-    def __init__(
-        self,
-        num_gpus: float = 0,
-        num_cpus: float = 1,
-        *,
-        monitor: RuntimeMonitor | None = None,
-    ) -> None:
+    def __init__(self, num_gpus: float = 0, num_cpus: float = 1) -> None:
         gpu_count = max(0, int(num_gpus))
         configured_devices = visible_cuda_devices()
         if configured_devices is None:
@@ -125,8 +98,6 @@ class ResourcePool:
         self._reserve = 0
         self._assigned: dict[str, ResourceAllocation] = {}
         self._warned_no_gpus = False
-        self.monitor = monitor if monitor is not None else INACTIVE_MONITOR
-        self.monitor.set_resource_source(self.snapshot)
         log.info("Resources: %d GPU(s), %d CPU slot(s)", len(self._gpus), self._cpu_count)
 
     @property
@@ -285,7 +256,6 @@ class ResourcePool:
 
         gpu_id = await self._acquire(run_id=run_id, gpu_count=gpu_count, cpu_count=cpu_count)
         try:
-            self.monitor.mark_resources_ready(run_id=run_id)
             yield gpu_id
         finally:
             await self._release(run_id)

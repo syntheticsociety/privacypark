@@ -25,6 +25,7 @@ from privacypark.generators.columns import ensure_parquet_dtypes
 from privacypark.generators.profiling import WORKER_TIMINGS_NAME, RunOutcome, RunProfile
 from privacypark.generators.registry import ProviderConfig
 from privacypark.generators.worker import PARENT_PID_ENV, WORKER_LOG_PREFIX, WorkerParams
+from privacypark.ui.runtime import INACTIVE_MONITOR, InactiveMonitor, RuntimeMonitor
 from privacypark.utils.pixi import pixi_command
 from privacypark.utils.resources import ResourcePool
 from privacypark.utils.stream_pipe import OutputReader
@@ -128,6 +129,7 @@ class WorkerRunner:
     profile_path: Path
     resource_pool: ResourcePool
     seed: int | None
+    monitor: RuntimeMonitor | InactiveMonitor = INACTIVE_MONITOR
     timeout: int | None = None
     attempts: int = 1
     shared_scratch: Path | None = None
@@ -227,7 +229,7 @@ class WorkerRunner:
             gpu_id,
             shlex.join(command),
         )
-        process = await asyncio.create_subprocess_exec(
+        return await asyncio.create_subprocess_exec(
             *command,
             cwd=cwd,
             env=env,
@@ -237,8 +239,6 @@ class WorkerRunner:
             # Start a group so cancellation also stops pixi and its child process.
             start_new_session=True,
         )
-        self.resource_pool.monitor.mark_process_started(run_id=self.run_id, process_id=process.pid)
-        return process
 
     def _rotate_worker_log(self) -> Path:
         """Rotate and rename an existing worker log with a timestamp suffix."""
@@ -349,7 +349,7 @@ class WorkerRunner:
                 num_gpus=gpu_count,
                 num_cpus=cpu_count,
             )
-            self.resource_pool.monitor.register_process(
+            self.monitor.register_process(
                 run_id=self.run_id,
                 generator_name=profile.generator,
                 repetition=self.rep,
@@ -362,6 +362,7 @@ class WorkerRunner:
                 async with self.resource_pool.acquire(
                     num_gpus=gpu_count, num_cpus=cpu_count, run_id=self.run_id
                 ) as gpu_id:
+                    self.monitor.mark_resources_ready(run_id=self.run_id)
                     env["CUDA_VISIBLE_DEVICES"] = (
                         self.resource_pool.cuda_visible_device(gpu_id) if gpu_id is not None else ""
                     )
@@ -381,15 +382,15 @@ class WorkerRunner:
             except BaseException as exc:
                 failure = _classify_failure(exc)
                 assert failure.error is not None
-                self.resource_pool.monitor.mark_process_failed(
-                    run_id=self.run_id, error=failure.error, return_code=failure.return_code
-                )
                 if not attempts_started:
                     # No attempt owns a profile yet (e.g. acquisition failed or was cancelled).
                     profile.finish(self.profile_path, scratch_dir, None, failure)
+                self.monitor.mark_process_failed(
+                    run_id=self.run_id, error=failure.error, return_code=failure.return_code
+                )
                 raise
 
-            self.resource_pool.monitor.mark_process_finished(run_id=self.run_id, return_code=0)
+            self.monitor.mark_process_finished(run_id=self.run_id, return_code=0)
             return result
 
     async def _run_with_retries(
@@ -411,7 +412,7 @@ class WorkerRunner:
             outcome = RunOutcome("succeeded", "success", return_code=0)
             try:
                 if attempt > 1:
-                    self.resource_pool.monitor.mark_process_restarting(run_id=self.run_id, attempt=attempt)
+                    self.monitor.mark_process_restarting(run_id=self.run_id, attempt=attempt)
                     for stale in (output_path, scratch_dir / WORKER_TIMINGS_NAME):
                         stale.unlink(missing_ok=True)
                     await asyncio.sleep(delay)
@@ -449,8 +450,15 @@ class WorkerRunner:
         """Start the worker once and return its output."""
         spawned_at = time.time()
         process = await self._start_process(command, env, gpu_id, cwd=scratch_dir)
-        profile.process_id = process.pid
-        return_code, stdout, stderr = await self._run_until_timeout(process)
-        profile.phases["process"] = round(time.time() - spawned_at, 3)
-        log.debug("[%s] Process finished (id=%s, return code=%s)", self.generator_config.name, process.pid, return_code)
-        return await self._load_result(output_path, return_code, stdout, stderr)
+        try:
+            profile.process_id = process.pid
+            self.monitor.mark_process_started(run_id=self.run_id, process_id=process.pid)
+            return_code, stdout, stderr = await self._run_until_timeout(process)
+            profile.phases["process"] = round(time.time() - spawned_at, 3)
+            log.debug(
+                "[%s] Process finished (id=%s, return code=%s)", self.generator_config.name, process.pid, return_code
+            )
+            return await self._load_result(output_path, return_code, stdout, stderr)
+        finally:
+            # Monitoring and output handling must not leave a live worker behind if they fail.
+            await terminate_process(process)

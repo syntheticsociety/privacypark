@@ -29,6 +29,7 @@ from privacypark.generators.preprocessing import (
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.generators.worker_runner import GeneratorProcessError, WorkerRunner, terminate_process
 from privacypark.modules.base.module import AbstractModule
+from privacypark.ui.runtime import INACTIVE_MONITOR, InactiveMonitor, RuntimeMonitor
 from privacypark.utils.decorators import checkpoint
 from privacypark.utils.pixi import validate_pixi_envs
 from privacypark.utils.resources import ResourcePool
@@ -91,6 +92,7 @@ class SingleRunGenerator:
         synth_count: int | None,
         output_path: Path,
         resource_pool: ResourcePool,
+        monitor: RuntimeMonitor | InactiveMonitor = INACTIVE_MONITOR,
         timeout: int | None = None,
         attempts: int = 1,
         shared_scratch: Path | None = None,
@@ -104,6 +106,7 @@ class SingleRunGenerator:
         self.output_path = output_path
         self.output_path.mkdir(parents=True, exist_ok=True)
         self.resource_pool = resource_pool
+        self.monitor = monitor
         self.timeout = timeout
         self.attempts = attempts
         self.shared_scratch = shared_scratch
@@ -146,6 +149,7 @@ class SingleRunGenerator:
             worker_log_path=self.worker_log_path,
             profile_path=self.profile_path,
             resource_pool=self.resource_pool,
+            monitor=self.monitor,
             seed=self.effective_seed,
             timeout=self.timeout,
             attempts=self.attempts,
@@ -215,8 +219,9 @@ class GeneratorFlow(AbstractModule):
         self.output_path = Path(module.output_path)
         num_cpus = cfg.settings.num_cpus if cfg.settings.num_cpus is not None else max(1, os.cpu_count() or 1)
         num_gpus = cfg.settings.num_gpus if cfg.settings.num_gpus is not None else available_gpu_count()
-        monitor = ui.monitor if ui is not None else None
-        self.resource_pool = ResourcePool(num_gpus=num_gpus, num_cpus=num_cpus, monitor=monitor)
+        self.monitor = ui.monitor if ui is not None and ui.monitor is not None else INACTIVE_MONITOR
+        self.resource_pool = ResourcePool(num_gpus=num_gpus, num_cpus=num_cpus)
+        self.monitor.set_resource_source(self.resource_pool.snapshot)
         self.timeout = cfg.settings.timeout
         self.attempts = cfg.settings.attempts
 
@@ -254,6 +259,7 @@ class GeneratorFlow(AbstractModule):
                 synth_count=self.synth_count,
                 output_path=rep_folder / f"model={generator_config.name}",
                 resource_pool=self.resource_pool,
+                monitor=self.monitor,
                 timeout=generator_config.timeout if generator_config.timeout is not None else self.timeout,
                 attempts=self.attempts,
                 shared_scratch=shared_scratch,
