@@ -51,7 +51,8 @@ async def test_small_jobs_share_one_gpu() -> None:
 @pytest.mark.asyncio
 async def test_monitor_reads_resource_pool_state() -> None:
     monitor = RuntimeMonitor()
-    pool = ResourcePool(num_gpus=1, num_cpus=2, monitor=monitor)
+    pool = ResourcePool(num_gpus=1, num_cpus=2)
+    monitor.set_resource_source(pool.snapshot)
     monitor.register_process(run_id="run", generator_name="model", repetition=0, sample_name="sample")
 
     async with pool.acquire(num_gpus=0.25, num_cpus=1, run_id="run"):

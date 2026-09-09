@@ -87,6 +87,34 @@ def _status_label(record: ProcessRecord) -> str:
     return label if record.attempt == 1 else f"{label} (attempt {record.attempt})"
 
 
+class InactiveMonitor:
+    """Accept lifecycle notifications without retaining state when UI is disabled."""
+
+    def set_resource_source(self, get_resources: Callable[[], ResourceSnapshot]) -> None:
+        pass
+
+    def register_process(self, *, run_id: str, generator_name: str, repetition: int, sample_name: str) -> None:
+        pass
+
+    def mark_resources_ready(self, *, run_id: str) -> None:
+        pass
+
+    def mark_process_started(self, *, run_id: str, process_id: int | None) -> None:
+        pass
+
+    def mark_process_restarting(self, *, run_id: str, attempt: int) -> None:
+        pass
+
+    def mark_process_finished(self, *, run_id: str, return_code: int) -> None:
+        pass
+
+    def mark_process_failed(self, *, run_id: str, error: str, return_code: int | None = None) -> None:
+        pass
+
+
+INACTIVE_MONITOR = InactiveMonitor()
+
+
 class RuntimeMonitor:
     """Store process state for the UI."""
 
