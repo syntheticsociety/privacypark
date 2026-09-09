@@ -8,19 +8,30 @@ import re
 import sys
 import threading
 
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from typing import Any, ClassVar
 
+from rich.text import Text
 from textual.app import App
 from textual.binding import Binding, BindingType
-from textual.containers import VerticalScroll
+from textual.containers import Vertical
 from textual.events import Print
-from textual.widgets import Footer, Header, RichLog, Static, TabbedContent, TabPane, Tree
+from textual.widgets import DataTable, Footer, Header, RichLog, Static, TabbedContent, TabPane, Tree
 
 from privacypark.core.exceptions import is_expected_failure
 from privacypark.modules.base.progress import TaskProgress
 from privacypark.ui.dispatch import dispatch
-from privacypark.ui.runtime import render_queue, render_resources, render_runtime
+from privacypark.ui.runtime import (
+    QUEUE_COLUMNS,
+    RESOURCE_COLUMNS,
+    RUNTIME_COLUMNS,
+    Cell,
+    RuntimeSnapshot,
+    View,
+    queue_view,
+    resource_view,
+    runtime_view,
+)
 
 
 log = logging.getLogger(__name__)
@@ -78,6 +89,38 @@ class ActivityView(RichLog):
     def on_print(self, event: Print) -> None:
         text = re.sub(r"\x1b\[[0-9;]*m", "", event.text)
         self.write(text)
+
+
+class SnapshotTable(Vertical):
+    """Show a summary line and a table of rows."""
+
+    DEFAULT_CSS = "SnapshotTable > DataTable { height: 1fr; }"
+
+    def __init__(self, columns: tuple[str, ...], view: Callable[[RuntimeSnapshot], View], **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._view = view
+        self._summary = Static()
+        self._table = DataTable(cursor_type="none")
+        self._columns = self._table.add_columns(*columns)
+        self._rows: dict[str, list[Cell]] = {}
+
+    def compose(self):
+        yield self._summary
+        yield self._table
+
+    def show(self, snapshot: RuntimeSnapshot) -> None:
+        summary, rows = self._view(snapshot)
+        self._summary.update(Text(summary, style="dim"))
+        if [key for key, _ in rows] != list(self._rows):
+            self._table.clear()
+            for key, cells in rows:
+                self._table.add_row(*cells, key=key)
+        else:
+            for key, cells in rows:
+                for column, cell, shown in zip(self._columns, cells, self._rows[key], strict=True):
+                    if cell != shown:
+                        self._table.update_cell(key, column, cell, update_width=True)
+        self._rows = dict(rows)
 
 
 class TextualUI(App):
@@ -200,19 +243,19 @@ class TextualUI(App):
             id="activity-view", wrap=True, auto_scroll=True, markup=False, max_lines=self.MAX_ACTIVITY_LINES
         )
 
-        self.runtime_view = Static(id="runtime-view")
-        self.resource_view = Static(id="resource-view")
-        self.queue_view = Static(id="queue-view")
+        self.runtime_view = SnapshotTable(RUNTIME_COLUMNS, runtime_view, id="runtime-view")
+        self.resource_view = SnapshotTable(RESOURCE_COLUMNS, resource_view, id="resource-view")
+        self.queue_view = SnapshotTable(QUEUE_COLUMNS, queue_view, id="queue-view")
 
         self.tabs = TabbedContent()
         with self.tabs:
             with TabPane("Progress", id="tab-progress"):
                 yield self.module_progress
-            with TabPane("Runtime", id="tab-runtime"), VerticalScroll():
+            with TabPane("Runtime", id="tab-runtime"):
                 yield self.runtime_view
-            with TabPane("Resources", id="tab-resources"), VerticalScroll():
+            with TabPane("Resources", id="tab-resources"):
                 yield self.resource_view
-            with TabPane("Queue", id="tab-queue"), VerticalScroll():
+            with TabPane("Queue", id="tab-queue"):
                 yield self.queue_view
             with TabPane("Activity", id="tab-activity"):
                 yield self.activity_view
@@ -231,16 +274,10 @@ class TextualUI(App):
     def _refresh_runtime(self) -> None:
         if self.monitor is None:
             return
-        views = {
-            "tab-runtime": (self.runtime_view, render_runtime),
-            "tab-resources": (self.resource_view, render_resources),
-            "tab-queue": (self.queue_view, render_queue),
-        }
-        target = views.get(self.tabs.active)
-        if target is None:
-            return
-        view, render = target
-        view.update(render(self.monitor.snapshot()))
+        views = {"tab-runtime": self.runtime_view, "tab-resources": self.resource_view, "tab-queue": self.queue_view}
+        view = views.get(self.tabs.active)
+        if view is not None:
+            view.show(self.monitor.snapshot())
 
     def on_tabbed_content_tab_activated(self, _event: TabbedContent.TabActivated) -> None:
         self._refresh_runtime()

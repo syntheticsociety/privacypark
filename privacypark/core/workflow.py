@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import logging
+import sys
 
 from datetime import datetime
 from pathlib import Path
@@ -80,19 +81,19 @@ async def run_modules(cfg: WorkflowConfig, ui: TextualUI | None = None) -> None:
         log.info("Finished module %s", modpath)
 
 
+class _UILogHandler(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        print(self.format(record), file=sys.stderr)
+
+
 def setup_logging(log_dir: Path, *, textual: bool = False, verbose: int = 0) -> None:
     """Configure logging with file and console handlers."""
     # The log file always records DEBUG; --verbose only controls the console
     log_level = {0: logging.WARNING, 1: logging.INFO}.get(verbose, logging.DEBUG)
     if textual:
-        console_handler = RichHandler(
-            level=log_level,
-            rich_tracebacks=False,
-            markup=True,
-            tracebacks_word_wrap=False,
-            enable_link_path=False,
-        )
-        console_handler.setFormatter(logging.Formatter("%(message)s", datefmt="[%X]"))
+        console_handler: logging.Handler = _UILogHandler()
+        console_handler.setLevel(log_level)
+        console_handler.setFormatter(logging.Formatter("[%(asctime)s] %(levelname)-8s %(message)s", datefmt="%X"))
     else:
         console_handler = RichHandler(level=log_level)
 

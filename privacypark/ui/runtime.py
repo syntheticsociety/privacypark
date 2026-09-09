@@ -7,13 +7,15 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from threading import RLock
-from typing import Literal
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
-from rich.console import Group
-from rich.table import Table
 from rich.text import Text
 
-from privacypark.utils.resources import ResourceAllocation, ResourceSnapshot
+from privacypark.utils.resources import ResourceSnapshot
+
+
+if TYPE_CHECKING:
+    from privacypark.utils.resources import ResourceAllocation
 
 
 ProcessStatus = Literal["queued", "launching", "running", "succeeded", "failed"]
@@ -182,27 +184,25 @@ class RuntimeMonitor:
         )
 
 
-Row = list[Text]
+Cell = str | Text
+Row = tuple[str, list[Cell]]  # a key that identifies the row across refreshes, and its cells
 
+
+class View(NamedTuple):
+    summary: str
+    rows: list[Row]
+
+
+RUNTIME_COLUMNS = ("Status", "Generator", "Sample", "Repetition", "Process ID", "GPU", "CPUs", "Elapsed")
 RESOURCE_COLUMNS = ("Resource", "Used", "Generator", "Sample", "Share", "Elapsed")
-
-
-def _table(columns: tuple[str, ...], *sections: list[Row]) -> Table:
-    """Render one table under a single header, ruling off each section; empty ones are left out."""
-    table = Table(*columns, expand=True, show_edge=False)
-    for rows in filter(None, sections):
-        if table.rows:
-            table.add_section()
-        for row in rows:
-            table.add_row(*row)
-    return table
+QUEUE_COLUMNS = ("Order", "Generator", "Sample", "Repetition", "GPUs", "CPUs", "Waiting")
 
 
 def _resources_by_job(snapshot: RuntimeSnapshot) -> dict[str, ResourceAllocation]:
     return {resources.run_id: resources for resources in snapshot.resources.assigned}
 
 
-def _process_rows(snapshot: RuntimeSnapshot, *, limit: int = 200) -> list[Row]:
+def runtime_view(snapshot: RuntimeSnapshot) -> View:
     resources_by_job = _resources_by_job(snapshot)
     processes = sorted(
         snapshot.processes,
@@ -213,50 +213,63 @@ def _process_rows(snapshot: RuntimeSnapshot, *, limit: int = 200) -> list[Row]:
         ),
     )
     rows: list[Row] = []
-    for record in processes[:limit]:
+    for record in processes[: RuntimeMonitor.MAX_FINISHED]:
         resources = resources_by_job.get(record.run_id)
         cpu_slots = () if resources is None else resources.cpu_slots
         gpu_id = None if resources is None else resources.gpu_id
         rows.append(
-            [
-                Text(record.status.upper(), style=_status_style(record.status)),
-                Text(record.generator_name),
-                Text(record.sample_name),
-                Text(str(record.repetition)),
-                Text(str(record.process_id) if record.process_id is not None else "-"),
-                Text(f"GPU{gpu_id}" if gpu_id is not None else "-"),
-                Text(",".join(map(str, cpu_slots)) if cpu_slots else "-"),
-                Text(format_elapsed(record.runtime_seconds(snapshot.now))),
-            ]
+            (
+                record.run_id,
+                [
+                    Text(record.status.upper(), style=_status_style(record.status)),
+                    record.generator_name,
+                    record.sample_name,
+                    str(record.repetition),
+                    str(record.process_id) if record.process_id is not None else "-",
+                    f"GPU{gpu_id}" if gpu_id is not None else "-",
+                    ",".join(map(str, cpu_slots)) if cpu_slots else "-",
+                    format_elapsed(record.runtime_seconds(snapshot.now)),
+                ],
+            )
         )
-    return rows
-
-
-def render_runtime(snapshot: RuntimeSnapshot) -> Group:
     active = sum(record.status in {"running", "launching"} for record in snapshot.processes)
     waiting = sum(record.status == "queued" for record in snapshot.processes)
     total = active + waiting + snapshot.succeeded_total + snapshot.failed_total
-    summary = Text(f"active={active}  waiting={waiting}  failed={snapshot.failed_total}  total={total}", style="dim")
-    return Group(
-        summary,
-        _table(
-            ("Status", "Generator", "Sample", "Repetition", "Process ID", "GPU", "CPUs", "Elapsed"),
-            _process_rows(snapshot),
-        ),
-    )
+    return View(f"active={active}  waiting={waiting}  failed={snapshot.failed_total}  total={total}", rows)
 
 
-def _usage(used: float) -> Text:
-    return Text(f"{used:.2f}/1.00")
+def _usage(used: float) -> str:
+    return f"{used:.2f}/1.00"
 
 
 def _free_row(resource: str, used: float = 0.0) -> Row:
-    return [Text(resource), _usage(used), Text("free", style="dim"), Text("-"), Text("-"), Text("--")]
+    return (resource, [resource, _usage(used), Text("free", style="dim"), "-", "-", "--"])
 
 
-def _gpu_rows(snapshot: RuntimeSnapshot) -> list[Row]:
+def resource_view(snapshot: RuntimeSnapshot) -> View:
     resources = snapshot.resources
     processes = {record.run_id: record for record in snapshot.processes}
+    resources_by_job = _resources_by_job(snapshot)
+
+    def row(key: str, resource: str, used: float | None, run_id: str, share: float) -> Row:
+        process = processes.get(run_id)
+        assigned = resources_by_job.get(run_id)
+        if process is not None:
+            elapsed = process.runtime_seconds(snapshot.now)
+        else:
+            elapsed = None if assigned is None else snapshot.now - assigned.assigned_at
+        return (
+            key,
+            [
+                resource,
+                "" if used is None else _usage(used),
+                run_id if process is None else process.generator_name,
+                "-" if process is None else process.sample_name,
+                f"{share:.2f}",
+                format_elapsed(elapsed),
+            ],
+        )
+
     rows: list[Row] = []
     for gpu_id, used in enumerate(resources.gpu_usage):
         resource = f"GPU {gpu_id}"
@@ -264,83 +277,36 @@ def _gpu_rows(snapshot: RuntimeSnapshot) -> list[Row]:
         if not assignments:
             rows.append(_free_row(resource, used))
         for index, assigned in enumerate(assignments):
-            process = processes.get(assigned.run_id)
-            elapsed = snapshot.now - assigned.assigned_at if process is None else process.runtime_seconds(snapshot.now)
+            first = index == 0
+            key = f"{resource} {assigned.run_id}"
             rows.append(
-                [
-                    Text(resource if index == 0 else ""),
-                    _usage(used) if index == 0 else Text(""),
-                    Text(process.generator_name if process is not None else assigned.run_id),
-                    Text(process.sample_name if process is not None else "-"),
-                    Text(f"{assigned.gpu_count:.2f}"),
-                    Text(format_elapsed(elapsed)),
-                ]
+                row(key, resource if first else "", used if first else None, assigned.run_id, assigned.gpu_count)
             )
-    return rows
-
-
-def _cpu_rows(snapshot: RuntimeSnapshot) -> list[Row]:
-    processes = {record.run_id: record for record in snapshot.processes}
-    resources_by_job = _resources_by_job(snapshot)
-    rows: list[Row] = []
-    for slot, run_id in enumerate(snapshot.resources.cpu_slots):
+    for slot, run_id in enumerate(resources.cpu_slots):
         resource = f"CPU {slot}"
-        if run_id is None:
-            rows.append(_free_row(resource))
-            continue
-        process = processes.get(run_id)
-        assigned = resources_by_job.get(run_id)
-        elapsed = None if assigned is None else snapshot.now - assigned.assigned_at
-        rows.append(
-            [
-                Text(resource),
-                _usage(1.0),
-                Text(process.generator_name if process is not None else run_id),
-                Text(process.sample_name if process is not None else "-"),
-                Text("1.00"),
-                Text(format_elapsed(process.runtime_seconds(snapshot.now) if process is not None else elapsed)),
-            ]
-        )
-    return rows
-
-
-def render_resources(snapshot: RuntimeSnapshot) -> Group:
-    resources = snapshot.resources
+        rows.append(_free_row(resource) if run_id is None else row(resource, resource, 1.0, run_id, 1.0))
     used_cpu = sum(run_id is not None for run_id in resources.cpu_slots)
-    return Group(
-        Text(
-            f"active={len(resources.assigned)}  GPUs={len(resources.gpu_usage)}  "
-            f"CPU slots in use={used_cpu}/{len(resources.cpu_slots)}",
-            style="dim",
-        ),
-        _table(RESOURCE_COLUMNS, _gpu_rows(snapshot), _cpu_rows(snapshot)),
-    )
+    summary = f"active={len(resources.assigned)}  GPUs={len(resources.gpu_usage)}  CPU slots in use={used_cpu}/{len(resources.cpu_slots)}"
+    return View(summary, rows)
 
 
-def _queue_rows(snapshot: RuntimeSnapshot) -> list[Row]:
+def queue_view(snapshot: RuntimeSnapshot) -> View:
     processes = {record.run_id: record for record in snapshot.processes}
     rows: list[Row] = []
     for position, request in enumerate(snapshot.resources.queue, start=1):
         process = processes.get(request.run_id)
         rows.append(
-            [
-                Text(str(position)),
-                Text(process.generator_name if process is not None else request.run_id),
-                Text(process.sample_name if process is not None else "-"),
-                Text(str(process.repetition) if process is not None else "-"),
-                Text(f"{request.gpu_count:.2f}"),
-                Text(str(request.cpu_count)),
-                Text(format_elapsed(snapshot.now - request.queued_at), style="yellow"),
-            ]
+            (
+                request.run_id,
+                [
+                    str(position),
+                    process.generator_name if process is not None else request.run_id,
+                    process.sample_name if process is not None else "-",
+                    str(process.repetition) if process is not None else "-",
+                    f"{request.gpu_count:.2f}",
+                    str(request.cpu_count),
+                    Text(format_elapsed(snapshot.now - request.queued_at), style="yellow"),
+                ],
+            )
         )
-    return rows
-
-
-def render_queue(snapshot: RuntimeSnapshot) -> Group:
-    return Group(
-        Text(f"waiting={len(snapshot.resources.queue)}", style="dim"),
-        _table(
-            ("Order", "Generator", "Sample", "Repetition", "GPUs", "CPUs", "Waiting"),
-            _queue_rows(snapshot),
-        ),
-    )
+    return View(f"waiting={len(snapshot.resources.queue)}", rows)
