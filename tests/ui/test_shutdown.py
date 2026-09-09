@@ -11,7 +11,7 @@ import pytest
 from textual.widgets import TabbedContent
 
 from privacypark.core.exceptions import BaseExceptionGroup
-from privacypark.core.workflow import run_modules
+from privacypark.core.workflow import _UILogHandler, run_modules
 from privacypark.generators.flow import terminate_process
 from privacypark.modules.base.module import AbstractModule
 from privacypark.ui.runtime import RuntimeMonitor
@@ -129,6 +129,29 @@ async def test_activity_captures_logs_and_prints() -> None:
         assert "printed" in activity
         assert ui.activity_view.size.height > 0
 
+    await ui.wait_for_callback()
+
+
+@pytest.mark.asyncio
+async def test_ui_log_handler_writes_into_activity_view() -> None:
+    async def callback() -> None:
+        await asyncio.sleep(60)
+
+    ui = TextualUI(callback, monitor=RuntimeMonitor())
+    logger = logging.getLogger("privacypark.test.handler")
+    handler = _UILogHandler()  # created before the UI redirects stderr, as setup_logging does
+    logger.addHandler(handler)
+    logger.propagate = False
+
+    async with ui.run_test() as pilot:
+        ui.query_one(TabbedContent).active = "tab-activity"
+        await pilot.pause()
+        logger.warning("captured")
+        await pilot.pause()
+
+        assert "captured" in "\n".join(line.text for line in ui.activity_view.lines)
+
+    logger.removeHandler(handler)
     await ui.wait_for_callback()
 
 

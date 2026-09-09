@@ -1,30 +1,26 @@
 """The runtime tabs show what each process, resource and queued request is doing."""
 
-import io
+import asyncio
 
-from rich.console import Console
+import pytest
 
 from privacypark.ui.runtime import (
     ProcessRecord,
+    RuntimeMonitor,
     RuntimeSnapshot,
-    render_queue,
-    render_resources,
-    render_runtime,
+    View,
+    queue_view,
+    resource_view,
+    runtime_view,
 )
+from privacypark.ui.textual import TextualUI
 from privacypark.utils.resources import ResourceAllocation, ResourceRequest, ResourceSnapshot
 
 
 NOW = 1000.0
 
 
-def _shown(view) -> str:
-    """Render a view the way the UI would, and return its text."""
-    console = Console(width=200, file=io.StringIO())
-    console.print(view)
-    return console.file.getvalue()
-
-
-def _snapshot() -> RuntimeSnapshot:
+def _snapshot(now: float = NOW) -> RuntimeSnapshot:
     """One running process on GPU 0 and CPU slot 0, with a second one waiting."""
     running = ProcessRecord(
         run_id="run-1",
@@ -35,7 +31,7 @@ def _snapshot() -> RuntimeSnapshot:
         started_at=NOW - 65,
     )
     queued = ProcessRecord(
-        run_id="run-2", generator_name="mst", repetition=0, sample_name="beta", status="queued"
+        run_id="run-2", generator_name="mst", repetition=0, sample_name="beta", status="queued", queued_at=NOW - 100
     )
     resources = ResourceSnapshot(
         gpu_usage=(0.5,),
@@ -43,52 +39,80 @@ def _snapshot() -> RuntimeSnapshot:
         assigned=(ResourceAllocation("run-1", 0, 0.5, (0,), NOW - 65),),
         queue=(ResourceRequest("run-2", 1.0, 2, NOW - 30),),
     )
-    return RuntimeSnapshot(now=NOW, processes=(running, queued), resources=resources)
+    return RuntimeSnapshot(now=now, processes=(running, queued), resources=resources)
+
+
+def _keys(view: View) -> list[str]:
+    return [key for key, _ in view.rows]
+
+
+def _cells(view: View) -> list[list[str]]:
+    return [[str(cell) for cell in cells] for _, cells in view.rows]
 
 
 def test_runtime_counts_and_describes_each_process() -> None:
-    shown = _shown(render_runtime(_snapshot()))
+    view = runtime_view(_snapshot())
 
-    assert "active=1  waiting=1  failed=0  total=2" in shown
-    assert "RUNNING" in shown
-    assert "head" in shown
-    assert "alpha" in shown
-    assert "01:05" in shown  # 65 seconds since it started
+    assert view.summary == "active=1  waiting=1  failed=0  total=2"
+    assert _keys(view) == ["run-1", "run-2"]
+    assert _cells(view)[0] == ["RUNNING", "head", "alpha", "2", "-", "GPU0", "0", "01:05"]
 
 
-def test_resources_show_what_is_taken_and_what_is_free() -> None:
-    shown = _shown(render_resources(_snapshot()))
+def test_runtime_shows_at_most_finished_records_monitor_keeps() -> None:
+    records = tuple(
+        ProcessRecord(run_id=f"run-{index}", generator_name="head", repetition=index, sample_name="alpha")
+        for index in range(RuntimeMonitor.MAX_FINISHED + 1)
+    )
+    snapshot = RuntimeSnapshot(now=NOW, processes=records, resources=ResourceSnapshot((), (), (), ()))
 
-    assert "active=1  GPUs=1  CPU slots in use=1/2" in shown
-    assert "0.50/1.00" in shown
-    assert "GPU 0" in shown
-    assert "CPU 0" in shown
-    assert "free" in shown  # the second CPU slot
-
-
-def test_resources_line_up_gpus_and_cpu_slots_under_one_header() -> None:
-    shown = _shown(render_resources(_snapshot())).splitlines()
-    edges = ({index for index, char in enumerate(line) if char in "│┃"} for line in shown)
-    header, *rows = [line for line in edges if line]
-
-    assert len(rows) == 3  # GPU 0, and both CPU slots
-    assert all(row == header for row in rows)
+    assert len(runtime_view(snapshot).rows) == RuntimeMonitor.MAX_FINISHED
 
 
-def test_resources_leave_out_the_gpu_table_when_there_is_no_gpu() -> None:
+def test_resources_show_correct_usage() -> None:
+    view = resource_view(_snapshot())
+
+    assert view.summary == "active=1  GPUs=1  CPU slots in use=1/2"
+    assert _cells(view) == [
+        ["GPU 0", "0.50/1.00", "head", "alpha", "0.50", "01:05"],
+        ["CPU 0", "1.00/1.00", "head", "alpha", "1.00", "01:05"],
+        ["CPU 1", "0.00/1.00", "free", "-", "-", "--"],
+    ]
+
+
+def test_resources_leave_out_gpu_rows_when_no_gpu() -> None:
     snapshot = _snapshot()
     no_gpus = snapshot.resources._replace(gpu_usage=(), assigned=())
 
-    shown = _shown(render_resources(RuntimeSnapshot(now=NOW, processes=snapshot.processes, resources=no_gpus)))
+    view = resource_view(RuntimeSnapshot(now=NOW, processes=snapshot.processes, resources=no_gpus))
 
-    assert "GPU 0" not in shown
-    assert "CPU 0" in shown
+    assert _keys(view) == ["CPU 0", "CPU 1"]
 
 
-def test_queue_shows_the_wait_of_a_process_that_has_not_started() -> None:
-    shown = _shown(render_queue(_snapshot()))
+def test_queue_shows_waiting_for_process() -> None:
+    view = queue_view(_snapshot())
 
-    assert "waiting=1" in shown
-    assert "mst" in shown
-    assert "beta" in shown
-    assert "30.0s" in shown
+    assert view.summary == "waiting=1"
+    assert _keys(view) == ["run-2"]
+    assert _cells(view)[0] == ["1", "mst", "beta", "0", "1.00", "2", "30.0s"]
+
+
+@pytest.mark.asyncio
+async def test_table_updates_cells_in_place_and_rebuilds_on_change() -> None:
+    async def callback() -> None:
+        await asyncio.sleep(60)  # the UI closes itself once the work is done, so keep it busy
+
+    ui = TextualUI(callback, monitor=RuntimeMonitor())
+    async with ui.run_test() as pilot:
+        view = ui.runtime_view
+        view.show(_snapshot())
+        await pilot.pause()
+        view.show(_snapshot(now=NOW + 1))
+        await pilot.pause()
+        assert str(view._table.get_row("run-1")[-1]) == "01:06"
+        assert view._table.row_count == 2
+
+        snapshot = _snapshot()
+        view.show(RuntimeSnapshot(now=NOW, processes=snapshot.processes[:1], resources=snapshot.resources))
+        await pilot.pause()
+        assert view._table.row_count == 1
+    await ui.wait_for_callback()
