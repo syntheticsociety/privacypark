@@ -7,6 +7,7 @@ import json
 import logging
 import platform
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -96,10 +97,16 @@ def _recorded(manifest_path: Path) -> Any:
         return None
 
 
-def check_workflow_manifest(cfg: WorkflowConfig, *, force: bool = False) -> None:
+def check_workflow_manifest(
+    cfg: WorkflowConfig,
+    *,
+    force: bool = False,
+    confirm_override: Callable[[CheckpointConfigMismatchError], bool] | None = None,
+) -> None:
     """Record the configuration next to the checkpoints, or refuse to run when it no longer matches.
 
     With ``force``, override manifests that no longer match the current configuration.
+    Otherwise, an optional callback can confirm each override before it is written.
 
     Raises:
         CheckpointConfigMismatchError: the recorded configuration differs from this one.
@@ -115,9 +122,12 @@ def check_workflow_manifest(cfg: WorkflowConfig, *, force: bool = False) -> None
             was = recorded.pop("environment", None)
             if differences := _differences(recorded, current):
                 error = CheckpointConfigMismatchError(manifest_path, differences)
-                if not force:
+                if not force and (confirm_override is None or not confirm_override(error)):
                     raise error
-                log.warning("%s -- rewriting the manifest because --force was provided", error)
+                if force:
+                    log.warning("%s -- rewriting the manifest because --force was provided", error)
+                else:
+                    log.info("Rewriting %s after confirmation", manifest_path)
                 manifest_path.write_text(
                     json.dumps({**current, "environment": environment}, indent=2, sort_keys=True), encoding="utf-8"
                 )

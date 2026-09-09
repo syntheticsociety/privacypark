@@ -50,7 +50,8 @@ class CheckpointConfigMismatchError(PrivacyParkError, ValueError):
         changes = "\n".join(f"  - {difference}" for difference in differences)
         super().__init__(
             f"The workflow configuration changed since the results in {manifest_path.parent} were started:\n"
-            f"{changes}\n{_RESUME_ADVICE} The previous configuration is recorded in {manifest_path.name}."
+            f"{changes}\nContinuing would mix results from two configurations. "
+            f"The previous configuration is recorded in {manifest_path.name}."
         )
 
 

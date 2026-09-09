@@ -7,6 +7,7 @@ import importlib
 import logging
 import sys
 
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -14,7 +15,7 @@ from typing import TYPE_CHECKING
 from rich.logging import RichHandler
 
 from privacypark import utils
-from privacypark.core.exceptions import BaseExceptionGroup, is_expected_failure
+from privacypark.core.exceptions import BaseExceptionGroup, CheckpointConfigMismatchError, is_expected_failure
 from privacypark.core.manifest import check_workflow_manifest
 from privacypark.datatypes import WorkflowConfig
 from privacypark.ui.runtime import RuntimeMonitor
@@ -120,12 +121,13 @@ async def run_workflow(
     no_rich_ui: bool = False,
     verbose: int = 0,
     force: bool = False,
+    confirm_override: Callable[[CheckpointConfigMismatchError], bool] | None = None,
 ) -> None:
     """Run a PrivacyPark workflow defined in a YAML configuration file."""
     log_dir = Path(cfg.settings.log_dir).resolve() if cfg.settings.log_dir else (config_path.parent / "logs").resolve()
 
-    # Fail early if we detect a mismatch between configuration and saved manifest
-    check_workflow_manifest(cfg, force=force)
+    # Resolve manifest mismatches before starting the UI or any modules.
+    check_workflow_manifest(cfg, force=force, confirm_override=confirm_override)
 
     if no_rich_ui:
         setup_logging(log_dir, verbose=verbose)

@@ -16,6 +16,7 @@ import tyro
 from omegaconf import OmegaConf
 from tyro.conf import UseCounterAction, arg
 
+from privacypark.core.exceptions import CheckpointConfigMismatchError, UnrecordedCheckpointsError
 from privacypark.core.workflow import run_workflow
 from privacypark.datatypes.workflow import structure_workflow_config
 
@@ -52,6 +53,20 @@ async def run_until_signalled(workflow: Coroutine) -> None:
                 loop.remove_signal_handler(signal_number)
 
 
+def confirm_manifest_override(error: CheckpointConfigMismatchError) -> bool:
+    """Show the changes and require an explicit yes before replacing a manifest."""
+    print(f"error: {error}", file=sys.stderr)
+    print("Override the manifest and continue? [y/N] ", end="", file=sys.stderr, flush=True)
+    try:
+        answer = input().strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print(file=sys.stderr)
+        sys.exit("error: Workflow cancelled; manifest was not overridden.")
+    if answer not in {"y", "yes"}:
+        sys.exit("error: Workflow cancelled; manifest was not overridden.")
+    return True
+
+
 def main(
     config: Path,
     /,
@@ -67,7 +82,7 @@ def main(
         verbose: Verbosity level (-v for INFO, -vv for DEBUG).
         rich_ui: Displays an interactive UI.
         tqdm: Enables TQDM progress bars.
-        force: Overrides manifests that no longer match provided configuration.
+        force: Overrides manifests that no longer match provided configuration without prompting.
     """
     if not config.exists():
         sys.exit(f"error: workflow configuration file does not exist: {config}")
@@ -90,8 +105,18 @@ def main(
         # Disable TQDM progress bar
         os.environ["TQDM_DISABLE"] = "1"
 
-    workflow = run_workflow(cfg, config_path=config, no_rich_ui=not rich_ui, verbose=verbose, force=force)
-    asyncio.run(run_until_signalled(workflow))
+    workflow = run_workflow(
+        cfg,
+        config_path=config,
+        no_rich_ui=not rich_ui,
+        verbose=verbose,
+        force=force,
+        confirm_override=confirm_manifest_override,
+    )
+    try:
+        asyncio.run(run_until_signalled(workflow))
+    except (CheckpointConfigMismatchError, UnrecordedCheckpointsError) as error:
+        sys.exit(f"error: {error}")
 
 
 if __name__ == "__main__":

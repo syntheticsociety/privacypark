@@ -1,0 +1,121 @@
+"""Manifest conflicts are resolved before the CLI starts a workflow."""
+
+import json
+import subprocess
+import sys
+
+from pathlib import Path
+
+import pytest
+
+from privacypark.__main__ import confirm_manifest_override
+from privacypark.core.exceptions import CheckpointConfigMismatchError
+from privacypark.core.manifest import MANIFEST_NAME, check_workflow_manifest
+from privacypark.datatypes.workflow import structure_workflow_config
+
+
+@pytest.fixture
+def recorded_workflow(tmp_path: Path) -> tuple[Path, Path]:
+    # No active modules: a successful CLI run can finish without spawning workers.
+    config = {
+        "settings": {"seed": 7},
+        "modules": {"generation": {"output_path": str(tmp_path / "out")}},
+    }
+    check_workflow_manifest(structure_workflow_config(config))
+    config["settings"]["seed"] = 8
+    config_path = tmp_path / "workflow.yaml"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    return config_path, tmp_path / "out" / MANIFEST_NAME
+
+
+@pytest.mark.parametrize(
+    ("answer", "force", "continues"),
+    [
+        ("y\n", False, True),
+        (" YES \n", False, True),
+        ("n\n", False, False),
+        ("\n", False, False),
+        ("", False, False),
+        ("maybe\n", False, False),
+        ("", True, True),
+    ],
+)
+def test_cli_manifest_override(recorded_workflow, answer: str, force: bool, continues: bool) -> None:
+    config_path, manifest_path = recorded_workflow
+    original = manifest_path.read_bytes()
+    checkpoint = manifest_path.parent / "sample.csv"
+    checkpoint.write_text("x\n1\n", encoding="utf-8")
+    result = subprocess.run(  # noqa: S603 - fixed CLI command with a temporary test configuration
+        [sys.executable, "-m", "privacypark", str(config_path), "--no-rich-ui", *(["--force"] if force else [])],
+        input=answer,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert result.returncode == (0 if continues else 1), result.stderr
+    assert "settings.seed: 7 -> 8" in result.stderr
+    assert ("[y/N]" in result.stderr) is not force
+    assert "Traceback" not in result.stderr
+    assert "CheckpointConfigMismatchError" not in result.stderr
+    assert checkpoint.read_text(encoding="utf-8") == "x\n1\n"
+    if continues:
+        assert json.loads(manifest_path.read_text(encoding="utf-8"))["settings"]["seed"] == 8
+    else:
+        assert "error:" in result.stderr
+        assert "Workflow cancelled" in result.stderr
+        assert manifest_path.read_bytes() == original
+        assert not (config_path.parent / "logs").exists()
+
+
+def test_cli_matching_manifest_needs_no_confirmation(recorded_workflow) -> None:
+    config_path, manifest_path = recorded_workflow
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["settings"]["seed"] = 7
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    original = manifest_path.read_bytes()
+
+    result = subprocess.run(  # noqa: S603 - fixed CLI command with a temporary test configuration
+        [sys.executable, "-m", "privacypark", str(config_path), "--no-rich-ui"],
+        input="",
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "[y/N]" not in result.stderr
+    assert manifest_path.read_bytes() == original
+
+
+def test_cli_unrecorded_checkpoints_report_a_clean_error(recorded_workflow) -> None:
+    config_path, manifest_path = recorded_workflow
+    manifest_path.unlink()
+    (manifest_path.parent / "sample.csv").touch()
+
+    result = subprocess.run(  # noqa: S603 - fixed CLI command with a temporary test configuration
+        [sys.executable, "-m", "privacypark", str(config_path)],
+        input="",
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert result.returncode == 1
+    assert "error:" in result.stderr
+    assert f"no {MANIFEST_NAME}" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not manifest_path.exists()
+
+
+def test_interrupted_confirmation_exits_cleanly(mocker, capsys, tmp_path: Path) -> None:
+    mocker.patch("builtins.input", side_effect=KeyboardInterrupt)
+    error = CheckpointConfigMismatchError(tmp_path / MANIFEST_NAME, ["settings.seed: 7 -> 8"])
+
+    with pytest.raises(SystemExit, match="error: Workflow cancelled"):
+        confirm_manifest_override(error)
+
+    assert "settings.seed: 7 -> 8" in capsys.readouterr().err
