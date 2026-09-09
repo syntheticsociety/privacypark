@@ -85,7 +85,11 @@ def test_worker_loads_configuration_from_file(tmp_path: Path, monkeypatch, mocke
 
 
 def test_importing_worker_does_not_import_orchestration() -> None:
-    code = "import sys; import privacypark.generators.worker; assert 'privacypark.generators.flow' not in sys.modules"
+    code = (
+        "import sys, privacypark.generators.worker\n"
+        "assert 'privacypark.generators.flow' not in sys.modules\n"
+        "assert 'privacypark.generators.worker_runner' not in sys.modules\n"
+    )
 
     subprocess.run([sys.executable, "-c", code], check=True)  # noqa: S603  # trusted interpreter and source
 
