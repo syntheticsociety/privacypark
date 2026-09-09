@@ -13,9 +13,12 @@ import pandas as pd
 import pytest
 
 from privacypark.datatypes.workflow import Generator
-from privacypark.generators import flow
-from privacypark.generators.flow import GeneratorProcessError, SingleRunGenerator
+from privacypark.generators import worker_runner
+from privacypark.generators.flow import SingleRunGenerator
+from privacypark.generators.profiling import RunProfile, WorkerTimings
+from privacypark.generators.registry import GeneratorRegistry
 from privacypark.generators.worker import WORKER_LOG_PREFIX, MarkedRecordFormatter, _cap_torch_gpu_memory
+from privacypark.generators.worker_runner import GeneratorProcessError, WorkerRunner
 from privacypark.ui.runtime import RuntimeMonitor
 from privacypark.utils.resources import ResourcePool
 from privacypark.utils.stream_pipe import OutputReader
@@ -28,16 +31,22 @@ def _runner(
     monitor: RuntimeMonitor | None = None,
     timeout: int | None = None,
     attempts: int = 1,
-) -> SingleRunGenerator:
-    return SingleRunGenerator(
-        module_name="module.generation",
-        sample_df_path=tmp_path / "sample.csv",
-        domain_path=tmp_path / "sample.csv.json",
-        generator_config=generator or Generator(model="builtin:head", name="head"),
+) -> WorkerRunner:
+    generator = generator or Generator(model="builtin:head", name="head")
+    provider, _ = GeneratorRegistry.resolve_config(generator)
+    output_path = tmp_path / "out"
+    output_path.mkdir(parents=True, exist_ok=True)
+    return WorkerRunner(
+        run_id=f"module.generation:{generator.name}:rep=0:sample",
+        generator_config=generator,
+        provider_config=provider,
         rep=0,
+        sample_name="sample",
         synth_count=1,
-        output_path=tmp_path / "out",
+        worker_log_path=output_path / "sample.worker.log",
+        profile_path=output_path / "sample.profile.json",
         resource_pool=ResourcePool(num_gpus=0, num_cpus=1, monitor=monitor),
+        seed=None,
         timeout=timeout,
         attempts=attempts,
     )
@@ -91,13 +100,27 @@ async def test_worker_starts_in_scratch_directory(tmp_path: Path, mocker) -> Non
 
 
 @pytest.mark.asyncio
-async def test_generator_process_succeeds(tmp_path: Path) -> None:
-    runner = _runner(tmp_path)
+async def test_generator_process_succeeds(tmp_path: Path, monkeypatch) -> None:
+    # Exercise the public flow entry point as well as the extracted worker runner.
+    monkeypatch.setattr("privacypark.utils.random.RANDOM_SEED", 123)
+    runner = SingleRunGenerator(
+        module_name="module.generation",
+        sample_df_path=tmp_path / "sample.csv",
+        domain_path=tmp_path / "sample.csv.json",
+        generator_config=Generator(model="builtin:head", name="head"),
+        rep=0,
+        synth_count=1,
+        output_path=tmp_path / "out",
+        resource_pool=ResourcePool(num_gpus=0, num_cpus=1),
+    )
     source = pd.DataFrame({"x": [1, 2]})
 
     result = await runner.run_generator_process(source)
 
     pd.testing.assert_frame_equal(result.reset_index(drop=True), source.head(1))
+    profile = json.loads(runner.profile_path.read_text())
+    assert profile["seed"] == runner.effective_seed
+    assert profile["run_id"] == runner.run_id
 
 
 @pytest.mark.asyncio
@@ -120,8 +143,9 @@ async def test_a_successful_run_writes_its_timing_profile(tmp_path: Path) -> Non
 
 
 @pytest.mark.asyncio
-async def test_a_failed_run_still_writes_its_timing_profile(tmp_path: Path) -> None:
+async def test_a_failed_run_still_writes_its_timing_profile(tmp_path: Path, mocker) -> None:
     runner = _runner(tmp_path, generator=Generator(model="builtin:missing", name="missing"))
+    write_profile = mocker.spy(RunProfile, "write")
 
     with pytest.raises(GeneratorProcessError):
         await runner.run_generator_process(pd.DataFrame({"x": [1]}))
@@ -133,6 +157,7 @@ async def test_a_failed_run_still_writes_its_timing_profile(tmp_path: Path) -> N
     assert profile["error"]
     assert profile["phases"]["process"] > 0
     assert profile["phases"]["fit"] >= 0  # the phase that raised still reports how long it ran
+    assert write_profile.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -158,6 +183,42 @@ def _read(*lines: str) -> OutputReader:
     for line in lines:
         reader._add_line(line)
     return reader
+
+
+async def test_cancellation_while_queued_writes_profile_only(tmp_path: Path, mocker) -> None:
+    monitor = RuntimeMonitor()
+    runner = _runner(tmp_path, monitor=monitor)
+    registered = asyncio.Event()
+    register = monitor.register_process
+
+    def on_register(**kwargs):
+        register(**kwargs)
+        registered.set()
+
+    mocker.patch.object(monitor, "register_process", side_effect=on_register)
+    start_process = mocker.spy(runner, "_start_process")
+    write_profile = mocker.spy(RunProfile, "write")
+    async with runner.resource_pool.acquire(run_id="blocker"):
+        task = asyncio.create_task(runner.run_generator_process(pd.DataFrame({"x": [1]})))
+        try:
+            await asyncio.wait_for(registered.wait(), timeout=5)
+            assert [request.run_id for request in runner.resource_pool.snapshot().queue] == [runner.run_id]
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert not runner.resource_pool.snapshot().queue
+
+    start_process.assert_not_called()
+    assert write_profile.call_count == 1
+    profile = json.loads(runner.profile_path.read_text())
+    assert profile["status"] == profile["outcome"] == "cancelled"
+    assert profile["process_id"] is None
+    assert profile["phases"] == {}
+    assert not runner.resource_pool.snapshot().assigned
+    (record,) = monitor.snapshot().processes
+    assert record.status == "failed"
+    assert record.error == "cancelled"
 
 
 @pytest.mark.asyncio
@@ -346,7 +407,7 @@ class TestTheWorkerEnvironment:
 
         assert environment["JAX_COMPILATION_CACHE_DIR"] == f"{tmp_path}/jax"
 
-    def _gpu_runner(self, tmp_path: Path, share: float) -> SingleRunGenerator:
+    def _gpu_runner(self, tmp_path: Path, share: float) -> WorkerRunner:
         runner = _runner(tmp_path)
         runner.resource_pool = ResourcePool(num_gpus=1, num_cpus=1)
         runner.provider_config = replace(runner.provider_config, num_gpus=share, cpu_env_vars={"XLA_FLAGS": "--cpu"})
@@ -392,10 +453,10 @@ def test_a_previous_worker_log_and_profile_are_kept_not_deleted(tmp_path: Path) 
 class TestRetries:
     @pytest.fixture(autouse=True)
     def _no_delay(self, monkeypatch) -> None:
-        monkeypatch.setattr(flow, "RETRY_DELAY", 0.0)
+        monkeypatch.setattr(worker_runner, "RETRY_DELAY", 0.0)
 
     @staticmethod
-    async def _generate(runner: SingleRunGenerator, mocker, *outcomes: GeneratorProcessError | pd.DataFrame):
+    async def _generate(runner: WorkerRunner, mocker, *outcomes: GeneratorProcessError | pd.DataFrame):
         mocker.patch.object(runner, "_start_process", return_value=SimpleNamespace(pid=4321))
         waited = mocker.patch.object(
             runner,
@@ -432,8 +493,8 @@ class TestRetries:
     @pytest.mark.asyncio
     async def test_restarted_worker_discards_the_previous_attempts_profile_data(self, tmp_path: Path, mocker) -> None:
         killed = GeneratorProcessError("killed", -signal.SIGKILL)
-        stale = flow.WorkerTimings(max_rss_mb=123.0, metadata={"stale": True})
-        mocker.patch.object(flow.WorkerTimings, "read", side_effect=[stale, None])
+        stale = WorkerTimings(max_rss_mb=123.0, metadata={"stale": True})
+        mocker.patch.object(WorkerTimings, "read", side_effect=[stale, None])
         runner = _runner(tmp_path, attempts=2)
 
         await self._generate(runner, mocker, killed, pd.DataFrame({"x": [2]}))
@@ -470,9 +531,50 @@ class TestRetries:
     @pytest.mark.asyncio
     async def test_attempts_are_limited(self, tmp_path: Path, mocker) -> None:
         killed = GeneratorProcessError("killed", -signal.SIGKILL)
+        write_profile = mocker.spy(RunProfile, "write")
 
         with pytest.raises(GeneratorProcessError, match="killed"):
             await self._generate(_runner(tmp_path, attempts=2), mocker, killed, killed, killed)
+
+        assert write_profile.call_count == 2
+
+    async def test_cancellation_during_retry_delay_records_no_stale_worker_data(self, tmp_path: Path, mocker) -> None:
+        monitor = RuntimeMonitor()
+        runner = _runner(tmp_path, attempts=2, monitor=monitor)
+        restarting = asyncio.Event()
+        mark_restarting = monitor.mark_process_restarting
+
+        def on_restart(**kwargs):
+            mark_restarting(**kwargs)
+            restarting.set()
+
+        mocker.patch.object(monitor, "mark_process_restarting", side_effect=on_restart)
+        mocker.patch.object(worker_runner, "RETRY_DELAY", 3600.0)
+        mocker.patch.object(
+            WorkerTimings, "read", return_value=WorkerTimings(max_rss_mb=123.0, metadata={"stale": True})
+        )
+        write_profile = mocker.spy(RunProfile, "write")
+        task = asyncio.create_task(self._generate(runner, mocker, GeneratorProcessError("killed", -signal.SIGKILL)))
+        try:
+            await asyncio.wait_for(restarting.wait(), timeout=5)
+            assert runner.resource_pool.snapshot().assigned  # Resources stay held during backoff.
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        profile = json.loads(runner.profile_path.read_text())
+        assert write_profile.call_count == 2
+        assert profile["status"] == profile["outcome"] == "cancelled"
+        assert profile["attempt"] == 2
+        assert profile["process_id"] is None
+        assert profile["max_rss_mb"] is None
+        assert profile["metadata"] == {}
+        assert set(profile["phases"]) == {"queue_wait"}
+        assert not runner.resource_pool.snapshot().assigned
+        (record,) = monitor.snapshot().processes
+        assert record.status == "failed"
+        assert record.error == "cancelled"
 
 
 def test_generator_timeout_overrides_workflow_timeout(tmp_path: Path) -> None:
@@ -498,7 +600,7 @@ def test_generator_timeout_overrides_workflow_timeout(tmp_path: Path) -> None:
     [(-signal.SIGABRT, "abort"), (-signal.SIGKILL, "killed"), (1, "error"), (None, "error")],
 )
 def test_failed_runs_are_classified_by_their_exit_code(return_code, outcome) -> None:
-    from privacypark.generators.flow import _failure_outcome
+    from privacypark.generators.worker_runner import _failure_outcome
 
     assert _failure_outcome(return_code) == outcome
 

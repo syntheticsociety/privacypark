@@ -7,9 +7,9 @@ import resource
 import time
 
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 
 if TYPE_CHECKING:
@@ -68,6 +68,15 @@ class WorkerTimings:
             return None
 
 
+class RunOutcome(NamedTuple):
+    """Terminal state of a run or execution attempt."""
+
+    status: Literal["succeeded", "failed", "cancelled"]
+    outcome: str
+    return_code: int | None = None
+    error: str | None = None
+
+
 @dataclass
 class RunProfile:
     """Record of timings for one generator run."""
@@ -93,6 +102,35 @@ class RunProfile:
     max_rss_mb: float | None = None
     phases: dict[str, float] = field(default_factory=dict)
     metadata: dict[str, object] = field(default_factory=dict)
+
+    def next_attempt(self, attempt: int) -> RunProfile:
+        """Keep run and allocation metadata, discarding the previous worker's results."""
+        return replace(
+            self,
+            status="running",
+            outcome=None,
+            attempt=attempt,
+            process_id=None,
+            return_code=None,
+            error=None,
+            max_rss_mb=None,
+            phases={"queue_wait": self.phases["queue_wait"]},
+            metadata={},
+        )
+
+    def finish(self, path: Path, scratch_dir: Path, spawned_at: float | None, outcome: RunOutcome) -> None:
+        """Finalize an attempt once, merging any timings its worker left behind."""
+        self.status = outcome.status
+        self.outcome = outcome.outcome
+        self.return_code = outcome.return_code
+        self.error = outcome.error
+        if spawned_at is not None:
+            # A killed worker cannot report running duration. Retain an approximation only.
+            self.phases.setdefault("process", round(time.time() - spawned_at, 3))
+            worker_timings = WorkerTimings.read(scratch_dir / WORKER_TIMINGS_NAME)
+            if worker_timings is not None:
+                self.merge_worker(worker_timings, spawned_at=spawned_at)
+        self.write(path)
 
     def merge_worker(self, timings: WorkerTimings, *, spawned_at: float | None) -> None:
         """Merge additional timings from the orchestrator."""
