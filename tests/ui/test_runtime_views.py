@@ -81,14 +81,14 @@ def test_runtime_shows_at_most_finished_records_monitor_keeps() -> None:
     assert len(runtime_view(snapshot).rows) == RuntimeMonitor.MAX_FINISHED
 
 
-def test_resources_show_correct_usage() -> None:
+def test_resources_show_usage_and_idle_slots() -> None:
     view = resource_view(_snapshot())
 
-    assert view.summary == "active=1  GPUs=1  CPU slots in use=1/2"
+    assert view.summary == "active=1  GPUs=1  CPU slots free=1/2 (reserved=0)"
     assert _cells(view) == [
         ["GPU 0", "0.50/1.00", "head", "alpha", "0.50", "01:05"],
         ["CPU 0", "1.00/1.00", "head", "alpha", "1.00", "01:05"],
-        ["CPU 1", "0.00/1.00", "free", "-", "-", "--"],
+        ["CPU 1", "0.00/1.00", "idle", "-", "-", "--"],
     ]
 
 
@@ -99,6 +99,37 @@ def test_resources_leave_out_gpu_rows_when_no_gpu() -> None:
     view = resource_view(RuntimeSnapshot(now=NOW, processes=snapshot.processes, resources=no_gpus))
 
     assert _keys(view) == ["CPU 0", "CPU 1"]
+
+
+def test_resources_count_only_unreserved_cpu_slots_as_free() -> None:
+    gpu_assignment = ResourceAllocation("gpu", 0, 1.0, (0, 1), NOW - 10)
+    cpu_assignment = ResourceAllocation("cpu", None, 0.0, (2,), NOW - 10)
+    resources = ResourceSnapshot(
+        gpu_usage=(1.0,),
+        cpu_slots=("gpu", "gpu", "cpu", None, None),
+        assigned=(gpu_assignment, cpu_assignment),
+        queue=(),
+        reserved_cpu_count=3,
+    )
+
+    view = resource_view(RuntimeSnapshot(now=NOW, processes=(), resources=resources))
+
+    assert view.summary == "active=2  GPUs=1  CPU slots free=1/5 (reserved=3)"
+
+
+def test_resources_keep_cpu_only_slots_out_of_reserved_usage() -> None:
+    cpu_assignment = ResourceAllocation("cpu", None, 0.0, (0,), NOW - 10)
+    resources = ResourceSnapshot(
+        gpu_usage=(),
+        cpu_slots=("cpu", None, None, None),
+        assigned=(cpu_assignment,),
+        queue=(),
+        reserved_cpu_count=2,
+    )
+
+    view = resource_view(RuntimeSnapshot(now=NOW, processes=(), resources=resources))
+
+    assert view.summary == "active=1  GPUs=0  CPU slots free=1/4 (reserved=2)"
 
 
 def test_queue_shows_waiting_for_process() -> None:

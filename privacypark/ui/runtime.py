@@ -289,8 +289,8 @@ def _usage(used: float) -> str:
     return f"{used:.2f}/1.00"
 
 
-def _free_row(resource: str, used: float = 0.0) -> Row:
-    return (resource, [resource, _usage(used), Text("free", style="dim"), "-", "-", "--"])
+def _idle_row(resource: str, used: float = 0.0) -> Row:
+    return (resource, [resource, _usage(used), Text("idle", style="dim"), "-", "-", "--"])
 
 
 def resource_view(snapshot: RuntimeSnapshot) -> View:
@@ -322,7 +322,7 @@ def resource_view(snapshot: RuntimeSnapshot) -> View:
         resource = f"GPU {gpu_id}"
         assignments = [item for item in resources.assigned if item.gpu_id == gpu_id]
         if not assignments:
-            rows.append(_free_row(resource, used))
+            rows.append(_idle_row(resource, used))
         for index, assigned in enumerate(assignments):
             first = index == 0
             key = f"{resource} {assigned.run_id}"
@@ -331,9 +331,14 @@ def resource_view(snapshot: RuntimeSnapshot) -> View:
             )
     for slot, run_id in enumerate(resources.cpu_slots):
         resource = f"CPU {slot}"
-        rows.append(_free_row(resource) if run_id is None else row(resource, resource, 1.0, run_id, 1.0))
-    used_cpu = sum(run_id is not None for run_id in resources.cpu_slots)
-    summary = f"active={len(resources.assigned)}  GPUs={len(resources.gpu_usage)}  CPU slots in use={used_cpu}/{len(resources.cpu_slots)}"
+        rows.append(_idle_row(resource) if run_id is None else row(resource, resource, 1.0, run_id, 1.0))
+    free_cpu_slots = sum(run_id is None for run_id in resources.cpu_slots)
+    reserved_cpu_in_use = sum(
+        len(assignment.cpu_slots) for assignment in resources.assigned if assignment.gpu_id is not None
+    )
+    reserved_cpu_free = min(free_cpu_slots, max(0, resources.reserved_cpu_count - reserved_cpu_in_use))
+    free_cpu = free_cpu_slots - reserved_cpu_free
+    summary = f"active={len(resources.assigned)}  GPUs={len(resources.gpu_usage)}  CPU slots free={free_cpu}/{len(resources.cpu_slots)} (reserved={resources.reserved_cpu_count})"
     return View(summary, rows)
 
 

@@ -60,6 +60,7 @@ class ResourceSnapshot(NamedTuple):
     cpu_slots: tuple[str | None, ...]
     assigned: tuple[ResourceAllocation, ...]
     queue: tuple[ResourceRequest, ...]
+    reserved_cpu_count: int = 0
 
 
 @dataclass(slots=True)
@@ -115,6 +116,7 @@ class ResourcePool:
                 cpu_slots=tuple(self._cpu_slots),
                 assigned=tuple(self._assigned.values()),
                 queue=tuple(self._gpu_queue) + tuple(self._cpu_queue),
+                reserved_cpu_count=self._reserve,
             )
 
     def plan(self, tasks: Iterable[tuple[str, float, float]]) -> None:
