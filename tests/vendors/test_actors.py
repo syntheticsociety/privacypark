@@ -55,6 +55,7 @@ ALL_CASES = [
     ("synthyverse", "ctgan", {"epochs": 1, "batch_size": 50}, {}),
     ("synthyverse", "tvae", {"epochs": 1, "batch_size": 50}, {}),
     ("rappp", "rappp", RAPPP_FAST, {"epsilon": 1.0}),
+    ("ttvae", "ttvae", {"epochs": 3, "batch_size": 50}, {}),
 ]
 
 PROVIDERS = {

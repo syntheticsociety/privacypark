@@ -20,9 +20,7 @@ class DPMMModelProtocol(Protocol):
     def generate(self, **kwargs: Any) -> pd.DataFrame: ...
 
 
-def build_domain(
-    bounds: Mapping[str, Mapping[str, Any]], data: pd.DataFrame
-) -> tuple[dict[str, dict[str, Any]], list[str]]:
+def build_domain(bounds: Mapping[str, Mapping[str, Any]], data: pd.DataFrame) -> tuple[dict[str, dict[str, Any]], list[str]]:
     """Translate continuous ranges and category codes into a dpmm domain."""
     continuous, _ = identify_column_types(data)
     continuous = set(continuous)
@@ -92,6 +90,8 @@ class DPMMActor(BoundsMixin, AbstractActor[DPMMModelProtocol]):
         epsilon: float = 1.0,
         delta: float = 1e-5,
         n_jobs: int = 2,
+        max_model_size: float = 80,
+        compress: bool = True,
     ) -> DPMMModelProtocol:
         """Build dpmm with a fixed 90/10 model and preprocessing budget split."""
         validate_privacy_budget(epsilon, delta)

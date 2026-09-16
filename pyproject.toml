@@ -47,6 +47,7 @@ test-vendors = {depends-on = [
     {task = "pytest-dir", environment = "env-tests-realtabformer-cpu", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-rap-cpu", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-rappp-cpu", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-ttvae-cpu", args = ["tests/vendors"]},
 ]}
 
 [tool.pixi.target.linux-64-cuda.tasks]
@@ -65,6 +66,7 @@ test-vendors = {depends-on = [
     {task = "pytest-dir", environment = "env-tests-realtabformer", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-rap", args = ["tests/vendors"]},
     {task = "pytest-dir", environment = "env-tests-rappp", args = ["tests/vendors"]},
+    {task = "pytest-dir", environment = "env-tests-ttvae", args = ["tests/vendors"]},
 ]}
 
 [tool.pixi.dependencies]
@@ -135,6 +137,10 @@ env-rappp = {features = ["cuda", "rappp", "jax-gpu", "min-reqs", "py312"], no-de
 env-tests-rappp = {features = ["cuda", "rappp", "jax-gpu", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "rappp"}
 env-rappp-cpu = {features = ["portable", "rappp", "jax-cpu", "min-reqs", "py312"], no-default-feature = true, solve-group = "rappp-cpu"}
 env-tests-rappp-cpu = {features = ["portable", "rappp", "jax-cpu", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "rappp-cpu"}
+env-ttvae = {features = ["cuda", "ttvae", "torch-gpu", "min-reqs", "py312"], no-default-feature = true, solve-group = "ttvae"}
+env-tests-ttvae = {features = ["cuda", "ttvae", "torch-gpu", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "ttvae"}
+env-ttvae-cpu = {features = ["portable", "ttvae", "torch-cpu", "mkl", "min-reqs", "py312"], no-default-feature = true, solve-group = "ttvae-cpu"}
+env-tests-ttvae-cpu = {features = ["portable", "ttvae", "torch-cpu", "mkl", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "ttvae-cpu"}
 
 [tool.pixi.feature.py314.dependencies]
 python = "3.14.*"
@@ -333,6 +339,15 @@ pandas = "*"
 tqdm = "*"
 fastparquet = "*"
 
+[tool.pixi.feature.ttvae.dependencies]
+pandas = ">=2,<3"
+scikit-learn = "*"
+joblib = "*"
+tqdm = "*"
+fastparquet = "*"
+[tool.pixi.feature.ttvae.pypi-dependencies]
+rdt = ">=1.9,<2"
+
 [tool.ruff]
 line-length = 120
 target-version = "py310"
@@ -415,6 +430,7 @@ site-package-path = [
     ".pixi/envs/env-begreat-cpu/lib/python3.12/site-packages",
     ".pixi/envs/env-realtabformer-cpu/lib/python3.12/site-packages",
     ".pixi/envs/env-rappp-cpu/lib/python3.12/site-packages",
+    ".pixi/envs/env-ttvae-cpu/lib/python3.12/site-packages",
 ]
 
 # Cannot be installed on a CPU-only machine

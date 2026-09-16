@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Summarize timing profiles from the generation module.
 
-From every `*.profile.json` file in a given directory, this script prints median timings and IQRs
-for generation timings, across CPU vs GPU, and arms.
+From every `*.profile.json` file in a given directory, this script writes median timings and IQRs
+for generation timings, across CPU vs GPU, and arms, to a CSV file.
+Failures and CPU/GPU arm comparisons are printed to stderr as diagnostic text.
 
 Usage:
-    pixi run python scripts/summarize_profiles.py <output_path> [<output_path> ...]
+    pixi run python scripts/summarize_profiles.py <output_csv> <profile_dir> [<profile_dir> ...]
 """
 
 from __future__ import annotations
@@ -48,11 +49,11 @@ def _spread(series: pd.Series) -> str:
     values = series.dropna()
     if values.empty:
         return "-"
-    q25, median, q75 = values.quantile([0.25, 0.5, 0.75])
-    return f"{median:.2f}s [{q25:.2f}-{q75:.2f}]"
+    #q25, median, q75 = values.quantile([0.25, 0.5, 0.75])
+    return f"{values.mean():.2f}s [{values.min():.2f}-{values.max():.2f}]"
 
 
-def print_summary(succeeded: pd.DataFrame) -> None:
+def build_summary(succeeded: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for (generator, device), group in succeeded.groupby(["generator", "device"]):
         rows.append(
@@ -64,7 +65,13 @@ def print_summary(succeeded: pd.DataFrame) -> None:
                 "max_rss": f"{group['max_rss_mb'].median():.0f}MB" if group["max_rss_mb"].notna().any() else "-",
             }
         )
-    print(pd.DataFrame(rows).to_string(index=False))
+    return pd.DataFrame(rows)
+
+
+def write_summary_csv(succeeded: pd.DataFrame, output_file: Path) -> None:
+    summary = build_summary(succeeded)
+    summary.to_csv(output_file, index=False)
+    print(f"Wrote summary for {len(summary)} generator/device group(s) to {output_file}", file=sys.stderr)
 
 
 def print_failures(profiles: pd.DataFrame) -> None:
@@ -89,26 +96,27 @@ def print_arm_comparisons(succeeded: pd.DataFrame) -> None:
         if set(arms) != {"cpu", "gpu"}:
             continue
         names = " vs ".join(sorted(group["generator"].unique()))
-        print(f"\n{model} ({names}, {len(arms['cpu'])} CPU / {len(arms['gpu'])} GPU run(s)):")
+        print(f"\n{model} ({names}, {len(arms['cpu'])} CPU / {len(arms['gpu'])} GPU run(s)):", file=sys.stderr)
         threads = {device: sorted(arm["threads"].dropna().unique()) for device, arm in arms.items()}
         if threads["cpu"] != threads["gpu"]:
-            print(f"  note: the arms ran with different thread pins ({threads['cpu']} vs {threads['gpu']}),")
-            print("  so part of any difference below is cores, not the device.")
+            print(f"  note: the arms ran with different thread pins ({threads['cpu']} vs {threads['gpu']}),", file=sys.stderr)
+            print("  so part of any difference below is cores, not the device.", file=sys.stderr)
         for phase in COMPARED_PHASES:
             cpu, gpu = arms["cpu"][phase].dropna(), arms["gpu"][phase].dropna()
             if cpu.empty or gpu.empty or not gpu.median():
                 continue
             detail = f"CPU {_spread(cpu)} vs GPU {_spread(gpu)}"
             if _overlaps(cpu, gpu):
-                print(f"  {phase:>8}: no measurable difference (the IQRs overlap; {detail})")
+                print(f"  {phase:>8}: no measurable difference (the IQRs overlap; {detail})", file=sys.stderr)
             elif (ratio := cpu.median() / gpu.median()) >= 1:
-                print(f"  {phase:>8}: GPU x{ratio:.1f} faster ({detail})")
+                print(f"  {phase:>8}: GPU x{ratio:.1f} faster ({detail})", file=sys.stderr)
             else:
-                print(f"  {phase:>8}: CPU x{1 / ratio:.1f} faster ({detail})")
+                print(f"  {phase:>8}: CPU x{1 / ratio:.1f} faster ({detail})", file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("output_file", type=Path, help="path to write the summary CSV to")
     parser.add_argument("paths", nargs="+", type=Path, help="workflow output directories (or single profile files)")
     args = parser.parse_args(argv)
 
@@ -121,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     if succeeded.empty:
         print("No successful runs to summarize.", file=sys.stderr)
     else:
-        print_summary(succeeded)
+        write_summary_csv(succeeded, args.output_file)
         print_arm_comparisons(succeeded)
     print_failures(profiles)
     return 0
