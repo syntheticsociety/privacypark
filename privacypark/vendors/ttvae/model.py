@@ -28,7 +28,13 @@ class Encoder_T(nn.Module):
       # Input data to Transformer
       self.linear = nn.Linear(input_dim,embedding_dim)
       # Transformer Encoder
-      self.transformerencoder_layer = nn.TransformerEncoderLayer(embedding_dim, nhead, dim_feedforward, dropout)
+      # PATCH: upstream fed 2D (batch, embedding_dim) tensors straight into
+      # nn.TransformerEncoderLayer. PyTorch treats a 2D input as an *unbatched* single sequence
+      # (seq_len=batch, embed_dim=embedding_dim) rather than a batch of independent rows, so
+      # self-attention mixed every row in a call with every other row present in that same call.
+      # batch_first=True plus an explicit length-1 sequence dim in forward() makes each row its
+      # own sequence, restoring row-independent encoding.
+      self.transformerencoder_layer = nn.TransformerEncoderLayer(embedding_dim, nhead, dim_feedforward, dropout, batch_first=True)
       self.encoder = nn.TransformerEncoder(self.transformerencoder_layer, num_layers=2)
       # Latent Space Representation
       self.fc_mu = nn.Linear(embedding_dim, latent_dim)
@@ -36,11 +42,11 @@ class Encoder_T(nn.Module):
 
     def forward(self, x):
       # Encoder
-      x = self.linear(x)
+      x = self.linear(x).unsqueeze(1)  # (N, embedding_dim) -> (N, 1, embedding_dim): one row per sequence
       enc_output = self.encoder(x)
       # Latent Space Representation
-      mu = self.fc_mu(enc_output)
-      logvar = self.fc_log_var(enc_output)
+      mu = self.fc_mu(enc_output).squeeze(1)
+      logvar = self.fc_log_var(enc_output).squeeze(1)
       std = torch.exp(0.5 * logvar)
       return mu, std, logvar, enc_output
 
@@ -51,7 +57,10 @@ class Decoder_T(nn.Module):
       # Linear layer for mapping latent space to decoder input size
       self.latent_to_decoder_input = nn.Linear(latent_dim, embedding_dim)
       # Transformer Decoder
-      self.transformerdecoder_layer = nn.TransformerDecoderLayer(embedding_dim, nhead, dim_feedforward, dropout)
+      # PATCH: see Encoder_T for why batch_first=True is needed here too. With it, cross-attention
+      # requires `z` and `enc_output` to share the same batch size (dim 0) — callers must pass a
+      # memory that is per-row-matched to `z` (see TTVAE.sample()).
+      self.transformerdecoder_layer = nn.TransformerDecoderLayer(embedding_dim, nhead, dim_feedforward, dropout, batch_first=True)
       self.decoder = nn.TransformerDecoder(self.transformerdecoder_layer, num_layers=2)
       # Transformer Embedding to input
       self.linear = nn.Linear(embedding_dim,input_dim)
@@ -59,12 +68,12 @@ class Decoder_T(nn.Module):
 
     def forward(self, z, enc_output):
       # Encoder
-      z_decoder_input = self.latent_to_decoder_input(z)
+      z_decoder_input = self.latent_to_decoder_input(z).unsqueeze(1)  # (N, embedding_dim) -> (N, 1, embedding_dim)
       # Decoder
       # Note: Pass enc_output (memory) to the decoder
       dec_output = self.decoder(z_decoder_input, enc_output)
 
-      return self.linear(dec_output), self.sigma
+      return self.linear(dec_output).squeeze(1), self.sigma
 
 
 class TTVAE():
@@ -174,12 +183,17 @@ class TTVAE():
             mean, std, logvar, enc_embed= self.encoder(torch.Tensor(self.train_data).to(self._device))
 
         embeddings = torch.normal(mean=mean, std=std).cpu().detach().numpy()
-        synthetic_embeddings=z_gen(embeddings,n_to_sample=n_samples,metric='minkowski',interpolation_method='SMOTE')
+        synthetic_embeddings, base_indices = z_gen(embeddings,n_to_sample=n_samples,metric='minkowski',interpolation_method='SMOTE')
         noise = torch.Tensor(synthetic_embeddings).to(self._device)
+        # PATCH: the decoder's cross-attention now requires `noise` and its memory to share a
+        # batch size (see Decoder_T). Use each synthetic sample's own base row's enc_output as its
+        # memory, matching how the decoder sees a row's own enc_output during training, instead of
+        # collectively attending over every row in the training set.
+        memory = enc_embed[base_indices]
 
         self.decoder.eval()
         with torch.no_grad():
-          fake, sigmas = self.decoder(noise,enc_embed)
+          fake, sigmas = self.decoder(noise,memory)
           fake = torch.tanh(fake).cpu().detach().numpy()
 
         return self.transformer.inverse_transform(fake)

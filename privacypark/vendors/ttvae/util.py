@@ -380,4 +380,7 @@ def z_gen(embeddings,n_to_sample,metric='minkowski',interpolation_method='SMOTE'
       std = mean + 1
       embeddings_samples = reparameterize(mean, std)
 
-    return embeddings_samples
+    # PATCH: also return which real embedding each synthetic sample was derived from, so callers
+    # (TTVAE.sample()) can pass a decoder memory that matches each sample 1:1 instead of the whole
+    # embeddings set.
+    return embeddings_samples, base_indices
