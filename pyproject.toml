@@ -230,11 +230,17 @@ pandas = "2.3.*"
 scipy = "*"
 scikit-learn = "*"
 networkx = ">=2.8,<3"
-transformers = "4.37.*"
+nflows = "0.14.*"
+transformers = ">=4.46,<4.50"
+
+[tool.pixi.feature.synthcity.target.linux-aarch64.dependencies]
+gflags = "2.2.*"
 
 [tool.pixi.feature.synthcity.pypi-dependencies]
 # Newer releases require a newer PyTorch than Synthcity supports
 opacus = "==1.5.3"
+be-great = ">=0.0.14,<0.1"
+pgmpy = "==0.1.25"  # Pinned across CPU/GPU environments to avoid pulling in xgboost and google-generativeai
 synthcity = ">=0.2.12, <0.3"
 
 [tool.pixi.feature.synthcity.tasks]

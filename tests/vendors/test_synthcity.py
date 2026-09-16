@@ -1,4 +1,8 @@
+from __future__ import annotations
+
 import logging
+
+from pathlib import Path
 
 import pytest
 
@@ -68,3 +72,20 @@ def test_pategan_records_delta_actually_used():
     actor.build_model(data, **actor._model_params)
 
     assert actor.run_metadata["effective_delta"] == pytest.approx(1 / (100 * np.sqrt(100)))
+
+
+def test_great_trainer_accepts_processing_class(tmp_path: Path) -> None:
+    import torch
+
+    from be_great.great_trainer import GReaTTrainer
+    from transformers import TrainingArguments
+
+    processing_class = object()
+    trainer = GReaTTrainer(
+        torch.nn.Linear(1, 1),
+        TrainingArguments(str(tmp_path), report_to=[]),
+        processing_class=processing_class,
+        data_collator=list,
+    )
+
+    assert trainer.processing_class is processing_class
