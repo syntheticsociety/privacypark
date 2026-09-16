@@ -31,6 +31,7 @@ GENERATOR_NAMES = frozenset(
 )
 
 DEEP_MODELS = frozenset({"cdtd", "ctgan", "tabcascade", "tabddpm", "tabdiff", "tabsyn", "tvae"})
+UNCONDITIONAL_MODELS = frozenset({"tabddpm", "tabsyn"})
 
 
 @register_provider(
@@ -91,6 +92,8 @@ class SynthyverseActor(AbstractActor[ModelProtocol]):
 
     def build_model(self, data: pd.DataFrame, **model_params: Any) -> ModelProtocol:
         """Build the selected generator."""
+        if self._model_name in UNCONDITIONAL_MODELS:
+            model_params.setdefault("target_column", None)
         if target := model_params.get("target_column"):
             model_params["target_column"] = self._resolve_column(data, target)
         self._set_seed(model_params, "random_state")
