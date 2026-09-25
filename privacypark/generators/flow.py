@@ -183,6 +183,7 @@ class SingleRunGenerator:
             domain,
             self.provider_config.nominal_encoder,
             self.provider_config.continuous_encoder,
+            self.provider_config.bin_high_cardinality_ordinal,
         )
         if self.synth_count == 0:
             log.info("[%s] synth_count is 0, so no generator is started", self.run_id)

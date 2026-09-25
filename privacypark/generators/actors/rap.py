@@ -25,6 +25,7 @@ class RAPModelProtocol(Protocol):
     cpu_pixi_env="env-rap-cpu",
     nominal_encoder="OrdinalEncoder",
     continuous_encoder="kbin",
+    bin_high_cardinality_ordinal=50,
     num_gpus=1.0,
     needs_domain=True,
 )

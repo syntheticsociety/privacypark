@@ -88,7 +88,11 @@ class _ReversibleOneHotEncoder(OneHotEncoder):
 
 
 def make_preprocessor_from_domain_config(
-    domain_conf: DomainConfig, nominal_encoder: NominalEncoderType, continuous_encoder: ContinuousEncoderType
+    domain_conf: DomainConfig,
+    nominal_encoder: NominalEncoderType,
+    continuous_encoder: ContinuousEncoderType,
+    bin_high_cardinality_ordinal: int | None = None,
+    high_cardinality_ordinal_cols: set[str] | None = None,
 ) -> ColumnTransformer:
     """Build the ColumnTransformer that prepares a dataset using a given domain configuration."""
     transformers = []
@@ -115,6 +119,10 @@ def make_preprocessor_from_domain_config(
     features = domain_conf.features.items()
     continuous_cols = [col for col, feat in features if feat == FeatureType.continuous]
     ordinal_cols = [col for col, feat in features if feat == FeatureType.ordinal]
+    if bin_high_cardinality_ordinal is not None:
+        numeric_high_cardinality = set(high_cardinality_ordinal_cols or ())
+        ordinal_cols = [col for col in ordinal_cols if col not in numeric_high_cardinality]
+        continuous_cols.extend(sorted(numeric_high_cardinality))
     nominal_cols = [col for col, feat in features if feat == FeatureType.nominal]
 
     if continuous_cols:
@@ -164,6 +172,7 @@ def transform_data(
     domain_conf: DomainConfig,
     nominal_encoder: NominalEncoderType,
     continuous_encoder: ContinuousEncoderType,
+    bin_high_cardinality_ordinal: int | None = None,
 ) -> tuple[pd.DataFrame, ColumnTransformer]:
     """Prepare a DataFrame as configured and return it with the fitted converter.
 
@@ -171,7 +180,22 @@ def transform_data(
     """
     domain_conf.validate_dataset(df)
 
-    processor = make_preprocessor_from_domain_config(domain_conf, nominal_encoder, continuous_encoder)
+    high_cardinality_ordinal_cols = None
+    if bin_high_cardinality_ordinal is not None:
+        high_cardinality_ordinal_cols = {
+            col
+            for col, feature_type in domain_conf.features.items()
+            if feature_type == FeatureType.ordinal
+            and pd.api.types.is_numeric_dtype(df[col])
+            and df[col].nunique(dropna=True) > bin_high_cardinality_ordinal
+        }
+    processor = make_preprocessor_from_domain_config(
+        domain_conf,
+        nominal_encoder,
+        continuous_encoder,
+        bin_high_cardinality_ordinal,
+        high_cardinality_ordinal_cols,
+    )
     preprocessed_df: pd.DataFrame = processor.fit_transform(df)  # type: ignore[assignment]
 
     return preprocessed_df, processor

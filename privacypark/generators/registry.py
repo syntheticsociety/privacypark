@@ -30,6 +30,9 @@ class ProviderConfig:
     deterministic_env_vars: dict[str, str] = field(default_factory=dict)  # applied only from settings.deterministic
     nominal_encoder: NominalEncoderType = "OrdinalEncoder"
     continuous_encoder: ContinuousEncoderType = "minmax"
+    # Numeric ordinal columns above this cardinality may be treated as continuous
+    # by providers that need a bounded discrete domain (for example RAP).
+    bin_high_cardinality_ordinal: int | None = None
     num_cpus: float | Callable[[str], float] = 1.0
     num_gpus: float | Callable[[str], float] = 0.0
     needs_bounds: bool = False
