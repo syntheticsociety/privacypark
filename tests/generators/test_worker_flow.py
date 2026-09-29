@@ -125,6 +125,54 @@ async def test_generator_process_succeeds(tmp_path: Path, monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_passthrough_clamping_reaches_the_csv_and_profile(tmp_path: Path, mocker) -> None:
+    model = "mostlyai:argn"
+    sample_path = tmp_path / "sample.csv"
+    domain_path = tmp_path / "sample.csv.json"
+    sample_path.write_text("value,label\n10,a\n20,b\n30,c\n")
+    domain_path.write_text('{"features": {"value": "continuous", "label": "nominal"}}')
+    runner = SingleRunGenerator(
+        module_name="module.generation",
+        sample_df_path=sample_path,
+        domain_path=domain_path,
+        generator_config=Generator(model=model, name="test"),
+        rep=0,
+        synth_count=3,
+        output_path=tmp_path / "out",
+        resource_pool=ResourcePool(num_gpus=0, num_cpus=1),
+    )
+    RunProfile(
+        run_id=runner.run_id,
+        generator="test",
+        model=model,
+        repetition=0,
+        sample="sample",
+        status="succeeded",
+        outcome="success",
+        phases={"fit": 1.5},
+        metadata={"epoch": 7},
+    ).write(runner.profile_path)
+    mocker.patch.object(
+        runner,
+        "generate_from_encoded_data",
+        return_value=pd.DataFrame(
+            {"passthrough_extra__value": [0.0, 20.0, 40.0], "passthrough__label": ["a", "b", "c"]}
+        ),
+    )
+
+    await runner.run()
+
+    pd.testing.assert_frame_equal(
+        pd.read_csv(runner.output_path / "sample.synthetic.csv"),
+        pd.DataFrame({"value": [10, 20, 30], "label": ["a", "b", "c"]}),
+    )
+    profile = json.loads(runner.profile_path.read_text())
+    assert profile["status"] == "succeeded"
+    assert profile["phases"] == {"fit": 1.5}
+    assert profile["metadata"] == {"epoch": 7, "passthrough_clamped_share": {"value": 2 / 3}}
+
+
+@pytest.mark.asyncio
 async def test_a_successful_run_writes_its_timing_profile(tmp_path: Path) -> None:
     runner = _runner(tmp_path)
 

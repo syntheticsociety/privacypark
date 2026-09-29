@@ -92,6 +92,24 @@ class _ReversibleOneHotEncoder(OneHotEncoder):
         return super().fit(X, y)
 
 
+class _BoundedPassthrough(FunctionTransformer):
+    """Pass continuous columns through unchanged, and clamp decoded values to the training range."""
+
+    def __init__(self) -> None:
+        super().__init__(feature_names_out="one-to-one")
+
+    def fit(self, X, y=None):
+        super().fit(X, y)
+        values = pd.DataFrame(np.asarray(X, dtype=float))
+        # A column with only missing values is not clamped
+        self.lower_ = values.min().fillna(-np.inf).to_numpy()
+        self.upper_ = values.max().fillna(np.inf).to_numpy()
+        return self
+
+    def inverse_transform(self, X):
+        return np.clip(X, self.lower_, self.upper_)
+
+
 def make_preprocessor_from_domain_config(
     domain_conf: DomainConfig,
     nominal_encoder: NominalEncoderType,
@@ -148,7 +166,7 @@ def make_preprocessor_from_domain_config(
                 )
             )
         elif continuous_encoder == "passthrough":
-            transformers.append((Prefixes.PASSTHROUGH_EXTRA.value, "passthrough", continuous_cols))
+            transformers.append((Prefixes.PASSTHROUGH_EXTRA.value, _BoundedPassthrough(), continuous_cols))
 
     add_ordinal_transformers(Prefixes.ORDINAL.value, ordinal_cols, domain_conf.features_categories)
 
@@ -190,8 +208,10 @@ def transform_data(
     return preprocessed_df, processor
 
 
-def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> pd.DataFrame:
-    """Restore prepared data to the original columns and column order."""
+def inverse_transform_data(
+    data: pd.DataFrame, processor: ColumnTransformer, *, metadata: dict[str, Any] | None = None
+) -> pd.DataFrame:
+    """Restore the original columns, and record in ``metadata`` the share of values clamped per column."""
     expected_columns = list(processor.get_feature_names_out())
     if list(data.columns) != expected_columns:
         msg = (
@@ -199,6 +219,10 @@ def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> 
             f"transform would mis-decode. Expected {expected_columns}, got {list(data.columns)}."
         )
         raise ValueError(msg)
+
+    clamped: dict[str, float] = {}
+    if metadata is not None:
+        metadata["passthrough_clamped_share"] = clamped
 
     if data.empty:
         # scikit-learn's encoders reject a zero-row array, and there is nothing to decode
@@ -214,6 +238,10 @@ def inverse_transform_data(data: pd.DataFrame, processor: ColumnTransformer) -> 
         keeps_labels = name == Prefixes.PASSTHROUGH.value
         slice_data = slice_frame.to_numpy().copy() if keeps_labels else _as_numeric_array(slice_frame, name)
         pieces.append(_inverse_transform_columns(data, t, t_cols, slice_data))
+        if isinstance(t, _BoundedPassthrough):
+            outside = ((slice_data < t.lower_) | (slice_data > t.upper_)).sum(axis=0)
+            observed = (~np.isnan(slice_data)).sum(axis=0)
+            clamped.update(zip(t_cols, (outside / np.maximum(observed, 1)).tolist(), strict=True))
 
     return pd.concat(pieces, axis=1)[processor.feature_names_in_]
 
@@ -259,8 +287,9 @@ def _inverse_transform_columns(
     data: pd.DataFrame, t: str | BaseEstimator, t_cols: list, slice_data: np.ndarray
 ) -> pd.DataFrame:
     """Restore the columns produced by one fitted converter."""
-    if isinstance(t, FunctionTransformer):  # a fitted ColumnTransformer stores "passthrough" as an identity
-        values = slice_data
+    # Passthrough columns come back unchanged, except continuous ones, which _BoundedPassthrough clamps
+    if isinstance(t, FunctionTransformer):
+        values = t.inverse_transform(slice_data)
     elif isinstance(t, KBinsDiscretizer):
         # Keep bin numbers as floats because missing floats cannot safely become
         # integers. The binning converter accepts them and restores the gaps.

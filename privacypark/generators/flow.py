@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import random
@@ -190,7 +191,13 @@ class SingleRunGenerator:
             generated_data = pd.DataFrame(columns=list(preprocessor.get_feature_names_out()))
         else:
             generated_data = await self.generate_from_encoded_data(encoded_data, preprocessor)
-        result, failed_columns = restore_dtypes(inverse_transform_data(generated_data, preprocessor), sample_df.dtypes)
+        metadata = {}
+        decoded = inverse_transform_data(generated_data, preprocessor, metadata=metadata)
+        result, failed_columns = restore_dtypes(decoded, sample_df.dtypes)
+        if self.profile_path.exists():
+            profile = json.loads(self.profile_path.read_text(encoding="utf-8"))
+            profile.setdefault("metadata", {}).update(metadata)
+            self.profile_path.write_text(json.dumps(profile, indent=2, sort_keys=True), encoding="utf-8")
         if failed_columns:
             log.warning(
                 "[%s] Could not restore the original data types for column(s) %s; "
