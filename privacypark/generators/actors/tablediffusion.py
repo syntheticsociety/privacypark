@@ -53,7 +53,6 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
         import tablediffusion.models
 
         return {
-            "dpattentionvae": tablediffusion.models.DPattentionVAE_Synthesiser,
             "dpattentiongan": tablediffusion.models.DPattentionGAN_Synthesiser,
             "dpautogan": tablediffusion.models.DPautoGAN_Synthesiser,
             "wgan": tablediffusion.models.WGAN_Synthesiser,

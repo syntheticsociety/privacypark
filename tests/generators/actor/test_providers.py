@@ -242,7 +242,7 @@ def test_rapsoftmax_uses_privacy_parameters(sample_dataframe: pd.DataFrame, mock
     algorithm.return_value.fit.assert_called_once_with(answers.to.return_value)
 
 
-@pytest.mark.parametrize("model_name", ["dpattentionvae", "dpattentiongan", "dpautogan", "pategan", "tablediffusion"])
+@pytest.mark.parametrize("model_name", ["dpattentiongan", "dpautogan", "pategan", "tablediffusion"])
 def test_tablediffusion_passes_privacy_parameters(
     model_name: str, sample_dataframe: pd.DataFrame, mocker: Mock
 ) -> None:
