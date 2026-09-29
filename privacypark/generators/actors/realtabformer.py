@@ -18,8 +18,15 @@ TABULAR_MODEL = "tabular"
 #: Vendor default for ``sample(gen_batch=...)``; also the ceiling for the computed batch.
 MAX_GEN_BATCH = 128
 
+#: By default, the critic checks every five epochs whether generated rows are closer to
+#: training rows than held-out rows. Training stops after two failed checks and keeps
+#: the last model that passed. Set ``n_critic=0`` to turn off these checks.
+N_CRITIC = 5
+
 
 class REaLTabFormerModelProtocol(Protocol):
+    trainer_state: dict[str, Any] | None
+
     def fit(self, data: pd.DataFrame, **kwargs: Any) -> Any: ...
     def sample(self, **kwargs: Any) -> pd.DataFrame: ...
 
@@ -55,8 +62,8 @@ class REaLTabFormerActor(AbstractActor[REaLTabFormerModelProtocol]):
                 "a child table conditioned on a parent table. Use realtabformer:tabular."
             )
 
-        # Training without a validation split does not read step checkpoints.
-        if model_params.get("train_size", 1.0) >= 1:
+        # Keep checkpoints when the critic or a validation split needs them
+        if self._fit_params.get("n_critic", N_CRITIC) <= 0 and model_params.get("train_size", 1.0) >= 1:
             model_params.setdefault("save_strategy", "no")
 
         self._set_seed(model_params, "random_state")
@@ -65,16 +72,28 @@ class REaLTabFormerActor(AbstractActor[REaLTabFormerModelProtocol]):
         )
 
     def fit(
-        self, model: REaLTabFormerModelProtocol, data: pd.DataFrame, *, n_critic: int = 0, **fit_params: Any
+        self, model: REaLTabFormerModelProtocol, data: pd.DataFrame, *, n_critic: int = N_CRITIC, **fit_params: Any
     ) -> None:
         fit_params.setdefault("device", torch_device())
+        if n_critic > 0:
+            # In realtabformer 0.2.4, these defaults prevent crashes when generating rows
+            # or saving a full model before it has an experiment ID
+            fit_params.setdefault("gen_kwargs", {})
+            fit_params.setdefault("save_full_every_epoch", 0)
         self._log_info(
             "Training REaLTabFormer on %d rows x %d columns (device=%s, n_critic=%s)",
             *data.shape,
             fit_params["device"],
             n_critic,
         )
-        model.fit(data, n_critic=n_critic, **fit_params)
+        trainer = model.fit(data, n_critic=n_critic, **fit_params)
+
+        # The critic may keep a model from before the final training epoch
+        trained = trainer.state.epoch
+        kept = model.trainer_state["epoch"] if model.trainer_state else trained
+        self.run_metadata["trained_epochs"] = trained
+        self.run_metadata["kept_epoch"] = kept
+        self._log_info("Trained %s epochs, kept the model from epoch %s", trained, kept)
 
     def generate(self, model: REaLTabFormerModelProtocol, count: int, **gen_params: Any) -> pd.DataFrame:
         """Sample exactly ``count`` rows."""

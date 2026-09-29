@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+from unittest.mock import Mock
+
+import pandas as pd
+import pytest
+
+from privacypark.generators.actors.realtabformer import N_CRITIC, REaLTabFormerActor
+
+from .helpers import MockModel, model_instance
+
+
+def fitted_model(trained_epoch: float, kept_epoch: float | None) -> Mock:
+    """Return a mock with the given training and kept epochs."""
+    trainer_state = None if kept_epoch is None else {"epoch": kept_epoch}
+    model = Mock(trainer_state=trainer_state)
+    model.fit.return_value = Mock(state=Mock(epoch=trained_epoch))
+    return model
+
+
+def test_fit_runs_the_critic_by_default_and_records_the_kept_epoch() -> None:
+    actor = REaLTabFormerActor("tabular")
+    model = fitted_model(trained_epoch=50.0, kept_epoch=40.0)
+
+    actor.fit(model, pd.DataFrame({"a": [1, 2]}), device="cpu")
+
+    kwargs = model.fit.call_args.kwargs
+    assert kwargs["n_critic"] == N_CRITIC > 0
+    assert kwargs["gen_kwargs"] == {}
+    assert kwargs["save_full_every_epoch"] == 0
+    assert actor.run_metadata == {"trained_epochs": 50.0, "kept_epoch": 40.0}
+
+
+def test_fit_without_the_critic_keeps_the_last_epoch() -> None:
+    actor = REaLTabFormerActor("tabular")
+    model = fitted_model(trained_epoch=100.0, kept_epoch=None)
+
+    actor.fit(model, pd.DataFrame({"a": [1, 2]}), n_critic=0, device="cpu")
+
+    kwargs = model.fit.call_args.kwargs
+    assert kwargs["n_critic"] == 0
+    assert "gen_kwargs" not in kwargs
+    assert "save_full_every_epoch" not in kwargs
+    assert actor.run_metadata == {"trained_epochs": 100.0, "kept_epoch": 100.0}
+
+
+def test_fit_preserves_explicit_generation_and_save_options() -> None:
+    actor = REaLTabFormerActor("tabular")
+    model = fitted_model(trained_epoch=10.0, kept_epoch=10.0)
+
+    actor.fit(model, pd.DataFrame({"a": [1]}), device="cpu", gen_kwargs={"gen_batch": 64}, save_full_every_epoch=10)
+
+    kwargs = model.fit.call_args.kwargs
+    assert kwargs["gen_kwargs"] == {"gen_batch": 64}
+    assert kwargs["save_full_every_epoch"] == 10
+
+
+@pytest.mark.parametrize(
+    ("model_params", "fit_params", "save_strategy"),
+    [
+        ({}, {}, None),
+        ({}, {"n_critic": 0}, "no"),
+        ({"train_size": 0.8}, {"n_critic": 0}, None),
+        ({"save_strategy": "epoch"}, {"n_critic": 0}, "epoch"),
+    ],
+)
+def test_checkpoints_disabled_without_critic_or_validation_split(
+    model_params: dict, fit_params: dict, save_strategy: str | None, mocker: Mock
+) -> None:
+    actor = REaLTabFormerActor("tabular", model_params=model_params, fit_params=fit_params)
+    mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
+
+    assert model_instance(actor).init_kwargs.get("save_strategy") == save_strategy
