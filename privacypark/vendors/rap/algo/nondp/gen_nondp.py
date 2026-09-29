@@ -81,6 +81,16 @@ class IterativeAlgoNonDP(IterativeAlgorithmTorch):
         weights = errors / total
         return torch.nan_to_num(weights, nan=0.0, posinf=0.0, neginf=0.0)
 
+    @staticmethod
+    def _sample_indices(p, num_samples):
+        # PATCH: draw num_samples indices, with replacement, in proportion to the weights p. Upstream
+        # uses torch.multinomial, which refuses more than 2**24 weights, while large domains have
+        # more queries than that. Looking up uniform random numbers in the running total of the
+        # weights draws from the same distribution, whatever the number of weights.
+        cdf = torch.cumsum(p.double(), dim=0)
+        draws = torch.rand(num_samples, dtype=torch.float64, device=cdf.device) * cdf[-1]
+        return torch.searchsorted(cdf, draws, right=True).clamp_(max=len(p) - 1)
+
     def fit(self, true_answers):
         if self.verbose:
             print("Fitting to query answers...")
@@ -107,7 +117,7 @@ class IterativeAlgoNonDP(IterativeAlgorithmTorch):
             if self.sample_by_error:
                 for _ in range(self.max_iters):
                     self.optimizerG.zero_grad()
-                    idxs = torch.multinomial(p, num_samples=self.max_idxs, replacement=True)
+                    idxs = self._sample_indices(p, self.max_idxs)  # PATCH: see _sample_indices
                     loss = self._get_loss(idxs)
                     loss.backward()
                     self.optimizerG.step()
