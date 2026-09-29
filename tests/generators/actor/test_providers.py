@@ -282,6 +282,30 @@ def test_tablediffusion_accepts_an_explicitly_disabled_budget(sample_dataframe: 
     assert model.fit_kwargs["epsilon"] is None
 
 
+def test_tablediffusion_passes_discrete_columns_as_objects_and_restores_their_types(mocker: Mock) -> None:
+    """Pass discrete columns as objects for training and restore their types in generated data."""
+
+    class TableDiffusionModel(MockModel):
+        def fit(self, df, *, n_epochs, epsilon, discrete_columns):
+            self.data = df
+            self.discrete_columns = discrete_columns
+
+        def sample(self, *, n):
+            # Match the library by keeping the column types used during training
+            return self.data.sample(n, replace=True, random_state=0)
+
+    data = pd.DataFrame({"code": [0, 1, 2, 1], "flag": [True, False, True, True], "value": [0.1, 0.5, 0.2, 0.9]})
+    actor = actor_class("tablediffusion")("tablediffusion", model_params={"epoch_target": 2, "epsilon_target": 1.0})
+    mocker.patch.object(actor, "_get_model_cls", return_value=TableDiffusionModel)
+
+    model = actor.fit_model(data)
+    generated = actor.generate(model, 5)
+
+    assert model.discrete_columns == ["code", "flag"]
+    assert model.data.dtypes.to_dict() == {"code": object, "flag": object, "value": np.float64}
+    pd.testing.assert_series_equal(generated.dtypes, data.dtypes)
+
+
 def test_sdv_actor_sets_column_types_without_guessing(mocker: Mock) -> None:
     metadata = Mock()
     metadata_class = Mock()

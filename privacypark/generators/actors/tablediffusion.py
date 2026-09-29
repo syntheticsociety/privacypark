@@ -114,6 +114,7 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
 
         kwargs: dict[str, Any] = {"n_epochs": self._epoch_target, "epsilon": self._epsilon_target}
         self._added_dummy = False
+        self._discrete_dtypes: dict[str, Any] = {}
         if "discrete_columns" in fit_signature:
             discrete_cols = identify_discrete_columns(data)
             if not discrete_cols:
@@ -124,6 +125,11 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
                 self._added_dummy = True
             kwargs["discrete_columns"] = discrete_cols
             self._log_info("Identified discrete columns: %s", discrete_cols)
+            # Numeric discrete columns would be included twice: as numeric inputs and as
+            # one-hot encoded categories. Convert them to object so the library only uses
+            # the categorical encoding.
+            self._discrete_dtypes = data[discrete_cols].dtypes.to_dict()
+            data = data.astype(dict.fromkeys(discrete_cols, object))
         if "verbose" in fit_signature:
             kwargs["verbose"] = verbose
 
@@ -171,6 +177,9 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
             sampled_data = sampled_data.copy()
             sampled_data[scaled] = self._scaler.inverse_transform(np.clip(values, 0.0, 1.0))
 
+        # Restore the original types of discrete columns
+        if self._discrete_dtypes:
+            sampled_data = sampled_data.astype(self._discrete_dtypes)
         if self._added_dummy:
             self._log_info("Removing dummy categorical column from synthetic data")
             sampled_data = sampled_data.drop(columns=["_tablediffusion_dummy_"])

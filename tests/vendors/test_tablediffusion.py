@@ -1,6 +1,6 @@
 import pytest
 
-from .helpers import make_actor, skip_unless_active
+from .helpers import dataset, make_actor, skip_unless_active
 from tests.generators.actor.helpers import model_instance
 
 
@@ -40,3 +40,14 @@ def test_rdp_alpha_grid_contains_opacus_order(epsilon, delta, sample_rate):
     _, order = accountant.get_privacy_spent(delta=delta)
 
     assert min(RDPAccountant.DEFAULT_ALPHAS) < order < max(RDPAccountant.DEFAULT_ALPHAS)
+
+
+def test_integer_codes_only_used_as_categories():
+    data = dataset("mixed_types")  # one floating-point column and one column with five integer categories
+    actor = make_actor("tablediffusion", "tablediffusion", {"cuda": False, "epsilon_target": 10.0, "epoch_target": 1})
+
+    model = actor.fit_model(data)
+    generated = actor.generate(model, 10)
+
+    assert model.data_dim == 1 + 5  # one input for the floating-point column and one per category
+    assert generated.dtypes.to_dict() == data.dtypes.to_dict()
