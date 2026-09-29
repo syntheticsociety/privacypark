@@ -306,7 +306,7 @@ BUILD_DEFAULTS = {
     "tablediffusion": {"epoch_target": 100, "mlflow_logging": False},
     "begreat": {"llm": "distilgpt2", "save_strategy": "no"},
     "realtabformer": {"epochs": 100, "save_total_limit": 1, "model_type": "mock_model", "save_strategy": "no"},
-    "mostlyai": {"max_training_time": 360.0},
+    "mostlyai": {"max_training_time": 360.0, "verbose": 1},
     "dpmm": {
         "epsilon": 0.9,
         "proc_epsilon": 0.1,
