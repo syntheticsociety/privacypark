@@ -124,6 +124,15 @@ def test_rap_rejects_impossible_privacy_budgets(
         actor.fit_model(sample_dataframe)
 
 
+def test_rap_records_its_settings_in_the_profile(sample_dataframe: pd.DataFrame) -> None:
+    actor = actor_class("rap")("rapsoftmax")
+    model = Mock(run_info={"rounds": 25, "max_queries_per_step": 10000})
+
+    actor.fit(model, sample_dataframe, epsilon=1.0, delta=1e-6, domain={"a": 2})
+
+    assert actor.run_metadata == {"rounds": 25, "max_queries_per_step": 10000}
+
+
 @pytest.mark.parametrize(
     ("values", "reported"),
     [

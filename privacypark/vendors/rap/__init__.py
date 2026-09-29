@@ -71,6 +71,15 @@ class RAPModel(RAPBase):
         )
 
         algo.fit(qm.get_answers(data).to(device))
+        # Non-private RAP fits exact answers to every query in one round of T optimisation steps.
+        # If the largest query error barely changes between halfway and the end, T steps were enough.
+        self.run_info = {
+            "rounds": 1,
+            "steps": T,
+            "queries_per_step": self.max_idxs,
+            "max_error_halfway": algo.true_max_errors[(T - 1) // 2],
+            "max_error_final": algo.true_max_errors[-1],
+        }
 
     def generate(self, count):
         return self.generator.get_syndata(num_samples=count).df
@@ -78,6 +87,11 @@ class RAPModel(RAPBase):
 
 class RAPSoftmaxModel(RAPBase):
     max_iters = 1000   # One thousand iteration for RAP-softmax (DP)
+    # Upstream's settings (examples/scripts/gen_fixed/run_adult.sh): 25 rounds, and at most 10,000
+    # measured queries in each optimisation step. The paper tunes the number of rounds, between 2
+    # and 100, for each epsilon; we use 25 for every epsilon.
+    default_T = 25
+    max_idxs = 10000
 
     def fit(self, df, epsilon, delta=1e-6, T=None, domain=None, device="cuda"):
         if isinstance(domain, str):
@@ -94,7 +108,7 @@ class RAPSoftmaxModel(RAPBase):
         # released data needlessly noisy.
         max_rounds = math.ceil(len(qm.workload_idxs) / self.samples_per_round)
         if T is None:
-            T = max_rounds
+            T = min(self.default_T, max_rounds)
         elif T > max_rounds:
             warnings.warn(
                 f"T={T} exceeds the {max_rounds} rounds available for "
@@ -123,5 +137,11 @@ class RAPSoftmaxModel(RAPBase):
         )
 
         algo.fit(qm.get_answers(data).to(device))
+        self.run_info = {
+            "rounds": T,
+            "marginals_per_round": self.samples_per_round,
+            "max_steps_per_round": self.max_iters,
+            "max_queries_per_step": self.max_idxs,
+        }
 
 

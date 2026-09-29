@@ -14,6 +14,7 @@ from privacypark.generators.registry import register_provider
 
 class RAPModelProtocol(Protocol):
     seed: int
+    run_info: dict[str, Any]  # how the last fit ran (saved in the run's profile)
 
     def fit(self, data: pd.DataFrame, **kwargs: Any) -> Any: ...
     def generate(self, count: int, **kwargs: Any) -> pd.DataFrame: ...
@@ -83,6 +84,7 @@ class RAPActor(DomainMixin, AbstractActor[RAPModelProtocol]):
             "device": device or torch_device(),
         }
         model.fit(data, **{name: value for name, value in params.items() if value is not None})
+        self.run_metadata.update(getattr(model, "run_info", {}))
 
     def generate(self, model: RAPModelProtocol, count: int, **gen_params: Any) -> pd.DataFrame:
         return model.generate(count, **gen_params)

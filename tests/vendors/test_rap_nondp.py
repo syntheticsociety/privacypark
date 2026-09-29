@@ -86,3 +86,14 @@ def test_fitting_twice_with_the_same_seed_gives_the_same_data() -> None:
         generated.append(model.generate(100))
 
     pd.testing.assert_frame_equal(generated[0], generated[1])
+
+
+def test_fitting_records_the_error_halfway_and_at_the_end() -> None:
+    model = RAPModel()
+
+    model.fit(pd.DataFrame({"a": [0, 1, 1, 0] * 4, "b": [0, 0, 1, 1] * 4, "c": [1, 0] * 8}), T=10, device="cpu")
+
+    info = model.run_info
+    assert (info["rounds"], info["steps"], info["queries_per_step"]) == (1, 10, 1024)
+    assert 0 <= info["max_error_halfway"] <= 1
+    assert 0 <= info["max_error_final"] <= 1

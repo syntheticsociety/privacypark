@@ -20,7 +20,7 @@ def record_algo_calls(monkeypatch):
 
     class Recorder:
         def __init__(self, G, T, eps0, **kwargs):
-            calls.append({"T": T, "eps0": eps0})
+            calls.append({"T": T, "eps0": eps0, **kwargs})
 
         def fit(self, answers):
             pass
@@ -42,11 +42,26 @@ def test_T_beyond_the_available_rounds_is_clipped(monkeypatch) -> None:
     assert calls[0]["eps0"] == pytest.approx(expected_eps0)
 
 
-def test_T_defaults_to_the_available_rounds(monkeypatch, recwarn) -> None:
+def test_default_T_is_capped_quietly_at_the_available_rounds(monkeypatch, recwarn) -> None:
     calls = record_algo_calls(monkeypatch)
     model = RAPSoftmaxModel()
 
     model.fit(DATA, epsilon=1.0, delta=1e-6, domain=DOMAIN, device="cpu")
 
-    assert calls[0]["T"] == MAX_ROUNDS
+    assert calls[0]["T"] == model.run_info["rounds"] == MAX_ROUNDS
     assert not [w for w in recwarn if "exceeds" in str(w.message)]
+
+
+def test_defaults_follow_upstream(monkeypatch) -> None:
+    """25 rounds of 2 marginals each, and at most 10,000 queries in each optimisation step."""
+    calls = record_algo_calls(monkeypatch)
+    model = RAPSoftmaxModel()
+    # Eight columns give C(8, 3) = 56 three-way marginals, enough for 28 rounds of 2
+    data = pd.DataFrame({name: [0, 1] * 8 for name in "abcdefgh"})
+
+    model.fit(data, epsilon=1.0, delta=1e-6, domain=dict.fromkeys(data.columns, 2), device="cpu")
+
+    assert calls[0]["T"] == model.run_info["rounds"] == 25
+    assert calls[0]["max_idxs"] == 10000
+    expected_eps0, _ = get_per_round_budget_zCDP(1.0, 1e-6, 25 * 2, alpha=model.alpha)
+    assert calls[0]["eps0"] == pytest.approx(expected_eps0)
