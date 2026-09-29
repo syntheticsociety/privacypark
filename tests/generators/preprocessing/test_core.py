@@ -420,6 +420,19 @@ class TestDataTransformation:
 
         assert processor.named_transformers_["kbin"].n_bins_.tolist() == [32]
 
+    def test_kbin_decoding_spreads_values_within_bins(self) -> None:
+        """Decoded values are spread across their bins, not set to the bin centres."""
+        rng = np.random.default_rng(0)
+        data = pd.DataFrame({"income": np.round(rng.lognormal(10, 1, 5_000))})
+        config = DomainConfigFactory.create({"income": "continuous"})
+
+        transformed, processor = transform_data(data, config, "passthrough", "kbin", seed=1)
+        recovered = inverse_transform_data(transformed, processor)
+
+        pd.testing.assert_frame_equal(processor.transform(recovered), transformed)
+        assert recovered["income"].nunique() > 1_000
+        pd.testing.assert_frame_equal(inverse_transform_data(transformed, processor), recovered)
+
     def test_ordinal_bounds_span_category_codes(self) -> None:
         data = pd.DataFrame({"cat": ["a", "b", "c"]})
         config = DomainConfigFactory.create({"cat": "nominal"})

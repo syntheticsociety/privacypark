@@ -23,7 +23,10 @@ DPartBound: TypeAlias = dict[str, float | list]
 
 
 class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
-    """A binning encoder (KBinsDiscretizer) that can restore constant and missing values."""
+    """A binning encoder (KBinsDiscretizer) that can restore constant and missing values.
+
+    Decoding draws each value at random between min and max bin edges.
+    """
 
     @staticmethod
     def _fill_nan(X, mask, fill_values):
@@ -65,14 +68,16 @@ class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
         return result
 
     def inverse_transform(self, Xt):
-        values_t = np.asarray(Xt, dtype=float)
-        mask = np.isnan(values_t)
-        if mask.any():
-            Xt = np.where(mask, 0, values_t)
-        with np.errstate(invalid="ignore"):
-            values = super().inverse_transform(Xt)
-        for index, constant in self.constant_values_.items():
-            values[:, index] = constant
+        codes = np.asarray(Xt, dtype=float)
+        mask = np.isnan(codes)
+        codes = np.where(mask, 0, codes).astype(int)
+        rng = np.random.default_rng(self.random_state)
+        values = np.empty(codes.shape, dtype=float)
+        for index, edges in enumerate(self.bin_edges_):
+            if index in self.constant_values_:
+                values[:, index] = self.constant_values_[index]
+            else:
+                values[:, index] = rng.uniform(edges[codes[:, index]], edges[codes[:, index] + 1])
         values[mask] = np.nan
         return values
 
@@ -88,9 +93,15 @@ class _ReversibleOneHotEncoder(OneHotEncoder):
 
 
 def make_preprocessor_from_domain_config(
-    domain_conf: DomainConfig, nominal_encoder: NominalEncoderType, continuous_encoder: ContinuousEncoderType
+    domain_conf: DomainConfig,
+    nominal_encoder: NominalEncoderType,
+    continuous_encoder: ContinuousEncoderType,
+    seed: int | None = None,
 ) -> ColumnTransformer:
-    """Build the ColumnTransformer that prepares a dataset using a given domain configuration."""
+    """Build the ColumnTransformer that prepares a dataset using a given domain configuration.
+
+    ``seed`` makes the decoding of binned columns reproducible.
+    """
     transformers = []
 
     def add_ordinal_transformers(name: str, columns: list[str], categories: dict[str, list[str]] | None = None) -> None:
@@ -131,6 +142,7 @@ def make_preprocessor_from_domain_config(
                         # sklearn's default subsampling draws from the global numpy
                         # RNG, making bin edges nondeterministic on large datasets
                         subsample=None,
+                        random_state=seed,  # used only when decoding, as there is no subsampling
                     ),
                     continuous_cols,
                 )
@@ -164,6 +176,7 @@ def transform_data(
     domain_conf: DomainConfig,
     nominal_encoder: NominalEncoderType,
     continuous_encoder: ContinuousEncoderType,
+    seed: int | None = None,
 ) -> tuple[pd.DataFrame, ColumnTransformer]:
     """Prepare a DataFrame as configured and return it with the fitted converter.
 
@@ -171,7 +184,7 @@ def transform_data(
     """
     domain_conf.validate_dataset(df)
 
-    processor = make_preprocessor_from_domain_config(domain_conf, nominal_encoder, continuous_encoder)
+    processor = make_preprocessor_from_domain_config(domain_conf, nominal_encoder, continuous_encoder, seed)
     preprocessed_df: pd.DataFrame = processor.fit_transform(df)  # type: ignore[assignment]
 
     return preprocessed_df, processor
