@@ -13,6 +13,9 @@ from privacypark.generators.registry import register_provider
 
 
 PROCESSING_FRACTION = 0.1
+NUM_CPUS = 2  # CPU slots reserved per run (default for dpmm)
+_DEFAULT_EPSILON = 1.0
+_DEFAULT_DELTA = 1e-5
 
 
 class DPMMModelProtocol(Protocol):
@@ -51,7 +54,7 @@ def build_domain(
     pixi_env="env-dpmm",
     nominal_encoder="OrdinalEncoder",
     continuous_encoder="minmax",
-    num_cpus=1.0,
+    num_cpus=NUM_CPUS,
     needs_bounds=True,
 )
 class DPMMActor(BoundsMixin, AbstractActor[DPMMModelProtocol]):
@@ -89,9 +92,11 @@ class DPMMActor(BoundsMixin, AbstractActor[DPMMModelProtocol]):
         self,
         data: pd.DataFrame,
         *,
-        epsilon: float = 1.0,
-        delta: float = 1e-5,
-        n_jobs: int = 2,
+        epsilon: float = _DEFAULT_EPSILON,
+        delta: float = _DEFAULT_DELTA,
+        n_jobs: int = NUM_CPUS,
+        max_model_size: float | None = None,
+        compress: bool = True,
     ) -> DPMMModelProtocol:
         """Build dpmm with a fixed 90/10 model and preprocessing budget split."""
         validate_privacy_budget(epsilon, delta)
@@ -104,7 +109,13 @@ class DPMMActor(BoundsMixin, AbstractActor[DPMMModelProtocol]):
             delta,
         )
         return super().build_model(
-            data, epsilon=epsilon - proc_epsilon, proc_epsilon=proc_epsilon, delta=delta, n_jobs=n_jobs
+            data,
+            epsilon=epsilon - proc_epsilon,
+            proc_epsilon=proc_epsilon,
+            delta=delta,
+            n_jobs=n_jobs,
+            max_model_size=max_model_size,
+            compress=compress,
         )
 
     def fit(self, model: DPMMModelProtocol, data: pd.DataFrame) -> None:

@@ -38,6 +38,23 @@ def test_budget_and_privtree_policy_are_fixed(model: str) -> None:
     assert pipeline.proc.binner_settings["n_bins"] == "auto"
 
 
+@pytest.mark.parametrize("model", ["aim", "mst", "privbayes"])
+def test_max_model_size_and_compress_reach_the_mechanism(model: str) -> None:
+    params = {"epsilon": 1.0, "max_model_size": 40, "compress": False}
+    mechanism = model_instance(dpmm_actor(model, params)).gen.generator
+
+    assert mechanism.max_model_size == 40
+    assert not mechanism.compress
+
+
+@pytest.mark.parametrize("model", ["aim", "mst", "privbayes"])
+def test_the_defaults_keep_dpmm_uncapped_and_compressed(model: str) -> None:
+    mechanism = model_instance(dpmm_actor(model)).gen.generator
+
+    assert mechanism.max_model_size is None
+    assert mechanism.compress
+
+
 def test_category_codes_survive_the_round_trip() -> None:
     data = mixed_frame()
     generated = dpmm_actor(data=data).fit_and_generate(data, count=32, _random_seed=SEED)

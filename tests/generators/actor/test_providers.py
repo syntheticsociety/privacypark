@@ -289,7 +289,14 @@ BUILD_DEFAULTS = {
     "begreat": {"llm": "distilgpt2", "save_strategy": "no"},
     "realtabformer": {"epochs": 100, "save_total_limit": 1, "model_type": "mock_model", "save_strategy": "no"},
     "mostlyai": {"max_training_time": 360.0},
-    "dpmm": {"epsilon": 0.9, "proc_epsilon": 0.1, "delta": 1e-5, "n_jobs": 2},
+    "dpmm": {
+        "epsilon": 0.9,
+        "proc_epsilon": 0.1,
+        "delta": 1e-5,
+        "n_jobs": 2,
+        "max_model_size": None,
+        "compress": True,
+    },
 }
 MODEL_PARAMS = {"privatepgm": {"epsilon": 1.0, "delta": 1e-9}, "dpmm": {"epsilon": 1.0}}
 
