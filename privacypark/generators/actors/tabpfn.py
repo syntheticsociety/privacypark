@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import contextlib
+import math
+
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any, Protocol, cast
 
@@ -11,6 +14,7 @@ import pandas as pd
 
 from filelock import FileLock
 
+from privacypark.core.exceptions import PrivacyParkError
 from privacypark.generators.actors.base import AbstractActor
 from privacypark.generators.columns import identify_column_types
 from privacypark.generators.devices import torch_device
@@ -45,6 +49,62 @@ def _pin_model_version() -> None:
     from tabpfn.settings import settings
 
     settings.tabpfn.model_version = ModelVersion(DEFAULT_TABPFN_MODEL_VERSION)
+
+
+@contextlib.contextmanager
+def _bounded_tabpfn_sampling(metadata: dict[str, Any]) -> Iterator[None]:
+    """PATCH: Correct invalid samples from TabPFN without drawing new random numbers."""
+    import torch
+
+    from tabpfn.architectures.shared.bar_distribution import FullSupportBarDistribution
+
+    original_sample = FullSupportBarDistribution.sample
+    metadata["repaired_samples"] = 0
+
+    def sample(distribution: Any, logits: Any, t: float = 1.0) -> Any:
+        if not math.isfinite(t) or t <= 0:
+            raise PrivacyParkError(f"Invalid TabPFN temperature t={t}. Set t to a finite number greater than zero.")
+        scaled_logits = logits / t
+        if (
+            torch.isnan(scaled_logits).any()
+            or torch.isposinf(scaled_logits).any()
+            or not torch.isfinite(scaled_logits).any(dim=-1).all()
+        ):
+            raise PrivacyParkError(
+                "TabPFN returned invalid prediction scores. After dividing by temperature t, "
+                "each row must have at least one finite value and no NaN or positive infinity."
+            )
+        borders = distribution.borders
+        widths = borders[1:] - borders[:-1]
+        if not torch.isfinite(borders).all() or not torch.isfinite(widths).all() or not (widths >= 0).all():
+            raise PrivacyParkError(
+                "TabPFN returned invalid sampling ranges. Check that the boundaries are sorted from smallest "
+                "to largest and that the boundaries and widths contain no NaN or infinity."
+            )
+
+        samples = original_sample(distribution, logits, t=t)
+        low, high = borders[0].item(), borders[-1].item()
+        invalid = ~torch.isfinite(samples) | (samples < low) | (samples > high)
+        repaired = int(invalid.sum().item())
+        if not repaired:
+            return samples
+
+        nan = torch.isnan(samples)
+        # Drawing zero causes 0 / 0 if the first range has zero probability.
+        if nan.any() and (scaled_logits[nan.to(scaled_logits.device)].softmax(-1)[..., 0] != 0).any():
+            raise PrivacyParkError(
+                "TabPFN returned NaN even though the first range has a positive probability. "
+                "Check the model's prediction scores."
+            )
+        samples = torch.nan_to_num(samples, nan=low, neginf=low, posinf=high).clamp(low, high)
+        metadata["repaired_samples"] += repaired
+        return samples
+
+    FullSupportBarDistribution.sample = sample
+    try:
+        yield
+    finally:
+        FullSupportBarDistribution.sample = original_sample
 
 
 @register_provider(
@@ -120,6 +180,8 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
             self._log_info("Subsampling data from %i to %i rows, TabPFN's limit", data.shape[0], max_rows)
             data = data.sample(n=max_rows, replace=False, random_state=self.seed)
 
+        self.run_metadata["training_rows"] = len(data)
+        self.run_metadata["row_limit"] = max_rows
         self._log_info("Training with %i samples of %i features", data.shape[0], data.shape[1])
 
         missing = int(data.isna().to_numpy().sum())
@@ -160,17 +222,16 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
         self, model: TabPFNModelProtocol, count: int, *, t: float = 1.0, n_permutations: int = 3
     ) -> pd.DataFrame:
         self._log_info(f"Generating {count} samples with n_permutations={n_permutations} and temperature t={t}")
-        synthetic_arr = model.generate_synthetic_data(n_samples=count, t=t, n_permutations=n_permutations).cpu().numpy()
+        with _bounded_tabpfn_sampling(self.run_metadata):
+            samples = model.generate_synthetic_data(n_samples=count, t=t, n_permutations=n_permutations)
+        synthetic_arr = samples.cpu().numpy()
 
-        if np.isnan(synthetic_arr).any() or np.isinf(synthetic_arr).any():
-            _count_nan = np.isnan(synthetic_arr).sum()
-            _count_inf = np.isinf(synthetic_arr).sum()
-            self._log_warning(f"Generated data contained {_count_nan} NaN and {_count_inf} Inf values.")
-            synthetic_arr = np.nan_to_num(
-                synthetic_arr,
-                nan=0.0,
-                posinf=np.finfo(np.float32).max / 10,
-                neginf=np.finfo(np.float32).min / 10,
+        count_nan = int(np.isnan(synthetic_arr).sum())
+        count_inf = int(np.isinf(synthetic_arr).sum())
+        if count_nan or count_inf:
+            raise PrivacyParkError(
+                f"TabPFN output still contains {count_nan} NaN and {count_inf} infinite values after correcting samples. "
+                "Check the model predictions."
             )
 
         synthetic = pd.DataFrame(synthetic_arr, columns=self._columns)
