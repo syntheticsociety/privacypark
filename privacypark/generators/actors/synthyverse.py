@@ -8,7 +8,7 @@ from typing import Any
 import pandas as pd
 
 from privacypark.generators.actors.base import AbstractActor, ModelProtocol
-from privacypark.generators.columns import identify_discrete_columns
+from privacypark.generators.columns import identify_column_types
 from privacypark.generators.registry import register_provider
 
 
@@ -68,6 +68,7 @@ class SynthyverseActor(AbstractActor[ModelProtocol]):
     """Run a Synthyverse generator."""
 
     _renames: dict[Any, str]
+    _constant_row: pd.DataFrame | None = None
 
     @staticmethod
     def _load_models() -> Mapping[str, type[Any]]:
@@ -116,7 +117,23 @@ class SynthyverseActor(AbstractActor[ModelProtocol]):
         if self._model_name in UNCONDITIONAL_MODELS:
             model_params.setdefault("target_column", None)
         if target := model_params.get("target_column"):
-            model_params["target_column"] = self._resolve_column(data, target)
+            target = self._resolve_column(data, target)
+            varies = data.nunique(dropna=False) > 1  # noqa: PD101 (synthyverse counts missing values too)
+            # When all columns constant, fit() repeats the row and the target is never used
+            if not varies[target] and varies.any():
+                raise ValueError(
+                    f"synthyverse {self._model_name} requires a varying target_column; {target!r} is constant."
+                )
+            model_params["target_column"] = target
+        elif self._model_name == "xgbddpm":
+            # XGBDDPM still reads a target column when it learns all columns together.
+            # Give it a column that will survive removal of constant columns.
+            varying_columns = data.columns[data.nunique(dropna=False) > 1]  # noqa: PD101 - use the same check as synthyverse
+            model_params["target_column"] = next(iter(varying_columns), None)
+            model_params["model_per_label"] = False
+        if self._model_name == "synthpop" and len(data) < 25 and "honest_trees" not in model_params:
+            model_params["honest_trees"] = False
+            self._log_info("Setting synthpop honest_trees=False: the sample has %d rows, fewer than 25.", len(data))
         self._set_seed(model_params, "random_state")
         model_cls = self._get_model_cls(self._model_name)
         return model_cls(self._model_name, **model_params)
@@ -129,21 +146,33 @@ class SynthyverseActor(AbstractActor[ModelProtocol]):
         discrete_features: list[str] | None = None,
     ) -> None:
         """Fit with the configured or inferred discrete columns."""
-        discrete = (
-            identify_discrete_columns(data)
-            if discrete_features is None
-            else [self._resolve_column(data, column) for column in discrete_features]
-        )
-        if self._model_name == "tabsyn":
-            varying_columns = set(data.columns[data.nunique(dropna=False) > 1])  # noqa: PD101
+        self._constant_row = None
+        if data.empty:
+            raise ValueError("synthyverse requires a non-empty sample.")
+        varying_columns = set(data.columns[data.nunique(dropna=False) > 1])  # noqa: PD101 - use the same check as synthyverse
+        if not varying_columns:
+            self._constant_row = data.iloc[:1].copy()
+            return
+
+        continuous, discrete = identify_column_types(data)
+        if discrete_features is not None:
+            discrete = [self._resolve_column(data, column) for column in discrete_features]
             continuous = [column for column in data.columns if column not in discrete]
-            if not varying_columns.intersection(discrete):
-                raise ValueError("synthyverse:tabsyn requires at least one varying categorical column.")
-            if not varying_columns.intersection(continuous):
-                raise ValueError("synthyverse:tabsyn requires at least one varying continuous column.")
+        label = "synthyverse:tabsyn" if self._model_name == "tabsyn" else f"synthyverse {self._model_name}"
+        categorical_columns = varying_columns.intersection(discrete)
+        if self._model_name in {"cdtd", "tabdiff", "tabsyn", "smote"} and not categorical_columns:
+            raise ValueError(f"{label} requires at least one varying categorical column.")
+        if self._model_name in {"cdtd", "tabcascade", "tabsyn"} and not varying_columns.intersection(continuous):
+            raise ValueError(f"{label} requires at least one varying continuous column.")
+        if self._model_name == "tabsyn":
             _check_tabsyn_validation(model.generator, data, discrete)
         model.fit(data, discrete_features=discrete)
 
     def generate(self, model: ModelProtocol, count: int) -> pd.DataFrame:
         """Generate rows and restore renamed columns."""
-        return model.sample(count).rename(columns={safe: original for original, safe in self._renames.items()})
+        generated = (
+            self._constant_row.iloc[[0] * count].reset_index(drop=True)
+            if self._constant_row is not None
+            else model.sample(count)
+        )
+        return generated.rename(columns={new: old for old, new in self._renames.items()})
