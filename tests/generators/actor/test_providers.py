@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from privacypark.core.exceptions import ModelNotFoundError, PrivacyParkError, UnknownParameterError
+from privacypark.core.exceptions import PrivacyParkError, UnknownParameterError
 from privacypark.generators.actors.base import AbstractActor
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.utils import random as pp_random
@@ -45,7 +45,6 @@ def actor_class(provider: str) -> type:
 @pytest.mark.parametrize(
     "actor_config",
     [
-        ("synthcity", "aim", {"epsilon": 2.0, "delta": 3e-6}, {}),
         ("synthcity", "dpgan", {"epsilon": 2.0, "delta": 3e-6}, {}),
         ("synthcity", "pategan", {"epsilon": 2.0, "delta": 3e-6}, {}),
         ("synthcity", "privbayes", {"epsilon": 2.0}, {}),

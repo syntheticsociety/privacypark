@@ -16,7 +16,6 @@ pytestmark = skip_unless_active("synthcity")
 @pytest.mark.parametrize(
     ("model_name", "model_params", "target", "expected"),
     [
-        ("aim", {"epsilon": 2.0, "delta": 3e-6}, None, {"epsilon": 2.0, "delta": 3e-6}),
         ("dpgan", {"epsilon": 2.0, "delta": 3e-6, "n_iter": 1}, None, {"dp_epsilon": 2.0, "dp_delta": 3e-6}),
         ("pategan", {"epsilon": 2.0, "delta": 3e-6, "n_iter": 1}, "model", {"epsilon": 2.0}),
         ("privbayes", {"epsilon": 2.0}, None, {"epsilon": 2.0}),

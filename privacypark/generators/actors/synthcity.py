@@ -79,6 +79,11 @@ class SynthCityActor(AbstractActor[SynthCityModelProtocol]):
         )
 
     def build_model(self, data: pd.DataFrame, **plugin_params: Any) -> SynthCityModelProtocol:
+        if self._model_name == "aim":
+            raise ValueError(
+                "synthcity:aim is disabled: synthcity re-runs AIM on the private data for every "
+                "sampling attempt. Use privatepgm:aim or dpmm:aim instead."
+            )
         self._warn_unconfigured_budget(plugin_params)
         if self._model_name == "pategan":
             if plugin_params.get("delta") is not None:
