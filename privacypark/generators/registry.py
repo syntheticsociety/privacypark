@@ -17,6 +17,8 @@ if TYPE_CHECKING:
     from privacypark.datatypes import ContinuousEncoderType, Generator, NominalEncoderType
     from privacypark.generators.actors.base import AbstractActor
 
+T = TypeVar("T")
+
 
 @dataclass(frozen=True)
 class ProviderConfig:
@@ -29,7 +31,7 @@ class ProviderConfig:
     cpu_env_vars: dict[str, str] = field(default_factory=dict)
     deterministic_env_vars: dict[str, str] = field(default_factory=dict)  # applied only from settings.deterministic
     nominal_encoder: NominalEncoderType = "OrdinalEncoder"
-    continuous_encoder: ContinuousEncoderType = "minmax"
+    continuous_encoder: ContinuousEncoderType | Callable[[str], ContinuousEncoderType] = "minmax"
     num_cpus: float | Callable[[str], float] = 1.0
     num_gpus: float | Callable[[str], float] = 0.0
     needs_bounds: bool = False
@@ -71,7 +73,7 @@ class GeneratorRegistry:
         return cls._providers[provider]
 
     @staticmethod
-    def _resolve_amount(value: float | Callable[[str], float], model: str) -> float:
+    def _resolve_for_model(value: T | Callable[[str], T], model: str) -> T:
         return value(model) if callable(value) else value
 
     @classmethod
@@ -79,8 +81,9 @@ class GeneratorRegistry:
         config = cls.provider_config(provider)
         return replace(
             config,
-            num_cpus=cls._resolve_amount(config.num_cpus, model),
-            num_gpus=cls._resolve_amount(config.num_gpus, model),
+            continuous_encoder=cls._resolve_for_model(config.continuous_encoder, model),
+            num_cpus=cls._resolve_for_model(config.num_cpus, model),
+            num_gpus=cls._resolve_for_model(config.num_gpus, model),
         )
 
     @classmethod

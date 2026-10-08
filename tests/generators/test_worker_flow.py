@@ -12,9 +12,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from privacypark.datatypes import DomainConfig
 from privacypark.datatypes.workflow import Generator
 from privacypark.generators import worker_runner
-from privacypark.generators.flow import SingleRunGenerator
+from privacypark.generators.flow import SingleRunGenerator, domain_summary_path
+from privacypark.generators.preprocessing import domain_summary
 from privacypark.generators.profiling import RunProfile, WorkerTimings
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.generators.worker import WORKER_LOG_PREFIX, MarkedRecordFormatter, _cap_torch_gpu_memory
@@ -22,6 +24,8 @@ from privacypark.generators.worker_runner import GeneratorProcessError, WorkerRu
 from privacypark.ui.runtime import INACTIVE_MONITOR, InactiveMonitor, RuntimeMonitor
 from privacypark.utils.resources import ResourcePool
 from privacypark.utils.stream_pipe import OutputReader
+
+from tests.generators.preprocessing.factories import encode, write_domain_summary
 
 
 def _runner(
@@ -108,6 +112,7 @@ async def test_generator_process_succeeds(tmp_path: Path, monkeypatch) -> None:
         module_name="module.generation",
         sample_df_path=tmp_path / "sample.csv",
         domain_path=tmp_path / "sample.csv.json",
+        summary_path=tmp_path / "sample.domain.json",
         generator_config=Generator(model="builtin:head", name="head"),
         rep=0,
         synth_count=1,
@@ -131,10 +136,12 @@ async def test_passthrough_clamping_reaches_the_csv_and_profile(tmp_path: Path, 
     domain_path = tmp_path / "sample.csv.json"
     sample_path.write_text("value,label\n10,a\n20,b\n30,c\n")
     domain_path.write_text('{"features": {"value": "continuous", "label": "nominal"}}')
+    summary_path = write_domain_summary(sample_path, domain_path)
     runner = SingleRunGenerator(
         module_name="module.generation",
         sample_df_path=sample_path,
         domain_path=domain_path,
+        summary_path=summary_path,
         generator_config=Generator(model=model, name="test"),
         rep=0,
         synth_count=3,
@@ -169,7 +176,97 @@ async def test_passthrough_clamping_reaches_the_csv_and_profile(tmp_path: Path, 
     profile = json.loads(runner.profile_path.read_text())
     assert profile["status"] == "succeeded"
     assert profile["phases"] == {"fit": 1.5}
-    assert profile["metadata"] == {"epoch": 7, "passthrough_clamped_share": {"value": 2 / 3}}
+    assert profile["metadata"] == {
+        "epoch": 7,
+        "constant_columns": [],
+        "passthrough_clamped_share": {"value": 2 / 3},
+        "passthrough_unknown_label_share": {"label": 0.0},
+    }
+
+
+def _sample_runner(
+    tmp_path: Path, dataset: pd.DataFrame, sample: pd.DataFrame, model: str, synth_count: int
+) -> SingleRunGenerator:
+    """Build a sample run with the full dataset's summary."""
+    sample_path = tmp_path / "sample.csv"
+    domain_path = tmp_path / "sample.csv.json"
+    features = {"constant": "continuous", "x": "continuous", "label": "nominal"}
+    domain_path.write_text(json.dumps({"features": {column: features[column] for column in dataset}}))
+    sample.to_csv(sample_path, index=False)
+    summary_path = domain_summary_path(tmp_path, "sample")
+    summary = domain_summary(dataset, DomainConfig.from_json_string(domain_path.read_text()))
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    return SingleRunGenerator(
+        module_name="module.generation",
+        sample_df_path=sample_path,
+        domain_path=domain_path,
+        summary_path=summary_path,
+        generator_config=Generator(model=model, name="test"),
+        rep=0,
+        synth_count=synth_count,
+        output_path=tmp_path / "out",
+        resource_pool=ResourcePool(num_gpus=0, num_cpus=1),
+    )
+
+
+@pytest.mark.asyncio
+async def test_constants_are_restored_after_generation(tmp_path: Path, mocker) -> None:
+    full = pd.DataFrame({"constant": [7, 7, 7], "x": [0.0, 1.0, 2.0], "label": ["a", "b", "a"]})
+    # "label" varies in the full dataset, so the generator must still model it.
+    runner = _sample_runner(tmp_path, full, full.iloc[[0, 2]], "privatepgm:aim", synth_count=2)
+    worker = mocker.patch.object(runner, "run_generator_process", side_effect=lambda data, **_: data)
+
+    await runner.run()
+
+    assert list(worker.call_args.args[0].columns) == ["kbin__x", "nominal_as_ordinal_auto__label"]
+    assert worker.call_args.kwargs["domain"] == {"kbin__x": 32, "nominal_as_ordinal_auto__label": 2}
+    output = pd.read_csv(runner.output_path / "sample.synthetic.csv")
+    assert output.columns.tolist() == ["constant", "x", "label"]
+    assert output["constant"].tolist() == [7, 7]
+    assert output["label"].tolist() == ["a", "a"]
+
+
+@pytest.mark.asyncio
+async def test_constants_avoid_single_column_input(tmp_path: Path, mocker) -> None:
+    full = pd.DataFrame({"constant": [7, 7, 7], "x": [0.0, 1.0, 2.0]})
+    runner = _sample_runner(tmp_path, full, full, "privatepgm:aim", synth_count=3)
+    worker = mocker.patch.object(runner, "run_generator_process", side_effect=lambda data, **_: data)
+
+    await runner.run()
+
+    assert list(worker.call_args.args[0].columns) == ["kbin__constant", "kbin__x"]
+    assert pd.read_csv(runner.output_path / "sample.synthetic.csv")["constant"].tolist() == [7, 7, 7]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "labels", [["1", "2", "X"], ["001", "002", "003"], ["true", "false", "true"], ["é", "001", "漢"]]
+)
+async def test_summary_preserves_text_labels(tmp_path: Path, mocker, labels: list[str]) -> None:
+    full = pd.DataFrame({"x": [0.0, 1.0, 2.0], "label": labels})
+    runner = _sample_runner(tmp_path, full, full.iloc[:2], "privatepgm:aim", synth_count=2)
+    mocker.patch.object(runner, "run_generator_process", side_effect=lambda data, **_: data)
+
+    await runner.run()
+
+    assert (
+        pd.read_csv(runner.output_path / "sample.synthetic.csv", dtype={"label": str})["label"].tolist() == labels[:2]
+    )
+
+
+@pytest.mark.asyncio
+async def test_all_constant_data_skips_generator(tmp_path: Path, mocker) -> None:
+    full = pd.DataFrame({"constant": [7, 7], "label": ["a", "a"]})
+    runner = _sample_runner(tmp_path, full, full, "builtin:resample", synth_count=3)
+    worker = mocker.patch.object(runner, "run_generator_process")
+
+    await runner.run()
+
+    worker.assert_not_called()
+    pd.testing.assert_frame_equal(
+        pd.read_csv(runner.output_path / "sample.synthetic.csv"),
+        pd.DataFrame({"constant": [7, 7, 7], "label": ["a", "a", "a"]}),
+    )
 
 
 @pytest.mark.asyncio
@@ -381,9 +478,9 @@ class TestMarginalsSurviveTheRoundTrip:
     @staticmethod
     def _round_trip(df: pd.DataFrame, domain, nominal: str, continuous: str) -> pd.DataFrame:
         from privacypark.generators.builtin.models import IndHistModel
-        from privacypark.generators.preprocessing import inverse_transform_data, transform_data
+        from privacypark.generators.preprocessing import inverse_transform_data
 
-        encoded, processor = transform_data(df, domain, nominal, continuous)
+        encoded, processor = encode(df, domain, nominal, continuous)
         model = IndHistModel()
         model.fit(encoded)
         np.random.seed(20240607)  # noqa: NPY002 - pandas' Series.sample reads the global generator

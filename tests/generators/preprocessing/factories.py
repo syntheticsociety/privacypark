@@ -1,7 +1,28 @@
+from __future__ import annotations
+
+import json
+
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
 from privacypark.datatypes import DomainConfig
+from privacypark.generators.flow import domain_summary_path
+from privacypark.generators.preprocessing import domain_rows, domain_summary, transform_data
+
+
+def encode(df: pd.DataFrame, domain_conf: DomainConfig, *args, **kwargs):
+    """Fit on the dataset's domain rows and encode the dataset."""
+    return transform_data(df, domain_conf, *args, fit_on=domain_rows(domain_summary(df, domain_conf)), **kwargs)
+
+
+def write_domain_summary(sample_path: Path, domain_path: Path) -> Path:
+    """Write a JSON summary for a sample used as the full dataset and return its path."""
+    domain = DomainConfig.from_json_string(domain_path.read_text())
+    path = domain_summary_path(sample_path.parent, sample_path.stem.removesuffix(".sample"))
+    path.write_text(json.dumps(domain_summary(pd.read_csv(sample_path), domain)), encoding="utf-8")
+    return path
 
 
 # ---- Factory Classes ----
@@ -61,7 +82,7 @@ class DataFrameFactory:
         return pd.DataFrame(
             {
                 "minmax__numeric": [0.1, 0.2, 0.3],
-                "nominal_onehot__cat1": [0, 1, 0],
+                "nominal_as_ordinal_auto__cat1": [0, 1, 0],
                 "ordinal_manual__cat2": [1, 2, 3],
                 "no_prefix_float": [0.5, 0.6, 0.7],
                 "no_prefix_int": [1, 2, 3],

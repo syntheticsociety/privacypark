@@ -97,9 +97,8 @@ class DPartActor(BoundsMixin, AbstractActor[DPartModelProtocol]):
         listed = ", ".join(repr(column) for column in constant)
         msg = (
             f"DPsynthpop fits a classifier per column and cannot use column(s) {listed}, which hold "
-            "a single value. Drop them from the domain configuration (a constant column carries "
-            "nothing for a generator to model), or use 'dpart:privbayes' or 'dpart:independent', "
-            "which handle them."
+            "a single value in this sample. Draw a larger sample, or use 'dpart:privbayes' or "
+            "'dpart:independent', which handle them."
         )
         raise ValueError(msg)
 

@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from privacypark.core.exceptions import CheckpointConfigMismatchError, UnrecordedCheckpointsError
+from privacypark.core.exceptions import CheckpointConfigMismatchError, PrivacyParkError, UnrecordedCheckpointsError
 from privacypark.datatypes import WorkflowConfig
 from privacypark.datatypes.converters import converter
 from privacypark.generators.registry import GeneratorRegistry
@@ -20,6 +20,7 @@ from privacypark.generators.registry import GeneratorRegistry
 log = logging.getLogger(__name__)
 
 MANIFEST_NAME = "workflow.manifest.json"
+_PREPROCESSING_VERSION = 1  # Bump when making breaking changes on preprocessing
 _IGNORED_SETTINGS = frozenset({"num_cpus", "num_gpus", "log_dir", "modules", "timeout", "attempts"})
 _IGNORED_GENERATOR_FIELDS = frozenset({"num_gpus", "timeout"})
 _IGNORED_MODULE_FIELDS = frozenset({"reps"})
@@ -42,6 +43,7 @@ def _dataset_size(path: Path) -> int | None:
 def fingerprint(cfg: WorkflowConfig) -> dict[str, Any]:
     """Return a small representation of the configuration and inputs that affect checkpoints."""
     config = converter.unstructure(cfg)
+    config["preprocessing_version"] = _PREPROCESSING_VERSION
     config["settings"] = {key: value for key, value in config["settings"].items() if key not in _IGNORED_SETTINGS}
     for name, generator in config["generators"].items():
         for ignored in _IGNORED_GENERATOR_FIELDS:
@@ -109,6 +111,7 @@ def check_workflow_manifest(
     Otherwise, an optional callback can confirm each override before it is written.
 
     Raises:
+        PrivacyParkError: the preprocessing version is missing or different.
         CheckpointConfigMismatchError: the recorded configuration differs from this one.
         UnrecordedCheckpointsError: results already exist but no manifest says what produced them.
     """
@@ -118,6 +121,13 @@ def check_workflow_manifest(
     for manifest_path in manifest_paths(cfg):
         recorded = _recorded(manifest_path)
         if recorded is not None:
+            recorded_version = recorded.get("preprocessing_version", "unrecorded")
+            if recorded_version != _PREPROCESSING_VERSION:
+                raise PrivacyParkError(
+                    f"{manifest_path} records preprocessing version {recorded_version!r}; "
+                    f"expected {_PREPROCESSING_VERSION}. These checkpoints cannot be reused, even with --force. "
+                    f"Choose a new output directory, or delete {manifest_path.parent} and rerun."
+                )
             # We warn if the environment changes, instead of invalidating the checkpoints
             was = recorded.pop("environment", None)
             if differences := _differences(recorded, current):

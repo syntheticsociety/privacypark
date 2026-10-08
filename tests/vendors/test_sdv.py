@@ -42,7 +42,6 @@ def test_a_bool_column_reaches_the_metadata_as_a_number():
         ("kbin__income", "numerical"),
         ("passthrough_extra__score", "numerical"),
         ("passthrough__race", "categorical"),
-        ("nominal_onehot__race_a", "categorical"),
         ("ordinal_manual__education", "categorical"),
         ("nominal_as_ordinal_auto__state", "categorical"),
     ],

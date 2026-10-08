@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import pytest
 
 
@@ -55,20 +57,17 @@ def test_dpart_receives_each_columns_actual_bin_bounds():
     }
 
 
-def test_numeric_passthrough_categories_are_sorted_for_dpart():
+def test_dpart_accepts_text_category_bounds() -> None:
     column = "passthrough__category"
-    encoded = pd.DataFrame({column: pd.Series([1, 10, 2, 1], dtype="category")})
-    processor = SimpleNamespace(
-        transformers_=[("passthrough", "passthrough", ["category"])],
-        output_indices_={"passthrough": slice(0, 1)},
-        get_feature_names_out=lambda: np.array([column]),
-    )
-    bounds = get_bounds_from_preprocessor(encoded, processor)
-    actor = make_actor("dpart", "independent", {"epsilon": 1.0})
-    actor.set_bounds(bounds)
+    # DPart's scikit-learn is too old to construct the orchestrator's preprocessor.
+    encoded = pd.DataFrame({column: ["1", "2", "10", "1"]})
+    actor = make_actor("dpart", "independent", {"epsilon": 1.0}, data=encoded)
     model = actor.fit_model(encoded)
 
-    assert model.bounds == {column: {"categories": [1, 2, 10]}}
+    assert model.bounds == {column: {"categories": ["1", "10", "2"]}}
+    sampled = actor.generate(model, 5)
+    assert sampled.shape == (5, 1)
+    assert sampled[column].isin(["1", "2", "10"]).all()
 
 
 def test_constant_column_is_one_category_and_still_samples():

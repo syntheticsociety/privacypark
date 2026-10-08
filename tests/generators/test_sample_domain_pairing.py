@@ -1,5 +1,7 @@
 """Sample/domain pairing is keyed by dataset stem and survives partial-failure reruns."""
 
+from __future__ import annotations
+
 import asyncio
 import json
 import logging
@@ -12,16 +14,20 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from pytest_mock import MockerFixture
+
 from privacypark.core.exceptions import ExceptionGroup, UnknownParameterError
 from privacypark.datatypes.domain import DomainConfig
 from privacypark.datatypes.workflow import Dataset, GenerationModule, Generator, Modules, WorkflowConfig
 from privacypark.generators.columns import restore_dtypes
-from privacypark.generators.flow import GeneratorFlow, MissingDomainError, SingleRunGenerator
-from privacypark.generators.preprocessing import inverse_transform_data, transform_data
+from privacypark.generators.flow import GeneratorFlow, MissingDomainError, SingleRunGenerator, domain_summary_path
+from privacypark.generators.preprocessing import domain_summary, inverse_transform_data
 from privacypark.modules.generation import GenerationModule as GenerationModuleRunner
 from privacypark.modules.generation.validation import SingleColumnDatasetError
 from privacypark.ui.runtime import RuntimeMonitor
 from privacypark.utils.resources import ResourcePool
+
+from tests.generators.preprocessing.factories import encode, write_domain_summary
 
 
 def _make_dataset(tmp_path: Path) -> tuple[Dataset, Path]:
@@ -49,6 +55,64 @@ async def test_create_samples_keys_domain_by_dataset_stem(tmp_path: Path) -> Non
     for stem in ("alpha", "beta"):
         assert (rep / f"{stem}.sample.csv").resolve() == (data_dir / f"{stem}.csv").resolve()
         assert (rep / f"{stem}.sample.csv.json").resolve() == (data_dir / f"{stem}.json").resolve()
+
+
+@pytest.mark.asyncio
+async def test_sample_preparation_saves_full_domain(tmp_path: Path) -> None:
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    (data_dir / "alpha.csv").write_text("x,size\n" + "".join(f"{i},{'sm'[i % 2]}\n" for i in range(10)))
+    (data_dir / "alpha.json").write_text(
+        '{"features": {"x": "continuous", "size": "ordinal"}, "features_categories": {"size": ["s", "m", "l"]}}'
+    )
+    cfg = WorkflowConfig(
+        dataset=Dataset(filename=str(data_dir / "*.csv"), domain=str(data_dir / "*.json")),
+        modules=Modules(generation=GenerationModule(output_path=str(tmp_path / "out"), reps=1, sample_count=3)),
+    )
+
+    await GenerationModuleRunner(cfg, ui=None).create_samples(repetition=0)
+
+    summary = json.loads(domain_summary_path(tmp_path / "out", "alpha").read_text())
+    assert summary == {"x": {"min": 0, "max": 9}, "size": {"categories": ["s", "m", "l"]}}
+    assert list(summary) == ["x", "size"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sample_count", [None, 1])
+async def test_repetitions_share_dataset_domains(
+    tmp_path: Path, mocker: MockerFixture, sample_count: int | None
+) -> None:
+    dataset, data_dir = _make_dataset(tmp_path)
+    (data_dir / "beta.csv").write_text("x,y\n3,4\n")
+    output_dir = tmp_path / "out"
+    cfg = WorkflowConfig(
+        dataset=dataset,
+        modules=Modules(generation=GenerationModule(output_path=str(output_dir), reps=2, sample_count=sample_count)),
+        generators={name: Generator(model=f"builtin:{name}", name=name) for name in ("head", "resample")},
+    )
+    make_summary = mocker.patch("privacypark.modules.generation.domain_summary", wraps=domain_summary)
+
+    await GenerationModuleRunner(cfg, ui=None).run()
+
+    shared_paths = {output_dir / f"{stem}.domain.json" for stem in ("alpha", "beta")}
+    assert set(output_dir.rglob("*.domain.json")) == shared_paths
+    assert make_summary.call_count == 2
+    original_contents = {path: path.read_bytes() for path in shared_paths}
+
+    assert cfg.modules.generation is not None
+    cfg.modules.generation.reps = 3
+    await GenerationModuleRunner(cfg, ui=None).run()
+
+    assert make_summary.call_count == 2
+    assert {path: path.read_bytes() for path in shared_paths} == original_contents
+    assert set(output_dir.rglob("*.domain.json")) == shared_paths
+    assert not list(output_dir.rglob("*.domain.csv"))
+    for rep in range(3):
+        for stem in ("alpha", "beta"):
+            source = pd.read_csv(data_dir / f"{stem}.csv")
+            for generator in cfg.generators:
+                result = pd.read_csv(output_dir / f"rep={rep}" / f"model={generator}" / f"{stem}.sample.synthetic.csv")
+                pd.testing.assert_frame_equal(result, source)
 
 
 @pytest.mark.asyncio
@@ -250,6 +314,7 @@ async def test_resource_configuration_error_marks_queued_process_failed(tmp_path
         module_name="module.generation",
         sample_df_path=sample_path,
         domain_path=domain_path,
+        summary_path=tmp_path / "sample.domain.json",
         generator_config=Generator(model="rap:rap", name="rap"),
         rep=0,
         synth_count=1,
@@ -295,10 +360,12 @@ async def test_run_restores_source_dtypes_in_saved_csv(tmp_path: Path, mocker) -
     domain_path.write_text(
         '{"features":{"count":"continuous","score":"continuous","active":"nominal","label":"nominal"}}'
     )
+    summary_path = write_domain_summary(sample_path, domain_path)
     runner = SingleRunGenerator(
         module_name="module.generation",
         sample_df_path=sample_path,
         domain_path=domain_path,
+        summary_path=summary_path,
         generator_config=Generator(model="builtin:resample", name="resample"),
         rep=0,
         synth_count=1,
@@ -332,17 +399,19 @@ async def test_run_restores_source_dtypes_in_saved_csv(tmp_path: Path, mocker) -
 
 
 @pytest.mark.asyncio
-async def test_a_synth_count_of_zero_writes_an_empty_csv_without_starting_a_generator(tmp_path: Path, mocker) -> None:
+async def test_zero_synth_count_writes_empty_csv_without_generation(tmp_path: Path, mocker) -> None:
     sample_path = tmp_path / "sample.csv"
     domain_path = tmp_path / "sample.csv.json"
     sample_path.write_text("count,score,active,label\n20,1.5,true,alpha\n35,2.5,false,beta\n")
     domain_path.write_text(
         '{"features":{"count":"continuous","score":"continuous","active":"nominal","label":"nominal"}}'
     )
+    summary_path = write_domain_summary(sample_path, domain_path)
     runner = SingleRunGenerator(
         module_name="module.generation",
         sample_df_path=sample_path,
         domain_path=domain_path,
+        summary_path=summary_path,
         generator_config=Generator(model="builtin:resample", name="resample"),
         rep=0,
         synth_count=0,
@@ -372,8 +441,7 @@ def test_restore_dtypes_continues_after_invalid_column(caplog) -> None:
     assert "Could not restore the original data type for column count" in caplog.text
 
 
-def test_restore_dtypes_survives_minmax_round_trip() -> None:
-    """Every original dtype should come back as-is after a minmax encode/decode, with booleans rounded to the nearest value."""
+def test_minmax_decoding_restores_dtypes() -> None:
     source = pd.DataFrame(
         {
             "count": pd.Series([1, 2, 3], dtype="int64"),
@@ -386,8 +454,8 @@ def test_restore_dtypes_survives_minmax_round_trip() -> None:
         '{"features":{"count":"continuous","active":"continuous","score":"continuous","label":"nominal"}}'
     )
 
-    encoded, preprocessor = transform_data(source, domain, "OrdinalEncoder", "minmax")
-    # Generators return arbitrary floats in the encoded [0, 1] space. 0.3 must come back as False, not True!
+    encoded, preprocessor = encode(source, domain, "OrdinalEncoder", "minmax")
+    # Boolean values must be rounded before casting, so 0.3 becomes False.
     encoded["minmax__active"] = [0.3, 0.7, 0.9]
 
     result, failed_columns = restore_dtypes(inverse_transform_data(encoded, preprocessor), source.dtypes)

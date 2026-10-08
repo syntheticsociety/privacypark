@@ -111,7 +111,6 @@ class Prefixes(str, Enum):
 
     MINMAX = "minmax"
     KBIN = "kbin"
-    ONEHOT = "nominal_onehot"
     ORDINAL = "ordinal"
     NOMINAL_AS_ORDINAL = "nominal_as_ordinal"
     PASSTHROUGH = "passthrough"
@@ -124,7 +123,6 @@ ColumnKind = Literal["continuous", "categorical"]
 PREFIX_KINDS: dict[Prefixes, ColumnKind] = {
     Prefixes.MINMAX: "continuous",
     Prefixes.KBIN: "continuous",
-    Prefixes.ONEHOT: "categorical",
     Prefixes.ORDINAL: "categorical",
     Prefixes.NOMINAL_AS_ORDINAL: "categorical",
     Prefixes.PASSTHROUGH: "categorical",

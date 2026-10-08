@@ -79,6 +79,13 @@ def test_synthcity_config() -> None:
     assert config.num_gpus("great") == 1.0
 
 
+@pytest.mark.parametrize(("model", "encoder"), [("privbayes", "kbin"), ("ctgan", "minmax")])
+def test_synthcity_binning_is_specific_to_privbayes(model: str, encoder: str) -> None:
+    config, _ = GeneratorRegistry.resolve_config(Generator(model=f"synthcity:{model}", name="g"))
+
+    assert config.continuous_encoder == encoder
+
+
 def test_privatepgm_config() -> None:
     """PrivatePGM's XLA compile-speedup flags live in cpu_env_vars, so GPU runs do not get them."""
     config = GeneratorRegistry.provider_config("privatepgm")

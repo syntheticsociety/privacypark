@@ -1,3 +1,4 @@
+import json
 import logging
 
 from pathlib import Path
@@ -6,7 +7,8 @@ import pandas as pd
 
 from privacypark.core.exceptions import PrivacyParkError
 from privacypark.datatypes import DomainConfig, WorkflowConfig
-from privacypark.generators.flow import GeneratorFlow
+from privacypark.generators.flow import GeneratorFlow, domain_summary_path
+from privacypark.generators.preprocessing import domain_summary
 from privacypark.modules.base.module import AbstractModule
 from privacypark.modules.generation.validation import (
     check_columns,
@@ -54,21 +56,21 @@ class GenerationModule(AbstractModule):
         output_dir = self.output_path / f"rep={repetition}"
         output_dir.mkdir(parents=True, exist_ok=True)
 
-        # Pair each dataset with its domain and key both files by the dataset stem so the
-        # association is carried in the filenames ("foo.sample.csv" <-> "foo.sample.csv.json").
-        # unlink(missing_ok=True) keeps the step idempotent if a previous run failed partway.
+        # Use the dataset stem to keep each sample paired with its domain.
+        # Remove stale links before retrying a partially completed step.
         for dataset_path, domain_path in zip(self.dataset_paths, self.domain_paths, strict=True):
             sample_path = output_dir / (dataset_path.stem + ".sample.csv")
             sample_path.unlink(missing_ok=True)
             domain = DomainConfig.from_json_string(domain_path.read_text())
+            # Validate the full dataset because its ranges and categories are used to fit the encoders.
+            # round_trip preserves numbers across CSV reads and writes.
+            dataset = pd.read_csv(dataset_path, float_precision="round_trip")
+            validate_sample(dataset, dataset_path, domain)
 
-            # Either symlink the original dataset (if we don't subsample) or create a sample of the dataset
             if self.sample_count is None:
-                sample = pd.read_csv(dataset_path)
-                validate_sample(sample, dataset_path, domain)
+                sample = dataset
                 sample_path.symlink_to(dataset_path.resolve())
             else:
-                dataset = pd.read_csv(dataset_path)
                 if self.sample_count > len(dataset):
                     raise InsufficientRecordsError(dataset_path, len(dataset), self.sample_count)
                 rng = make_rng(derive_seed(repetition, dataset_path.stem))  # Local per-dataset RNG
@@ -77,7 +79,12 @@ class GenerationModule(AbstractModule):
                 sample.to_csv(sample_path, index=False)
             log.info("Created %s", sample_path)
 
-            if repetition == 0:  # Warn once per run
+            if repetition == 0:
+                # All repetitions and generators share the full dataset's ranges and categories
+                summary_path = domain_summary_path(self.output_path, dataset_path.stem)
+                summary_path.write_text(json.dumps(domain_summary(dataset, domain), indent=2), encoding="utf-8")
+                log.info("Created %s", summary_path)
+                # Warn once per run
                 warn_missing_values(sample, dataset_path, self.models)
                 warn_high_cardinality(sample, dataset_path, domain)
 

@@ -1,4 +1,4 @@
-"""This module tests edge cases, error conditions, and integration for privacypark.preprocessing."""
+"""Test preprocessing failures and data types."""
 
 from unittest.mock import Mock
 
@@ -14,15 +14,12 @@ from privacypark.generators.columns import ensure_numpy_dtypes, ensure_parquet_d
 from privacypark.generators.preprocessing import (
     inverse_transform_data,
     make_preprocessor_from_domain_config,
-    transform_data,
 )
 
-from tests.generators.preprocessing.factories import DataFrameFactory, DomainConfigFactory
+from tests.generators.preprocessing.factories import DataFrameFactory, DomainConfigFactory, encode
 
 
 class TestEdgeCases:
-    """Tests for edge cases and error conditions in data preprocessing."""
-
     @pytest.mark.parametrize(
         ("case_type", "should_raise"),
         [
@@ -30,16 +27,14 @@ class TestEdgeCases:
             ("single_row", False),
             ("single_category", False),
             ("all_unique", False),
-            ("mixed_types", True),  # Mixed types should fail
-            ("extreme_values", True),  # Extreme values should fail with sklearn
+            ("mixed_types", True),
+            ("extreme_values", True),
         ],
     )
     def test_edge_cases(self, case_type: str, should_raise: bool) -> None:
-        """Test edge cases in data preprocessing."""
         test_data = DataFrameFactory.edge_case(case_type)
 
         if should_raise:
-            # Configure domain based on the specific edge case
             if case_type == "empty":
                 config = DomainConfigFactory.create({"a": "continuous"})
             elif case_type == "mixed_types":
@@ -50,9 +45,8 @@ class TestEdgeCases:
                 config = DomainConfigFactory.create({"a": "continuous"})
 
             with pytest.raises((ValueError, TypeError)):
-                transform_data(test_data, config, "OneHotEncoder", "minmax")
+                encode(test_data, config, "OrdinalEncoder", "minmax")
         else:
-            # Auto-detect appropriate feature types for non-failing cases
             if case_type in ["single_category", "all_unique", "mixed_types"]:
                 features = dict.fromkeys(test_data.columns, "nominal")
             else:
@@ -62,29 +56,25 @@ class TestEdgeCases:
                 }
 
             config = DomainConfigFactory.create(features)
-            _, _ = transform_data(test_data, config, "OneHotEncoder", "minmax")
+            _, _ = encode(test_data, config, "OrdinalEncoder", "minmax")
 
-    def test_unfitted_processors(self) -> None:
-        """Test error handling when using processors before fitting."""
+    def test_transform_requires_fitting(self) -> None:
         config = DomainConfigFactory.create({"column": "nominal"})
-        processor = make_preprocessor_from_domain_config(config, "OneHotEncoder", "minmax")
+        processor = make_preprocessor_from_domain_config(config, "OrdinalEncoder", "minmax")
 
         test_data = pd.DataFrame({"column": ["a", "b", "c"]})
 
-        # Should raise error when trying to transform without fitting
         with pytest.raises((ValueError, NotFittedError)):
             processor.transform(test_data)
 
-        # Should work after fitting
         processor.fit(test_data)
         transformed = processor.transform(test_data)
         assert isinstance(transformed, pd.DataFrame | np.ndarray)
 
-    def test_mock_error_handling(self, mocker: MockerFixture) -> None:
-        """Test error handling with mocked preprocessor components."""
+    def test_fit_errors_are_raised(self, mocker: MockerFixture) -> None:
         mock_processor = Mock()
-        mock_processor.fit_transform.side_effect = ValueError("Mocked error")
-        mock_processor.transformers = []  # Prevent iteration errors
+        mock_processor.fit.side_effect = ValueError("Mocked error")
+        mock_processor.transformers = []
 
         mocker.patch(
             "privacypark.generators.preprocessing.make_preprocessor_from_domain_config", return_value=mock_processor
@@ -94,7 +84,7 @@ class TestEdgeCases:
         test_data = DataFrameFactory.mixed()
 
         with pytest.raises(ValueError, match="Mocked error"):
-            transform_data(test_data, config, "OneHotEncoder", "minmax")
+            encode(test_data, config, "OrdinalEncoder", "minmax")
 
     def test_ensure_numpy_dtypes_preserves_string_extension_columns(self) -> None:
         """Pandas StringDtype has no numpy_dtype; passthrough labels must survive worker normalization."""
@@ -105,11 +95,10 @@ class TestEdgeCases:
         assert normalized["cat"].dtype == object
         assert normalized["cat"].tolist() == ["alpha", "beta", "alpha"]
 
-    def test_passthrough_string_columns_survive_worker_dtype_normalization(self) -> None:
-        """String labels remain unchanged when preparing worker input."""
+    def test_passthrough_strings_keep_values_in_worker(self) -> None:
         test_data = pd.DataFrame({"cat": ["alpha", "beta", "alpha"], "value": [0.0, 1.0, np.nan]})
         config = DomainConfigFactory.create({"cat": "nominal", "value": "continuous"})
-        transformed, _ = transform_data(test_data, config, "passthrough", "minmax")
+        transformed, _ = encode(test_data, config, "passthrough", "minmax")
 
         normalized = ensure_numpy_dtypes(transformed)
 
@@ -120,42 +109,38 @@ class TestEdgeCases:
         assert normalized["minmax__value"].isna().sum() == 1
 
 
-def create_mock_processor(mocker: Mock, transform_result: pd.DataFrame | None = None) -> Mock:
-    """Create a mock processor for testing purposes."""
+def mock_preprocessor(mocker: Mock, transform_result: pd.DataFrame | None = None) -> Mock:
+    """Replace the preprocessor factory with a mock returning the given data."""
     result = transform_result if transform_result is not None else pd.DataFrame({"transformed": [1, 2, 3, 4]})
     mock = Mock()
-    mock.fit_transform.return_value = mock.transform.return_value = result
+    mock.transform.return_value = result
     mock.transformers = mock.transformers_ = []
     mocker.patch("privacypark.generators.preprocessing.make_preprocessor_from_domain_config", return_value=mock)
     return mock
 
 
-class TestIntegrationWithMocks:
-    """Integration tests using mocked sklearn components."""
-
-    def test_transformation_with_mocks(self, mocker: MockerFixture) -> None:
-        """Test data transformation pipeline with mocked processors."""
+class TestPreprocessorCalls:
+    def test_encoding_fits_preprocessor(self, mocker: MockerFixture) -> None:
         mock_result = pd.DataFrame({"transformed": [1, 2, 3, 4]})
-        mock_processor = create_mock_processor(mocker, mock_result)
+        mock_processor = mock_preprocessor(mocker, mock_result)
 
         config = DomainConfigFactory.mixed()
         test_data = DataFrameFactory.mixed()
 
-        _, processor = transform_data(test_data, config, "OneHotEncoder", "minmax")
+        _, processor = encode(test_data, config, "OrdinalEncoder", "minmax")
 
-        mock_processor.fit_transform.assert_called_once()
+        mock_processor.fit.assert_called_once()
         assert processor is mock_processor
 
-    def test_preprocessor_creation_with_mocks(self, mocker: MockerFixture) -> None:
-        """Test preprocessor factory with mocked sklearn components."""
+    def test_factory_uses_requested_encoders(self, mocker: MockerFixture) -> None:
         mock_minmax = mocker.patch("privacypark.generators.preprocessing.MinMaxScaler")
-        mock_onehot = mocker.patch("privacypark.generators.preprocessing._ReversibleOneHotEncoder")
+        mock_ordinal = mocker.patch("privacypark.generators.preprocessing.OrdinalEncoder")
 
         config = DomainConfigFactory.create({"cont": "continuous", "cat": "nominal"})
-        make_preprocessor_from_domain_config(config, "OneHotEncoder", "minmax")
+        make_preprocessor_from_domain_config(config, "OrdinalEncoder", "minmax")
 
         mock_minmax.assert_called()
-        mock_onehot.assert_called()
+        mock_ordinal.assert_called()
 
 
 class TestGeneratorOutputThatIsNotNumbers:
@@ -163,7 +148,7 @@ class TestGeneratorOutputThatIsNotNumbers:
     def _fitted(nominal_encoder="OrdinalEncoder", continuous_encoder="minmax"):
         data = pd.DataFrame({"value": [1.0, 2.0, 3.0], "label": ["x", "y", "x"]})
         config = DomainConfig.from_dict({"features": {"value": "continuous", "label": "nominal"}})
-        return transform_data(data, config, nominal_encoder, continuous_encoder)
+        return encode(data, config, nominal_encoder, continuous_encoder)
 
     def test_text_in_a_numeric_column_names_the_step_and_the_column(self) -> None:
         encoded, processor = self._fitted()
@@ -191,7 +176,7 @@ class TestGeneratorOutputThatIsNotNumbers:
 
         assert decoded["label"].isna().all()
 
-    def test_labels_in_a_passthrough_column_are_left_alone(self) -> None:
+    def test_passthrough_preserves_labels(self) -> None:
         encoded, processor = self._fitted(nominal_encoder="passthrough", continuous_encoder="passthrough")
 
         decoded = inverse_transform_data(encoded, processor)
@@ -207,11 +192,10 @@ class TestGeneratorOutputThatIsNotNumbers:
                 "features_categories": {"size": ["small", "medium", "large"]},
             }
         )
-        return transform_data(data, config, "OrdinalEncoder", "minmax")
+        return encode(data, config, "OrdinalEncoder", "minmax")
 
     @pytest.mark.parametrize("overshoot", [4.0, 1e18, 1e308, np.inf])
-    def test_an_ordinal_code_far_above_the_range_lands_on_the_last_category(self, overshoot: float) -> None:
-        """Casting 1e308 to int64 overflows to a negative number, which used to decode as missing."""
+    def test_large_ordinal_codes_use_last_category(self, overshoot: float) -> None:
         encoded, processor = self._fitted_ordinal()
         overshooting = encoded.copy()
         overshooting["ordinal_manual__size"] = overshoot
@@ -220,19 +204,19 @@ class TestGeneratorOutputThatIsNotNumbers:
 
         assert decoded["size"].tolist() == ["large", "large", "large"]
 
-    @pytest.mark.parametrize("code", [-1.0, -2.0, -1e308, np.nan])
-    def test_a_negative_or_missing_ordinal_code_decodes_to_a_missing_value(self, code: float) -> None:
+    @pytest.mark.parametrize("code", [-1.0, -1e308, np.nan])
+    def test_negative_or_missing_codes_decode_as_missing(self, code: float) -> None:
         encoded, processor = self._fitted_ordinal()
         negative = encoded.copy()
         negative["ordinal_manual__size"] = code
 
         assert inverse_transform_data(negative, processor)["size"].isna().all()
 
-    def test_a_fully_missing_column_still_scales(self) -> None:
+    def test_fully_missing_columns_stay_missing(self) -> None:
         data = pd.DataFrame({"value": [np.nan, np.nan], "other": [1.0, 2.0]})
         config = DomainConfig.from_dict({"features": {"value": "continuous", "other": "continuous"}})
 
-        encoded, processor = transform_data(data, config, "passthrough", "minmax")
+        encoded, processor = encode(data, config, "passthrough", "minmax")
 
         assert encoded["minmax__value"].isna().all()
         assert inverse_transform_data(encoded, processor)["value"].isna().all()

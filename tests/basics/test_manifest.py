@@ -1,5 +1,7 @@
 """The manifest stops a run from resuming checkpoints written from a different configuration."""
 
+from __future__ import annotations
+
 import json
 import logging
 
@@ -10,7 +12,7 @@ import pytest
 
 from pytest_mock import MockerFixture
 
-from privacypark.core.exceptions import CheckpointConfigMismatchError, UnrecordedCheckpointsError
+from privacypark.core.exceptions import CheckpointConfigMismatchError, PrivacyParkError, UnrecordedCheckpointsError
 from privacypark.core.manifest import MANIFEST_NAME, check_workflow_manifest, fingerprint, manifest_paths
 from privacypark.core.workflow import run_workflow
 from privacypark.datatypes.workflow import structure_workflow_config
@@ -41,6 +43,41 @@ def test_first_run_records_the_configuration(tmp_path: Path) -> None:
     recorded = json.loads(manifest_path.read_text())
     assert recorded["settings"]["seed"] == 7
     assert recorded["generators"]["g"]["model"] == "builtin:resample"
+    assert recorded["preprocessing_version"] == 1
+
+
+@pytest.mark.parametrize("version", [None, 0, 2, 4])
+@pytest.mark.parametrize("force", [False, True])
+def test_incompatible_preprocessing_cannot_be_overridden(
+    tmp_path: Path, mocker: MockerFixture, version: int | None, force: bool
+) -> None:
+    config = make_config(tmp_path)
+    check_workflow_manifest(config)
+    (manifest_path,) = manifest_paths(config)
+    recorded = json.loads(manifest_path.read_text())
+    if version is None:
+        recorded.pop("preprocessing_version", None)
+    else:
+        recorded["preprocessing_version"] = version
+    manifest_path.write_text(json.dumps(recorded))
+    original_contents = {manifest_path: manifest_path.read_bytes()}
+    for relative_path in (
+        "rep=0/.symlinks.chk",
+        "df.domain.csv",
+        "rep=0/df.sample.csv.domain.csv",
+        "rep=0/model=g/df.sample.encoded.parquet",
+    ):
+        path = manifest_path.parent / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("existing output")
+        original_contents[path] = path.read_bytes()
+    confirm = mocker.Mock(return_value=True)
+
+    with pytest.raises(PrivacyParkError, match=r"preprocessing version.*Choose a new.*output directory"):
+        check_workflow_manifest(config, force=force, confirm_override=confirm)
+
+    confirm.assert_not_called()
+    assert {path: path.read_bytes() for path in original_contents} == original_contents
 
 
 def test_rerunning_the_same_configuration_is_allowed(tmp_path: Path) -> None:

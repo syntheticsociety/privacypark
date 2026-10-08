@@ -234,6 +234,14 @@ async def test_a_symlinked_source_is_validated_even_though_it_is_never_drawn(tmp
 
 
 @pytest.mark.asyncio
+async def test_full_dataset_validation_with_sampling(tmp_path: Path) -> None:
+    cfg = _workflow(tmp_path, "x,y\n1,2\n3,inf\n", sample_count=1)
+
+    with pytest.raises(InvalidSampleError, match="infinities"):
+        await GenerationModuleRunner(cfg, ui=None).create_samples(repetition=0)
+
+
+@pytest.mark.asyncio
 async def test_a_drawn_sample_is_validated_and_not_written(tmp_path: Path) -> None:
     cfg = _workflow(tmp_path, "x,y\n1,2\n3,4\n", sample_count=0)
 

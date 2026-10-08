@@ -136,7 +136,7 @@ def test_rap_records_its_settings_in_the_profile(sample_dataframe: pd.DataFrame)
 @pytest.mark.parametrize(
     ("values", "reported"),
     [
-        ([0, -2, 1], r"\[-2\.0\]"),
+        ([0, -1, 1], r"\[-1\.0\]"),
         ([0.0, float("nan")], r"\[nan\]"),
         ([-5.0, float("nan")], r"\[-5\.0, nan\]"),
         (pd.array([0, None, -5], dtype="Int64"), r"\[-5\.0, nan\]"),

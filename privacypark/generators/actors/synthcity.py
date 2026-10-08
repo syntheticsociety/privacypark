@@ -32,7 +32,8 @@ class SynthCityModelProtocol(Protocol):
     pixi_env="env-synthcity",
     cpu_pixi_env="env-synthcity-cpu",
     nominal_encoder="passthrough",
-    continuous_encoder="minmax",
+    # Bin floats because PrivBayes treats each distinct value as a category and otherwise copies exact inputs
+    continuous_encoder=lambda model: "kbin" if model == "privbayes" else "minmax",
     num_gpus=lambda model: 0.1 if model in ("pategan", "ctgan", "privbayes", "rtvae", "ddpm") else 1.0,
 )
 class SynthCityActor(AbstractActor[SynthCityModelProtocol]):

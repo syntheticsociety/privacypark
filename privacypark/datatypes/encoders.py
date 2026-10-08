@@ -3,5 +3,5 @@
 from typing import Literal
 
 
-NominalEncoderType = Literal["passthrough", "OneHotEncoder", "OrdinalEncoder"]
+NominalEncoderType = Literal["passthrough", "OrdinalEncoder"]
 ContinuousEncoderType = Literal["minmax", "kbin", "passthrough"]

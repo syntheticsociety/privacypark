@@ -57,8 +57,8 @@ class RAPActor(DomainMixin, AbstractActor[RAPModelProtocol]):
         if offending:
             listed = "; ".join(f"{column!r} contains {values}" for column, values in offending.items())
             raise ValueError(
-                f"RAP cannot encode these values: {listed}. privacypark encodes missing values as -2 and absent values as -1. "
-                "Impute or drop missing values and declare every category, before fitting."
+                f"RAP cannot encode these values: {listed}. privacypark encodes missing and undeclared values "
+                "as -1. Impute or drop missing values and declare every category before fitting."
             )
         return data
 
