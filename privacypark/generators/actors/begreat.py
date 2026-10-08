@@ -2,26 +2,49 @@
 
 from __future__ import annotations
 
+import re
+
 from collections.abc import Mapping
 from typing import Any, Protocol
+from urllib.parse import quote, unquote
 
 import pandas as pd
 
-from privacypark.generators.actors.base import AbstractActor
+from privacypark.generators.actors.base import AbstractActor, BoundsMixin
 from privacypark.generators.registry import register_provider
 
 
-#: Token budget per column for the text serialisation ("<column> is <value>, ").
-TOKENS_PER_COLUMN = 30
-
-#: be-great default for ``max_length``; also the floor for the computed budget.
-MIN_MAX_LENGTH = 100
-
-#: ``sample()`` silently returns short (see :meth:`BeGreatActor.generate`), so ask again.
+# sample() can return too few rows without raising an error
 MAX_SAMPLE_ATTEMPTS = 4
 
-#: be-great default for ``sample(k=...)``, the generation batch size.
+# Keep full batches even when only a few rows are needed
 DEFAULT_SAMPLE_BATCH = 100
+
+
+def _escape(value: Any) -> Any:
+    """Escape texts that be-great's parser would split or strip.
+
+    Escape commas, " is", newlines and outer whitespace."""
+    if not isinstance(value, str):
+        return value
+    # be-great's parser replaces the literal text "None" with a missing value
+    # but it might be used a specific label in some datasets.
+    if value == "None":
+        return "%4Eone"
+    text = value.replace("%", "%25").replace(",", "%2C").replace("\n", "%0A").replace("\r", "%0D")
+    text = re.sub(r" (?=is( |$))", "%20", text)
+    core = text.strip()
+    start = len(text) - len(text.lstrip())
+    return quote(text[:start]) + core + quote(text[start + len(core) :])
+
+
+def _unescape(value: Any) -> Any:
+    return unquote(value) if isinstance(value, str) else value
+
+
+def _name(column: str) -> str:
+    """Return a column name without the privacypark encoder prefix."""
+    return _escape(column.split("__", 1)[-1])
 
 
 class GReaTModelProtocol(Protocol):
@@ -36,8 +59,10 @@ class GReaTModelProtocol(Protocol):
     nominal_encoder="passthrough",
     continuous_encoder="passthrough",
     num_gpus=0.5,
+    needs_bounds=True,
+    bounds_allow_missing=True,
 )
-class BeGreatActor(AbstractActor[GReaTModelProtocol]):
+class BeGreatActor(BoundsMixin, AbstractActor[GReaTModelProtocol]):
     """Run the GReaT text-based tabular generator."""
 
     @staticmethod
@@ -53,24 +78,60 @@ class BeGreatActor(AbstractActor[GReaTModelProtocol]):
         llm: str = "distilgpt2",
         **model_params: Any,
     ) -> GReaTModelProtocol:
-        # save_strategy "no" stops HF trainer from writing a full checkpoint every 500 steps
+        # Disable automatic checkpoints unless requested
         params = {"save_strategy": "no", **model_params}
         self._set_seed(params, "seed")
         self._log_info("Fine-tuning %s", llm)
         return super().build_model(data, llm=llm, **params)
 
+    def fit(self, model: GReaTModelProtocol, data: pd.DataFrame, **fit_params: Any) -> None:
+        """Record allowed categories, escape text, and fit the model."""
+        # Include population labels absent from this sample and observed missing or unknown codes.
+        bounds = self._bounds or {}
+        self._allowed_values = {
+            column: set(values.dropna()) | set(bounds.get(column, {}).get("categories", []))
+            for column, values in data.items()
+            if column.startswith(("passthrough__", "ordinal_"))
+        }
+        self._columns_with_missing = {column for column in self._allowed_values if data[column].isna().any()}
+        self._names = {_name(column): column for column in data.columns}
+        data = data.apply(lambda values: values.map(_escape)).rename(columns=_name)
+        if column := fit_params.get("conditional_col"):
+            fit_params["conditional_col"] = _name(column)
+        super().fit(model, data, **fit_params)
+
+    def _sample_params(self, device: str, params: dict[str, Any]) -> dict[str, Any]:
+        params.setdefault("k", DEFAULT_SAMPLE_BATCH)
+        params["device"] = device
+        if column := params.get("start_col"):
+            params["start_col"] = _name(column)
+            if isinstance(distribution := params.get("start_col_dist"), dict):
+                params["start_col_dist"] = {_escape(value): weight for value, weight in distribution.items()}
+        return params
+
+    def _clean_sample(self, frame: pd.DataFrame) -> pd.DataFrame:
+        """Restore names and labels, then drop rows with unknown categories."""
+        if frame.empty:
+            return frame
+        frame = frame.apply(lambda values: values.map(_unescape)).rename(columns=self._names)
+        valid = pd.Series(True, index=frame.index)
+        for column, allowed in self._allowed_values.items():
+            values = frame[column]
+            valid &= values.isin(allowed) | (values.isna() & (column in self._columns_with_missing))
+        self.run_metadata["rejected_rows"] += int((~valid).sum())
+        return frame.loc[valid]
+
     def generate(
         self, model: GReaTModelProtocol, count: int, *, device: str = "auto", **gen_params: Any
     ) -> pd.DataFrame:
-        """Sample exactly ``count`` rows, retrying short results."""
-        gen_params["device"] = device
-        gen_params.setdefault("max_length", max(MIN_MAX_LENGTH, TOKENS_PER_COLUMN * len(self._columns or [])))
+        """Sample ``count`` rows, rejecting unknown categories and retrying as needed."""
+        gen_params = self._sample_params(device, gen_params)
+        self.run_metadata["rejected_rows"] = 0
         frames: list[pd.DataFrame] = []
         generated = 0
         for attempt in range(MAX_SAMPLE_ATTEMPTS):
             remaining = count - generated
-            batch = max(1, min(int(gen_params.get("k", DEFAULT_SAMPLE_BATCH)), remaining))
-            frame = model.sample(n_samples=remaining, **{**gen_params, "k": batch})
+            frame = self._clean_sample(model.sample(n_samples=remaining, **gen_params))
             if not frame.empty:
                 frames.append(frame)
                 generated += len(frame)

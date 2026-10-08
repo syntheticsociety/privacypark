@@ -18,7 +18,7 @@ from privacypark.core.exceptions import (
     ProviderNotFoundError,
 )
 from privacypark.datatypes.workflow import Generator
-from privacypark.generators.actors.base import AbstractActor
+from privacypark.generators.actors.base import AbstractActor, BoundsMixin
 from privacypark.generators.actors.builtin import BuiltinActor
 from privacypark.generators.registry import GeneratorRegistry, ProviderConfig, register_provider
 
@@ -32,6 +32,8 @@ def test_preprocessing_policy() -> None:
     dpmm = GeneratorRegistry.provider_config("dpmm")
     assert dpmm.needs_bounds
     assert dpmm.nominal_encoder == "OrdinalEncoder"
+    assert not dpmm.bounds_allow_missing
+    assert GeneratorRegistry.provider_config("begreat").bounds_allow_missing
     assert not GeneratorRegistry.provider_config("tabpfn").needs_bounds
     assert GeneratorRegistry.provider_config("synthcity").continuous_encoder == "minmax"
 
@@ -196,6 +198,17 @@ def test_ci_environments() -> None:
         if (config := GeneratorRegistry.resolve_provider(f"{provider}:any-model")[0]).pixi_env
     }
     assert listed == expected
+
+
+def test_providers_can_let_bounds_allow_missing_values(monkeypatch) -> None:
+    monkeypatch.setattr(GeneratorRegistry, "_providers", {})
+
+    @register_provider("test_generator_registry", needs_bounds=True, bounds_allow_missing=True)
+    class MissingTolerant(BoundsMixin, AbstractActor):
+        pass
+
+    assert GeneratorRegistry._providers["test_generator_registry"].bounds_allow_missing
+    assert not ProviderConfig(actor=MissingTolerant).bounds_allow_missing
 
 
 def test_capability_mismatch() -> None:

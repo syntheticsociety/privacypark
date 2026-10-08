@@ -35,6 +35,7 @@ class ProviderConfig:
     num_cpus: float | Callable[[str], float] = 1.0
     num_gpus: float | Callable[[str], float] = 0.0
     needs_bounds: bool = False
+    bounds_allow_missing: bool = False  # bounds then accept missing values and unknown codes
     needs_domain: bool = False
 
     def env_for(self, *, has_gpus: bool) -> str | None:

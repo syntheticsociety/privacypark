@@ -463,10 +463,12 @@ def _inverse_transform_columns(
     return decoded
 
 
-def _validate_numeric_bound(column: pd.Series, bound: DPartBound) -> DPartBound:
+def _validate_numeric_bound(column: pd.Series, bound: DPartBound, *, allow_missing: bool = False) -> DPartBound:
     """Validate a numeric bound against its data."""
     lower, upper = float(bound["min"]), float(bound["max"])
     values = column.to_numpy(dtype=float)
+    if allow_missing:
+        values = values[~np.isnan(values)]
     if np.isnan(values).any():
         msg = f"Encoded column {column.name!r} contains missing values. Impute or drop them before fitting."
         raise ValueError(msg)
@@ -487,11 +489,14 @@ def _validate_numeric_bound(column: pd.Series, bound: DPartBound) -> DPartBound:
     return {"min": lower, "max": upper}
 
 
-def get_bounds_from_preprocessor(encoded_data: pd.DataFrame, preprocessor: ColumnTransformer) -> dict[str, DPartBound]:
+def get_bounds_from_preprocessor(
+    encoded_data: pd.DataFrame, preprocessor: ColumnTransformer, *, allow_missing: bool = False
+) -> dict[str, DPartBound]:
     """Return fitted ranges or category lists for providers that declare ``needs_bounds``.
 
     Use the fitted encoders so values absent from the sample remain allowed.
-    Reject missing values, which these bounds cannot represent.
+    With ``allow_missing``, skip category validation and ignore numeric missing values.
+    Numeric values must still be finite and within their fitted range.
     """
     output_columns = list(preprocessor.get_feature_names_out())
     bounds: dict[str, DPartBound] = {}
@@ -518,7 +523,9 @@ def get_bounds_from_preprocessor(encoded_data: pd.DataFrame, preprocessor: Colum
 
         bounds.update(zip(columns, column_bounds, strict=True))
 
-    return _validate_bounds(encoded_data, {column: bounds[column] for column in encoded_data})
+    return _validate_bounds(
+        encoded_data, {column: bounds[column] for column in encoded_data}, allow_missing=allow_missing
+    )
 
 
 def get_domain_from_preprocessor(preprocessor: ColumnTransformer) -> dict[str, int]:
@@ -557,12 +564,14 @@ def _reject_codes_outside_categories(column: pd.Series, bound: DPartBound) -> No
         raise ValueError(msg)
 
 
-def _validate_bounds(encoded_data: pd.DataFrame, bounds: dict[str, DPartBound]) -> dict[str, DPartBound]:
+def _validate_bounds(
+    encoded_data: pd.DataFrame, bounds: dict[str, DPartBound], *, allow_missing: bool = False
+) -> dict[str, DPartBound]:
     """Validate encoded values and return their bounds."""
     for column, bound in bounds.items():
         if "min" in bound:
-            bounds[column] = _validate_numeric_bound(encoded_data[column], bound)
-        else:
+            bounds[column] = _validate_numeric_bound(encoded_data[column], bound, allow_missing=allow_missing)
+        elif not allow_missing:
             _reject_codes_outside_categories(encoded_data[column], bound)
 
     return bounds

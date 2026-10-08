@@ -182,7 +182,9 @@ class SingleRunGenerator:
         data = encoded_data.drop(columns=constant_names)
         bounds = domain = None
         if self.provider_config.needs_bounds:
-            bounds = get_bounds_from_preprocessor(data, preprocessor)
+            bounds = get_bounds_from_preprocessor(
+                data, preprocessor, allow_missing=self.provider_config.bounds_allow_missing
+            )
             log.info("[%s] Using bounds from the preprocessor: %s", self.run_id, bounds)
         if self.provider_config.needs_domain:
             domain = get_domain_from_preprocessor(preprocessor)

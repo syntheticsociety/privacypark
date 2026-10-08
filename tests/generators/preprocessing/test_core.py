@@ -432,6 +432,21 @@ class TestDataTransformation:
         with pytest.raises(ValueError, match="impute or drop"):
             get_bounds_from_preprocessor(transformed, processor)
 
+    def test_bounds_that_allow_missing_values_still_check_ranges(self) -> None:
+        data = pd.DataFrame({"value": [10.0, np.nan, 30.0], "cat": ["a", np.nan, "b"]})
+        config = DomainConfigFactory.create({"value": "continuous", "cat": "nominal"})
+        transformed, processor = encode(data, config, "OrdinalEncoder", "minmax")
+        out_of_range = transformed.assign(minmax__value=[0.5, np.nan, 2.0])
+
+        bounds = get_bounds_from_preprocessor(transformed, processor, allow_missing=True)
+
+        assert bounds == {
+            "minmax__value": {"min": 0.0, "max": 1.0},
+            "nominal_as_ordinal_auto__cat": {"categories": [0, 1]},
+        }
+        with pytest.raises(ValueError, match=r"values \[2.0\] outside its bounds"):
+            get_bounds_from_preprocessor(out_of_range, processor, allow_missing=True)
+
     def test_dpart_bounds_match_the_encoded_dataframe(self) -> None:
         data = pd.DataFrame({"value": [10.0, 20.0, 30.0], "cat": ["b", "a", "c"]})
         config = DomainConfigFactory.create({"value": "continuous", "cat": "nominal"})
