@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from privacypark.generators.actors.base import AbstractActor, reject_missing_values
-from privacypark.generators.columns import identify_discrete_columns
+from privacypark.generators.columns import identify_column_types
 from privacypark.generators.devices import cuda_available
 from privacypark.generators.registry import register_provider
 
@@ -23,7 +23,7 @@ _EPSILON_UNSET = object()
 # TableDiffusion extensively transforms input itself (one-hot encoding + quantile transform).
 # The GAN models use the encoded array as-is, and output unbounded floating point numbers on
 # whatever scale the last layer happens to produce. We rescale for those models.
-_RAW_ARRAY_MODELS = frozenset({"pategan", "wgan", "dpautogan", "dpattentiongan"})
+_RAW_ARRAY_MODELS = frozenset({"pategan", "wgan", "dpautogan"})
 
 
 class TableDiffusionModelProtocol(Protocol):
@@ -53,7 +53,6 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
         import tablediffusion.models
 
         return {
-            "dpattentiongan": tablediffusion.models.DPattentionGAN_Synthesiser,
             "dpautogan": tablediffusion.models.DPautoGAN_Synthesiser,
             "wgan": tablediffusion.models.WGAN_Synthesiser,
             "pategan": tablediffusion.models.PATEGAN_Synthesiser,
@@ -115,7 +114,7 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
         self._added_dummy = False
         self._discrete_dtypes: dict[str, Any] = {}
         if "discrete_columns" in fit_signature:
-            discrete_cols = identify_discrete_columns(data)
+            _, discrete_cols = identify_column_types(data)
             if not discrete_cols:
                 self._log_info("No discrete columns detected. Adding dummy categorical column for TableDiffusion.")
                 data = data.copy()
@@ -158,6 +157,9 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
         self._log_info("Generating %d samples with TableDiffusion", count)
         sampled_data = model.sample(n=count)
 
+        if hasattr(sampled_data, "detach"):
+            sampled_data = sampled_data.detach().cpu().numpy()
+
         if isinstance(sampled_data, np.ndarray):
             sampled_data = pd.DataFrame(sampled_data, columns=self._model_columns)
 
@@ -174,7 +176,9 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
                     100 * outside,
                 )
             sampled_data = sampled_data.copy()
-            sampled_data[scaled] = self._scaler.inverse_transform(np.clip(values, 0.0, 1.0))
+            inverted = self._scaler.inverse_transform(np.clip(values, 0.0, 1.0))
+            # Clip for constant columns that could exceed their (min, max) bounds
+            sampled_data[scaled] = np.clip(inverted, self._scaler.data_min_, self._scaler.data_max_)
 
         # Restore the original types of discrete columns
         if self._discrete_dtypes:

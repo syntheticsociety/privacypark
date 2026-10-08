@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from privacypark.core.exceptions import PrivacyParkError, UnknownParameterError
+from privacypark.core.exceptions import ModelNotFoundError, PrivacyParkError, UnknownParameterError
 from privacypark.generators.actors.base import AbstractActor
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.utils import random as pp_random
@@ -242,7 +242,7 @@ def test_rapsoftmax_uses_privacy_parameters(sample_dataframe: pd.DataFrame, mock
     algorithm.return_value.fit.assert_called_once_with(answers.to.return_value)
 
 
-@pytest.mark.parametrize("model_name", ["dpattentiongan", "dpautogan", "pategan", "tablediffusion"])
+@pytest.mark.parametrize("model_name", ["dpautogan", "pategan", "tablediffusion"])
 def test_tablediffusion_passes_privacy_parameters(
     model_name: str, sample_dataframe: pd.DataFrame, mocker: Mock
 ) -> None:
@@ -304,6 +304,46 @@ def test_tablediffusion_passes_discrete_columns_as_objects_and_restores_their_ty
     assert model.discrete_columns == ["code", "flag"]
     assert model.data.dtypes.to_dict() == {"code": object, "flag": object, "value": np.float64}
     pd.testing.assert_series_equal(generated.dtypes, data.dtypes)
+
+
+@pytest.mark.parametrize("model_name", ["pategan", "wgan", "dpautogan"])
+def test_tablediffusion_raw_array_generation_preserves_constant_columns(model_name: str, mocker: Mock) -> None:
+    class RawArrayModel(MockModel):
+        def fit(self, data, *, n_epochs, epsilon):
+            assert isinstance(data, np.ndarray)
+            self.data = data
+
+        def sample(self, *, n):
+            return np.ones((n, self.data.shape[1]))
+
+    data = pd.DataFrame({"ordinal__level": [1, 1], "minmax__value": [10.0, 20.0]})
+    actor = actor_class("tablediffusion")(model_name, model_params={"epsilon_target": 1.0})
+    mocker.patch.object(actor, "_get_model_cls", return_value=RawArrayModel)
+
+    model = actor.fit_model(data)
+    generated = actor.generate(model, 128)
+
+    expected = pd.DataFrame({"ordinal__level": np.ones(128), "minmax__value": np.full(128, 20.0)})
+    pd.testing.assert_frame_equal(generated, expected)
+
+
+@pytest.mark.parametrize("model_name", ["wgan", "dpautogan"])
+def test_tablediffusion_tensor_samples_keep_training_columns(model_name: str, mocker: Mock) -> None:
+    import torch
+
+    class TensorModel(MockModel):
+        def sample(self, *, n):
+            return torch.tensor([[0.25, 0.75]], requires_grad=True).repeat(n, 1)
+
+    data = pd.DataFrame({"minmax__first": [10.0, 20.0], "minmax__second": [-2.0, 2.0]})
+    actor = actor_class("tablediffusion")(model_name, model_params={"epsilon_target": 1.0})
+    mocker.patch.object(actor, "_get_model_cls", return_value=TensorModel)
+
+    model = actor.fit_model(data)
+    generated = actor.generate(model, 3)
+
+    expected = pd.DataFrame({"minmax__first": [12.5] * 3, "minmax__second": [1.0] * 3})
+    pd.testing.assert_frame_equal(generated, expected)
 
 
 def test_sdv_actor_sets_column_types_without_guessing(mocker: Mock) -> None:
