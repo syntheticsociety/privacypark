@@ -16,7 +16,7 @@ from sklearn.preprocessing import KBinsDiscretizer, OrdinalEncoder
 
 from privacypark.generators.preprocessing import get_bounds_from_preprocessor
 
-from .helpers import SEED, dataset, make_actor, skip_unless_active
+from .helpers import dataset, make_actor, skip_unless_active
 
 
 pytestmark = skip_unless_active("dpart")
@@ -91,7 +91,9 @@ def test_constant_column_is_one_category_and_still_samples():
 
 
 @pytest.mark.parametrize("columns", [["a"], ["b"], ["a", "b"]])
-def test_dpsynthpop_rejects_constant_columns_it_cannot_fit(columns: list[str]) -> None:
+def test_dpsynthpop_keeps_constant_columns(columns: list[str]) -> None:
+    from dpart.methods import LogisticRegression, ProbabilityTensor
+
     rng = np.random.default_rng(0)
     varying = rng.integers(0, 4, 120).astype(float)
     data = pd.DataFrame(
@@ -100,10 +102,20 @@ def test_dpsynthpop_rejects_constant_columns_it_cannot_fit(columns: list[str]) -
             "b": np.zeros(120) if "b" in columns else varying,
         }
     )
-    actor = make_actor("dpart", "dpsynthpop", {"epsilon": 1.0})
+    data = data.astype("category")
+    actor = make_actor("dpart", "dpsynthpop", {"epsilon": 1.0}, data=data)
 
-    with pytest.raises(ValueError, match="DPsynthpop fits a classifier per column"):
-        actor.fit_and_generate(data, _random_seed=SEED)
+    model = actor.fit_model(data)
+    generated = actor.generate(model, len(data))
+
+    assert generated.shape == data.shape
+    for column in data.columns:
+        if column in columns:
+            assert isinstance(model.methods[column], ProbabilityTensor)
+            assert generated[column].eq(0).all()
+        else:
+            assert isinstance(model.methods[column], LogisticRegression)
+    assert {method.epsilon for method in model.methods.values()} == {0.5}
 
 
 def test_dpsynthpop_fits_a_categorical_first_column(caplog) -> None:
@@ -114,7 +126,7 @@ def test_dpsynthpop_fits_a_categorical_first_column(caplog) -> None:
     actor = make_actor("dpart", "dpsynthpop", {"epsilon": 1.0}, data=data)
 
     with caplog.at_level(logging.WARNING):
-        generated = actor.fit_and_generate(data, _random_seed=SEED)
+        generated = actor.fit_and_generate(data)
 
     assert generated.shape == data.shape
     assert "privacy issue" not in caplog.text
@@ -125,6 +137,6 @@ def test_dpsynthpop_still_fits_when_every_column_varies() -> None:
     data = pd.DataFrame({"a": rng.integers(0, 4, 120).astype(float), "b": rng.integers(0, 3, 120).astype(float)})
     actor = make_actor("dpart", "dpsynthpop", {"epsilon": 1.0})
 
-    generated = actor.fit_and_generate(data, _random_seed=SEED)
+    generated = actor.fit_and_generate(data)
 
     assert generated.shape == data.shape

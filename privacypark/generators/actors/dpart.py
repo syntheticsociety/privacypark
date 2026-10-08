@@ -89,19 +89,6 @@ class DPartActor(BoundsMixin, AbstractActor[DPartModelProtocol]):
             data[column] = data[column].astype("category" if "categories" in bounds else "float")
         return data
 
-    def _reject_constant_columns(self, data: pd.DataFrame) -> None:
-        """Reject constant columns, which DPsynthpop fails on anyway."""
-        constant = [column for column in data.columns if data[column].drop_duplicates().size <= 1]
-        if not constant:
-            return
-        listed = ", ".join(repr(column) for column in constant)
-        msg = (
-            f"DPsynthpop fits a classifier per column and cannot use column(s) {listed}, which hold "
-            "a single value in this sample. Draw a larger sample, or use 'dpart:privbayes' or "
-            "'dpart:independent', which handle them."
-        )
-        raise ValueError(msg)
-
     def _feature_magnitudes(self) -> dict[str, float]:
         """Largest value each encoded column can reach.
 
@@ -122,24 +109,27 @@ class DPartActor(BoundsMixin, AbstractActor[DPartModelProtocol]):
         return max(math.sqrt(sum(magnitude**2 for magnitude in largest)), 1.0)
 
     def _default_dpsynthpop_methods(self, data: pd.DataFrame) -> dict[str, Any]:
-        from dpart.methods import LinearRegression, LogisticRegression
+        from dpart.methods import LinearRegression, LogisticRegression, ProbabilityTensor
 
         data_norm = self._classifier_data_norm()
         self._log_debug("Using DP logistic regression clipping norm %s", data_norm)
-        return {
-            column: (
-                LogisticRegression(data_norm=data_norm) if data[column].dtype == "category" else LinearRegression()
-            )
-            for column in data.columns
-        }
+        methods = {}
+        for column, values in data.items():
+            categories = (self._bounds or {}).get(column, {}).get("categories", [])
+            if len(categories) == 1 or values.nunique(dropna=False) == 1:  # noqa: PD101 (count missing values too)
+                # Logistic regression needs two classes; this sampler accepts one.
+                methods[column] = ProbabilityTensor(n_parents=0)
+            elif values.dtype == "category":
+                methods[column] = LogisticRegression(data_norm=data_norm)
+            else:
+                methods[column] = LinearRegression()
+        return methods
 
     def fit(self, model: DPartModelProtocol, data: pd.DataFrame) -> None:
         """Fit the model without any keyword arguments."""
-        if self._model_name == "dpsynthpop":
-            self._reject_constant_columns(data)
-            if self._model_params.get("epsilon") is not None:
-                for column, method in self._default_dpsynthpop_methods(data).items():
-                    model.methods.setdefault(column, method)
+        if self._model_name == "dpsynthpop" and self._model_params.get("epsilon") is not None:
+            for column, method in self._default_dpsynthpop_methods(data).items():
+                model.methods.setdefault(column, method)
         if self._model_params.get("epsilon") is None:
             self._log_warning(
                 "No 'epsilon' configured for dpart model %r: DPart fits without a privacy budget, "
