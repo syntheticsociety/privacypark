@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from .helpers import make_actor, skip_unless_active
+from .helpers import dataset, make_actor, skip_unless_active
 from tests.generators.actor.helpers import model_instance
 
 
@@ -89,3 +89,15 @@ def test_great_trainer_accepts_processing_class(tmp_path: Path) -> None:
     )
 
     assert trainer.processing_class is processing_class
+
+
+def test_great_generates_rows(tmp_path: Path) -> None:
+    data = dataset("two_categorical").iloc[:32]
+    actor = make_actor("synthcity", "great", {"n_iter": 1, "workspace": tmp_path})
+
+    model = actor.fit_model(data)
+    generated = actor.generate_data(model, 8)
+
+    assert generated.shape == (8, len(data.columns))
+    assert list(generated.columns) == list(data.columns)
+    assert isinstance(model.model.device, str)

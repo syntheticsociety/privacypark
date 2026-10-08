@@ -23,6 +23,8 @@ class SynthCityDataProtocol(Protocol):
 
 
 class SynthCityModelProtocol(Protocol):
+    model: Any
+
     def fit(self, data: pd.DataFrame, **kwargs: Any) -> Any: ...
     def generate(self, count: int, **kwargs: Any) -> SynthCityDataProtocol: ...
 
@@ -92,6 +94,14 @@ class SynthCityActor(AbstractActor[SynthCityModelProtocol]):
         return super().build_model(data, **plugin_params)
 
     def generate(self, model: SynthCityModelProtocol, count: int, **gen_params: Any) -> pd.DataFrame:
+        if self._model_name == "great":
+            import torch
+
+            # be_great expects a device name, but synthcity stores a torch.device.
+            inner = model.model
+            if isinstance(inner.device, torch.device):
+                inner.device = str(inner.device)
+
         # generate() re-seeds from its own random_state when given one
         pinned = "random_state" in self._model_params or "random_state" in gen_params
         if (seed := self.seed) is not None and not pinned:
