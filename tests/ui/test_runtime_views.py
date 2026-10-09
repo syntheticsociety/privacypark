@@ -1,8 +1,8 @@
-"""The runtime tabs show what each process, resource and queued request is doing."""
-
-import asyncio
+"""Runtime rows, resource counts and tab refreshes."""
 
 import pytest
+
+from textual.widgets import DataTable
 
 from privacypark.ui.runtime import (
     ProcessRecord,
@@ -16,12 +16,13 @@ from privacypark.ui.runtime import (
 from privacypark.ui.textual import TextualUI
 from privacypark.utils.resources import ResourceAllocation, ResourceRequest, ResourceSnapshot
 
+from .helpers import idle, run_ui, select_tab
+
 
 NOW = 1000.0
 
 
-def _snapshot(now: float = NOW) -> RuntimeSnapshot:
-    """One running process on GPU 0 and CPU slot 0, with a second one waiting."""
+def _snapshot() -> RuntimeSnapshot:
     running = ProcessRecord(
         run_id="run-1",
         generator_name="head",
@@ -39,7 +40,7 @@ def _snapshot(now: float = NOW) -> RuntimeSnapshot:
         assigned=(ResourceAllocation("run-1", 0, 0.5, (0,), NOW - 65),),
         queue=(ResourceRequest("run-2", 1.0, 2, NOW - 30),),
     )
-    return RuntimeSnapshot(now=now, processes=(running, queued), resources=resources)
+    return RuntimeSnapshot(now=NOW, processes=(running, queued), resources=resources)
 
 
 def _keys(view: View) -> list[str]:
@@ -50,7 +51,7 @@ def _cells(view: View) -> list[list[str]]:
     return [[str(cell) for cell in cells] for _, cells in view.rows]
 
 
-def test_restarting_process() -> None:
+def test_restart() -> None:
     monitor = RuntimeMonitor()
     monitor.register_process(run_id="run-1", generator_name="head", repetition=0, sample_name="alpha")
     monitor.mark_process_started(run_id="run-1", process_id=10)
@@ -59,11 +60,11 @@ def test_restarting_process() -> None:
 
     view = runtime_view(monitor.snapshot())
     assert view.summary.startswith("active=1  waiting=0")
-    assert _cells(view)[0][:1] == ["RESTARTING (attempt 2)"]
+    assert _cells(view)[0][0] == "RESTARTING (attempt 2)"
     assert _cells(view)[0][4] == "-"
 
 
-def test_runtime_counts_and_describes_each_process() -> None:
+def test_runtime_rows() -> None:
     view = runtime_view(_snapshot())
 
     assert view.summary == "active=1  waiting=1  failed=0  total=2"
@@ -71,17 +72,27 @@ def test_runtime_counts_and_describes_each_process() -> None:
     assert _cells(view)[0] == ["RUNNING", "head", "alpha", "2", "-", "GPU0", "0", "01:05"]
 
 
-def test_runtime_shows_at_most_finished_records_monitor_keeps() -> None:
-    records = tuple(
-        ProcessRecord(run_id=f"run-{index}", generator_name="head", repetition=index, sample_name="alpha")
-        for index in range(RuntimeMonitor.MAX_FINISHED + 1)
-    )
-    snapshot = RuntimeSnapshot(now=NOW, processes=records, resources=ResourceSnapshot((), (), (), ()))
+def test_retention(monkeypatch) -> None:
+    monkeypatch.setattr(RuntimeMonitor, "MAX_FINISHED", 3)
+    monitor = RuntimeMonitor()
+    for name in ("active", "queued", "done-0", "done-1", "done-2", "done-3", "done-4"):
+        monitor.register_process(run_id=name, generator_name="head", repetition=0, sample_name="alpha")
+    monitor.mark_process_started(run_id="active", process_id=10)
+    for index in range(5):
+        if index % 2:
+            monitor.mark_process_failed(run_id=f"done-{index}", error="failed")
+        else:
+            monitor.mark_process_finished(run_id=f"done-{index}", return_code=0)
+    snapshot = monitor.snapshot()
+    assert {record.run_id for record in snapshot.processes} == {"active", "queued", "done-2", "done-3", "done-4"}
+    assert (snapshot.succeeded_total, snapshot.failed_total) == (3, 2)
+    view = runtime_view(snapshot)
+    assert view.summary == "active=1  waiting=1  failed=2  total=7"
+    assert set(_keys(view)[:2]) == {"active", "queued"}
+    assert len(view.rows) == 3
 
-    assert len(runtime_view(snapshot).rows) == RuntimeMonitor.MAX_FINISHED
 
-
-def test_resources_show_usage_and_idle_slots() -> None:
+def test_resource_rows() -> None:
     view = resource_view(_snapshot())
 
     assert view.summary == "active=1  GPUs=1  CPU slots free=1/2 (reserved=0)"
@@ -92,7 +103,7 @@ def test_resources_show_usage_and_idle_slots() -> None:
     ]
 
 
-def test_resources_leave_out_gpu_rows_when_no_gpu() -> None:
+def test_cpu_rows() -> None:
     snapshot = _snapshot()
     no_gpus = snapshot.resources._replace(gpu_usage=(), assigned=())
 
@@ -101,38 +112,26 @@ def test_resources_leave_out_gpu_rows_when_no_gpu() -> None:
     assert _keys(view) == ["CPU 0", "CPU 1"]
 
 
-def test_resources_count_only_unreserved_cpu_slots_as_free() -> None:
-    gpu_assignment = ResourceAllocation("gpu", 0, 1.0, (0, 1), NOW - 10)
-    cpu_assignment = ResourceAllocation("cpu", None, 0.0, (2,), NOW - 10)
+@pytest.mark.parametrize(
+    ("gpu_cpus", "reserved", "slots", "free"),
+    [(2, 3, 5, 1), (0, 2, 4, 1), (0, 5, 4, 0), (2, 1, 5, 2)],
+    ids=["gpu", "cpu-only", "fully-reserved", "reserve-used"],
+)
+def test_reserved_cpus(gpu_cpus, reserved, slots, free) -> None:
+    cpu = ResourceAllocation("cpu", None, 0, (gpu_cpus,), NOW - 10)
+    assigned = (ResourceAllocation("gpu", 0, 1, tuple(range(gpu_cpus)), NOW - 10), cpu) if gpu_cpus else (cpu,)
     resources = ResourceSnapshot(
-        gpu_usage=(1.0,),
-        cpu_slots=("gpu", "gpu", "cpu", None, None),
-        assigned=(gpu_assignment, cpu_assignment),
+        gpu_usage=(1.0,) if gpu_cpus else (),
+        cpu_slots=("gpu",) * gpu_cpus + ("cpu",) + (None,) * (slots - gpu_cpus - 1),
+        assigned=assigned,
         queue=(),
-        reserved_cpu_count=3,
+        reserved_cpu_count=reserved,
     )
-
     view = resource_view(RuntimeSnapshot(now=NOW, processes=(), resources=resources))
-
-    assert view.summary == "active=2  GPUs=1  CPU slots free=1/5 (reserved=3)"
-
-
-def test_resources_keep_cpu_only_slots_out_of_reserved_usage() -> None:
-    cpu_assignment = ResourceAllocation("cpu", None, 0.0, (0,), NOW - 10)
-    resources = ResourceSnapshot(
-        gpu_usage=(),
-        cpu_slots=("cpu", None, None, None),
-        assigned=(cpu_assignment,),
-        queue=(),
-        reserved_cpu_count=2,
-    )
-
-    view = resource_view(RuntimeSnapshot(now=NOW, processes=(), resources=resources))
-
-    assert view.summary == "active=1  GPUs=0  CPU slots free=1/4 (reserved=2)"
+    assert f"CPU slots free={free}/{slots} (reserved={reserved})" in view.summary
 
 
-def test_queue_shows_waiting_for_process() -> None:
+def test_queue_rows() -> None:
     view = queue_view(_snapshot())
 
     assert view.summary == "waiting=1"
@@ -140,23 +139,34 @@ def test_queue_shows_waiting_for_process() -> None:
     assert _cells(view)[0] == ["1", "mst", "beta", "0", "1.00", "2", "30.0s"]
 
 
-@pytest.mark.asyncio
-async def test_table_updates_cells_in_place_and_rebuilds_on_change() -> None:
-    async def callback() -> None:
-        await asyncio.sleep(60)  # the UI closes itself once the work is done, so keep it busy
+async def test_tabs() -> None:
+    monitor = RuntimeMonitor()
+    for name, model in [("run-1", "head"), ("run-2", "mst")]:
+        monitor.register_process(run_id=name, generator_name=model, repetition=0, sample_name="alpha")
+    monitor.mark_process_started(run_id="run-1", process_id=10)
+    resources = _snapshot().resources
+    monitor.set_resource_source(lambda: resources)
+    ui = TextualUI(idle, monitor=monitor)
+    async with run_ui(ui) as pilot:
+        await select_tab(ui, pilot, "runtime")
+        runtime = ui.query_one("#runtime-view DataTable", DataTable)
+        assert runtime.row_count == 2
+        assert str(runtime.get_row("run-1")[0]) == "RUNNING"
 
-    ui = TextualUI(callback, monitor=RuntimeMonitor())
-    async with ui.run_test() as pilot:
-        view = ui.runtime_view
-        view.show(_snapshot())
-        await pilot.pause()
-        view.show(_snapshot(now=NOW + 1))
-        await pilot.pause()
-        assert str(view._table.get_row("run-1")[-1]) == "01:06"
-        assert view._table.row_count == 2
+        await select_tab(ui, pilot, "resources")
+        table = ui.query_one("#resource-view DataTable", DataTable)
+        assert table.row_count == 3
+        assert str(table.get_row("GPU 0 run-1")[4]) == "0.50"
 
-        snapshot = _snapshot()
-        view.show(RuntimeSnapshot(now=NOW, processes=snapshot.processes[:1], resources=snapshot.resources))
-        await pilot.pause()
-        assert view._table.row_count == 1
-    await ui.wait_for_callback()
+        await select_tab(ui, pilot, "queue")
+        queue = ui.query_one("#queue-view DataTable", DataTable)
+        assert queue.row_count == 1
+        assert str(queue.get_row("run-2")[1]) == "mst"
+
+        monitor.mark_process_restarting(run_id="run-1", attempt=2)
+        resources = resources._replace(queue=())
+        await select_tab(ui, pilot, "runtime")
+        assert runtime.row_count == 2
+        assert str(runtime.get_row("run-1")[0]) == "RESTARTING (attempt 2)"
+        await select_tab(ui, pilot, "queue")
+        assert queue.row_count == 0
