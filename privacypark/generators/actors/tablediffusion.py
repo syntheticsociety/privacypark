@@ -13,16 +13,14 @@ import numpy as np
 import pandas as pd
 
 from privacypark.generators.actors.base import AbstractActor, reject_missing_values
-from privacypark.generators.columns import identify_column_types
+from privacypark.generators.columns import identify_column_types, prefix_kind
 from privacypark.generators.devices import cuda_available
 from privacypark.generators.registry import register_provider
 
 
 _EPSILON_UNSET = object()
 
-# TableDiffusion extensively transforms input itself (one-hot encoding + quantile transform).
-# The GAN models use the encoded array as-is, and output unbounded floating point numbers on
-# whatever scale the last layer happens to produce. We rescale for those models.
+# These GANs use DataProcessor to encode their inputs.
 _RAW_ARRAY_MODELS = frozenset({"pategan", "wgan", "dpautogan"})
 
 
@@ -35,7 +33,7 @@ class TableDiffusionModelProtocol(Protocol):
     "tablediffusion",
     pixi_env="env-tablediffusion",
     cpu_pixi_env="env-tablediffusion-cpu",
-    # TableDiffusion one hot encodes discrete columns itself
+    # TableDiffusion or DataProcessor handles one-hot encoding.
     nominal_encoder="OrdinalEncoder",
     continuous_encoder="minmax",
     num_gpus=1.0,
@@ -131,22 +129,17 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
         if "verbose" in fit_signature:
             kwargs["verbose"] = verbose
 
-        # We rescale every encoded column to [0, 1] so the generator does not have to
-        # discover, for example, that column 2 lives in [0, 15] while column 0 lives in [0, 1].
-        # The dummy categorical added above is a string, so only the numeric columns are scaled.
-        self._scaler = None
-        self._scaled_columns = ()
+        self._processor = None
         if self._model_name in _RAW_ARRAY_MODELS:
-            from sklearn.preprocessing import MinMaxScaler
+            from utilities.data_utils import DataProcessor
 
-            self._scaled_columns = tuple(data.select_dtypes(include="number").columns)
-            if self._scaled_columns:
-                scaled = list(self._scaled_columns)
-                self._scaler = MinMaxScaler().fit(data[scaled])
-                data = data.copy()
-                data[scaled] = self._scaler.transform(data[scaled])
-
-        if "df" in fit_signature:
+            datatypes = [
+                (column, "categorical" if prefix_kind(column) == "categorical" else "numerical")
+                for column in data.columns
+            ]
+            self._processor = DataProcessor(datatypes).fit(data)
+            model.fit(self._processor.transform(data), **kwargs)
+        elif "df" in fit_signature:
             model.fit(data, **kwargs)
         else:
             model.fit(data.to_numpy(), **kwargs)
@@ -160,25 +153,10 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
         if hasattr(sampled_data, "detach"):
             sampled_data = sampled_data.detach().cpu().numpy()
 
-        if isinstance(sampled_data, np.ndarray):
+        if self._processor is not None:
+            sampled_data = self._processor.inverse_transform(sampled_data)
+        elif isinstance(sampled_data, np.ndarray):
             sampled_data = pd.DataFrame(sampled_data, columns=self._model_columns)
-
-        if self._scaler is not None and set(self._scaled_columns) <= set(sampled_data.columns):
-            scaled = list(self._scaled_columns)
-            values = sampled_data[scaled].to_numpy(dtype=float)
-            outside = float(((values < 0.0) | (values > 1.0)).mean())
-            if outside > 0.5:
-                self._log_warning(
-                    "%s produced %.1f%% of values outside the training range; its generator has no "
-                    "output activation and is clipped back into range, so the samples carry little "
-                    "signal from the data.",
-                    self._model_name,
-                    100 * outside,
-                )
-            sampled_data = sampled_data.copy()
-            inverted = self._scaler.inverse_transform(np.clip(values, 0.0, 1.0))
-            # Clip for constant columns that could exceed their (min, max) bounds
-            sampled_data[scaled] = np.clip(inverted, self._scaler.data_min_, self._scaler.data_max_)
 
         # Restore the original types of discrete columns
         if self._discrete_dtypes:

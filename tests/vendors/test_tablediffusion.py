@@ -1,7 +1,9 @@
+import numpy as np
+import pandas as pd
 import pytest
 
 from .helpers import dataset, make_actor, skip_unless_active
-from tests.generators.actor.helpers import model_instance
+from tests.generators.actor.helpers import MockModel, model_instance
 
 
 pytestmark = skip_unless_active("tablediffusion")
@@ -51,3 +53,33 @@ def test_integer_codes_only_used_as_categories():
 
     assert model.data_dim == 1 + 5  # one input for the floating-point column and one per category
     assert generated.dtypes.to_dict() == data.dtypes.to_dict()
+
+
+@pytest.mark.parametrize("model_name", ["pategan", "wgan", "dpautogan"])
+@pytest.mark.parametrize("missing_code", [False, True])
+def test_gans_encode_and_decode_categories_with_upstream_processor(model_name, missing_code, mocker):
+    """Check the upstream processor with a mock model."""
+    codes = np.arange(4, dtype=float) - int(missing_code)
+    data = pd.DataFrame({"minmax__value": [10.0, 20.0, 30.0, 40.0], "ordinal__label": codes})
+
+    class RawArrayModel(MockModel):
+        def fit(self, df, *, n_epochs, epsilon):
+            self.data = df
+
+        def sample(self, *, n):
+            scores = np.eye(4)[::-1] * 1.1 - 0.8
+            return np.column_stack((np.full(n, 0.5), scores))
+
+    actor = make_actor("tablediffusion", model_name, {"cuda": False, "epsilon_target": 1.0})
+    actor._load_models()  # Add the library to sys.path before mocking the model.
+    mocker.patch.object(actor, "_get_model_cls", return_value=RawArrayModel)
+
+    model = actor.fit_model(data)
+    generated = actor.generate(model, 4)
+
+    assert isinstance(model.data, np.ndarray)
+    assert model.data.shape == (4, 5)
+    np.testing.assert_array_equal(model.data[:, 1:], np.eye(4))
+    np.testing.assert_allclose(model.data[:, 0], [0, 1 / 3, 2 / 3, 1])
+    expected = pd.DataFrame({"minmax__value": [25.0] * 4, "ordinal__label": codes[::-1]})
+    pd.testing.assert_frame_equal(generated, expected)

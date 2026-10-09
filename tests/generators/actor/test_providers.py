@@ -241,9 +241,9 @@ def test_rapsoftmax_uses_privacy_parameters(sample_dataframe: pd.DataFrame, mock
     algorithm.return_value.fit.assert_called_once_with(answers.to.return_value)
 
 
-@pytest.mark.parametrize("model_name", ["dpautogan", "pategan", "tablediffusion"])
+@pytest.mark.parametrize("model_name", ["dpautogan", "pategan", "wgan", "tablediffusion"])
 def test_tablediffusion_passes_privacy_parameters(
-    model_name: str, sample_dataframe: pd.DataFrame, mocker: Mock
+    model_name: str, sample_dataframe: pd.DataFrame, mocker: Mock, mock_tablediffusion_processor: Mock
 ) -> None:
     class TableDiffusionModel(MockModel):
         def fit(self, df, *, n_epochs, epsilon):
@@ -254,7 +254,7 @@ def test_tablediffusion_passes_privacy_parameters(
     )
     mocker.patch.object(actor, "_get_model_cls", return_value=TableDiffusionModel)
 
-    model = actor.fit_model(sample_dataframe)
+    model = actor.fit_model(sample_dataframe.rename(columns={"col1": "minmax__col1", "col2": "ordinal__col2"}))
 
     assert (model.init_kwargs["epsilon_target"], model.init_kwargs["delta"]) == (3.0, 4e-6)
     assert model.fit_kwargs["epsilon"] == 3.0
@@ -306,7 +306,9 @@ def test_tablediffusion_passes_discrete_columns_as_objects_and_restores_their_ty
 
 
 @pytest.mark.parametrize("model_name", ["pategan", "wgan", "dpautogan"])
-def test_tablediffusion_raw_array_generation_preserves_constant_columns(model_name: str, mocker: Mock) -> None:
+def test_tablediffusion_raw_array_generation_preserves_constant_columns(
+    model_name: str, mocker: Mock, mock_tablediffusion_processor: Mock
+) -> None:
     class RawArrayModel(MockModel):
         def fit(self, data, *, n_epochs, epsilon):
             assert isinstance(data, np.ndarray)
@@ -327,7 +329,9 @@ def test_tablediffusion_raw_array_generation_preserves_constant_columns(model_na
 
 
 @pytest.mark.parametrize("model_name", ["wgan", "dpautogan"])
-def test_tablediffusion_tensor_samples_keep_training_columns(model_name: str, mocker: Mock) -> None:
+def test_tablediffusion_tensor_samples_keep_training_columns(
+    model_name: str, mocker: Mock, mock_tablediffusion_processor: Mock
+) -> None:
     import torch
 
     class TensorModel(MockModel):
@@ -341,7 +345,41 @@ def test_tablediffusion_tensor_samples_keep_training_columns(model_name: str, mo
     model = actor.fit_model(data)
     generated = actor.generate(model, 3)
 
-    expected = pd.DataFrame({"minmax__first": [12.5] * 3, "minmax__second": [1.0] * 3})
+    expected = pd.DataFrame({"minmax__first": [12.5] * 3, "minmax__second": [1.0] * 3}, dtype=np.float32)
+    pd.testing.assert_frame_equal(generated, expected)
+
+
+@pytest.mark.parametrize("model_name", ["pategan", "wgan", "dpautogan"])
+@pytest.mark.parametrize("categorical_prefix", ["ordinal", "nominal_as_ordinal", "passthrough"])
+@pytest.mark.parametrize("missing_code", [False, True])
+def test_tablediffusion_raw_arrays_encode_categories_and_decode_highest_scores(
+    model_name: str, categorical_prefix: str, missing_code: bool, mocker: Mock, mock_tablediffusion_processor: Mock
+) -> None:
+    codes = np.arange(4, dtype=float) - int(missing_code)
+    category_column = f"{categorical_prefix}__label"
+    data = pd.DataFrame({"count": [10, 20, 30, 40], category_column: codes})
+
+    class RawArrayModel(MockModel):
+        def fit(self, data, *, n_epochs, epsilon):
+            self.data = data
+
+        def sample(self, *, n):
+            # Each category has the highest score in one row.
+            scores = np.eye(4) * 1.1 - 0.8
+            return np.column_stack((np.full(n, 0.5), scores))
+
+    actor = actor_class("tablediffusion")(model_name, model_params={"epsilon_target": 1.0})
+    mocker.patch.object(actor, "_get_model_cls", return_value=RawArrayModel)
+
+    model = actor.fit_model(data)
+    generated = actor.generate(model, 4)
+
+    mock_tablediffusion_processor.assert_called_once_with([("count", "numerical"), (category_column, "categorical")])
+    assert isinstance(model.data, np.ndarray)
+    assert model.data.shape == (4, 5)
+    np.testing.assert_array_equal(model.data[:, 1:], np.eye(4))
+    np.testing.assert_allclose(model.data[:, 0], [0, 1 / 3, 2 / 3, 1])
+    expected = pd.DataFrame({"count": [25.0] * 4, category_column: codes})
     pd.testing.assert_frame_equal(generated, expected)
 
 

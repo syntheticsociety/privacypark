@@ -429,6 +429,7 @@ matches = "privacypark/generators/actors/tablediffusion.py"
 replace-imports-with-any = [
     "tablediffusion",
     "tablediffusion.models",
+    "utilities.data_utils",
 ]
 
 [[tool.pyrefly.sub-config]]
