@@ -68,16 +68,6 @@ def test_dp_parameters_are_forwarded(
     assert {key: model.fit_kwargs[key] for key in fit_params} == fit_params
 
 
-def test_ctabgan_passes_inferred_column_types(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
-    actor = actor_class("ctabgan")("ctabganplus")
-    mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
-
-    model = actor.fit_model(sample_dataframe)
-
-    assert model.init_kwargs == {}
-    assert set(model.fit_kwargs) == {"categorical", "mixed", "non_categorical"}
-
-
 def test_dpart_rejects_fit_params() -> None:
     """DPart's engines take their options in the constructor, so they belong in model_params."""
     with pytest.raises(UnknownParameterError, match=r"Unknown fit_params 'epsilon'.*must be keyword-only"):

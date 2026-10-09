@@ -637,11 +637,7 @@ class CTABGANSynthesizer:
         data = np.concatenate(data, axis=0)
         result, resample = self.transformer.inverse_transform(data)
 
-        # FIX: upstream loops `while len(result) < n` with no bound. inverse_transform only keeps
-        # rows whose every column falls inside that column's training [min, max], so a column whose
-        # range collapsed (min == max) or a heavily-rejected fit can accept nothing at all and the
-        # loop spins forever with no output -- previously observed burning 119 CPU-minutes before a
-        # worker was killed. Bound the retries and report what actually happened.
+        # PATCH: stop retrying forever instead of (upstream) rejecting rows outside the training range
         max_rounds = 100
         rounds = 0
         while len(result) < n:

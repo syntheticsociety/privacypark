@@ -69,9 +69,7 @@ class DataTransformer:
         data = self.train_data.values
         self.meta = self.get_metadata()
 
-        # FIX: continuous (outside general_columns) and mixed columns each fit a
-        # BayesianGaussianMixture with n_components = n_clusters (default 10). With fewer rows than
-        # that, sklearn raises "Expected n_samples >= n_components". Fail early instead.
+        # PATCH: explain the minimum row count required by upstream's mixture model
         fits_mixture = any(
             (info["type"] == "continuous" and id_ not in self.general_columns) or info["type"] == "mixed"
             for id_, info in enumerate(self.meta)
@@ -301,10 +299,7 @@ class DataTransformer:
                         final[idx, (category_ + 1)] = 1
 
                     else:
-                        # FIX: `features` is reshaped to (n, 1) above, so features[features_curser]
-                        # is a shape-(1,) array being assigned into a scalar. This works with numpy<2,
-                        # but not numpy>=2 which raises "setting an array element with a sequence", which
-                        # made every mixed column fail.
+                        # PATCH: NumPy 2 requires a scalar here, not upstream's shape-(1,) array.
                         final[idx, 0] = features[features_curser, 0]
                         final[idx, (1 + len(info["modal"])) :] = temp_probs_onehot[features_curser][
                             len(info["modal"]) :
