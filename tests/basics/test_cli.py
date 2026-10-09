@@ -1,4 +1,4 @@
-"""Manifest conflicts are resolved before the CLI starts a workflow."""
+"""CLI manifest checks and confirmation."""
 
 import json
 import subprocess
@@ -32,20 +32,17 @@ def recorded_workflow(tmp_path: Path) -> tuple[Path, Path]:
     ("answer", "force", "continues"),
     [
         ("y\n", False, True),
-        (" YES \n", False, True),
         ("n\n", False, False),
-        ("\n", False, False),
         ("", False, False),
-        ("maybe\n", False, False),
         ("", True, True),
     ],
 )
-def test_cli_manifest_override(recorded_workflow, answer: str, force: bool, continues: bool) -> None:
+def test_manifest_override(recorded_workflow, answer: str, force: bool, continues: bool) -> None:
     config_path, manifest_path = recorded_workflow
     original = manifest_path.read_bytes()
     checkpoint = manifest_path.parent / "sample.csv"
     checkpoint.write_text("x\n1\n", encoding="utf-8")
-    result = subprocess.run(  # noqa: S603 - fixed CLI command with a temporary test configuration
+    result = subprocess.run(  # noqa: S603 - fixed CLI command
         [sys.executable, "-m", "privacypark", str(config_path), "--no-rich-ui", *(["--force"] if force else [])],
         input=answer,
         capture_output=True,
@@ -69,14 +66,14 @@ def test_cli_manifest_override(recorded_workflow, answer: str, force: bool, cont
         assert not (config_path.parent / "logs").exists()
 
 
-def test_cli_matching_manifest_needs_no_confirmation(recorded_workflow) -> None:
+def test_matching_manifest(recorded_workflow) -> None:
     config_path, manifest_path = recorded_workflow
     config = json.loads(config_path.read_text(encoding="utf-8"))
     config["settings"]["seed"] = 7
     config_path.write_text(json.dumps(config), encoding="utf-8")
     original = manifest_path.read_bytes()
 
-    result = subprocess.run(  # noqa: S603 - fixed CLI command with a temporary test configuration
+    result = subprocess.run(  # noqa: S603 - fixed CLI command
         [sys.executable, "-m", "privacypark", str(config_path), "--no-rich-ui"],
         input="",
         capture_output=True,
@@ -90,12 +87,12 @@ def test_cli_matching_manifest_needs_no_confirmation(recorded_workflow) -> None:
     assert manifest_path.read_bytes() == original
 
 
-def test_cli_unrecorded_checkpoints_report_a_clean_error(recorded_workflow) -> None:
+def test_unrecorded_checkpoints(recorded_workflow) -> None:
     config_path, manifest_path = recorded_workflow
     manifest_path.unlink()
     (manifest_path.parent / "sample.csv").touch()
 
-    result = subprocess.run(  # noqa: S603 - fixed CLI command with a temporary test configuration
+    result = subprocess.run(  # noqa: S603 - fixed CLI command
         [sys.executable, "-m", "privacypark", str(config_path)],
         input="",
         capture_output=True,
@@ -111,7 +108,7 @@ def test_cli_unrecorded_checkpoints_report_a_clean_error(recorded_workflow) -> N
     assert not manifest_path.exists()
 
 
-def test_interrupted_confirmation_exits_cleanly(mocker, capsys, tmp_path: Path) -> None:
+def test_interrupted_confirmation(mocker, capsys, tmp_path: Path) -> None:
     mocker.patch("builtins.input", side_effect=KeyboardInterrupt)
     error = CheckpointConfigMismatchError(tmp_path / MANIFEST_NAME, ["settings.seed: 7 -> 8"])
 
@@ -119,3 +116,14 @@ def test_interrupted_confirmation_exits_cleanly(mocker, capsys, tmp_path: Path) 
         confirm_manifest_override(error)
 
     assert "settings.seed: 7 -> 8" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("answer", "accepts"), [(" YES ", True), ("Y", True), ("", False), ("maybe", False)])
+def test_confirmation(mocker, tmp_path: Path, answer: str, accepts: bool) -> None:
+    mocker.patch("builtins.input", return_value=answer)
+    error = CheckpointConfigMismatchError(tmp_path / MANIFEST_NAME, ["settings.seed: 7 -> 8"])
+    if accepts:
+        assert confirm_manifest_override(error)
+    else:
+        with pytest.raises(SystemExit, match="Workflow cancelled"):
+            confirm_manifest_override(error)

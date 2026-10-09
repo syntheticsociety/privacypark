@@ -1,153 +1,124 @@
+"""Stream parsing and complete worker logs."""
+
 import logging
+
+from itertools import pairwise
+from pathlib import Path
 
 import pytest
 
-from privacypark.utils.stream_pipe import OutputReader, _dedup_key
+from hypothesis import given
+from hypothesis import strategies as st
+
+from privacypark.utils.stream_pipe import OutputReader
 
 
-class _FakeReader:
-    def __init__(self, data: bytes, chunk_size: int = 4) -> None:
-        self._data = data
-        self._chunk_size = chunk_size
-        self._pos = 0
+class _Reader:
+    def __init__(self, chunks):
+        self.chunks = iter(chunks)
 
-    async def read(self, _n: int) -> bytes:
-        if self._pos >= len(self._data):
-            return b""
-        chunk = self._data[self._pos : self._pos + self._chunk_size]
-        self._pos += self._chunk_size
-        return chunk
+    async def read(self, _n):
+        return next(self.chunks, b"")
 
 
-async def _collect(data: bytes, *, chunk_size: int = 4) -> list[str]:
-    reader = OutputReader(run_id="test", stream_name="stdout")
-    return list(await reader.read(_FakeReader(data, chunk_size=chunk_size)))
-
-
-@pytest.mark.asyncio
-async def test_text_after_carriage_return_replaces_old_text() -> None:
-    assert await _collect(b"old\rnew") == ["new"]
-
-
-@pytest.mark.asyncio
-async def test_newline_keeps_text_after_carriage_return() -> None:
-    assert await _collect(b"old\rnew\n") == ["new"]
-
-
-@pytest.mark.asyncio
-async def test_carriage_return_at_end_keeps_last_line() -> None:
-    assert await _collect(b"old\r") == ["old"]
-
-
-@pytest.mark.asyncio
-async def test_multiple_carriage_returns_keep_last_line() -> None:
-    assert await _collect(b"a\rb\rc") == ["c"]
-
-
-@pytest.mark.asyncio
-async def test_newline_after_carriage_return_keeps_line() -> None:
-    assert await _collect(b"progress\r\n") == ["progress"]
-
-
-@pytest.mark.asyncio
-async def test_carriage_return_and_newline_can_span_reads() -> None:
-    assert await _collect(b"progress\r\n", chunk_size=1) == ["progress"]
-
-
-@pytest.mark.asyncio
-async def test_utf8_character_split_across_chunks() -> None:
-    assert await _collect("café\n".encode(), chunk_size=1) == ["café"]
-
-
-@pytest.mark.asyncio
-async def test_empty_lines_are_dropped() -> None:
-    assert await _collect(b"\nfirst\n\nsecond\n") == ["first", "second"]
-
-
-@pytest.mark.asyncio
-async def test_split_character_in_long_line_is_replaced() -> None:
-    reader = OutputReader(run_id="test", stream_name="stdout")
-    reader.MAX_LINE_BYTES = 1
-
-    assert list(await reader.read(_FakeReader(b"\xc3", chunk_size=1))) == ["�"]
-
-
-@pytest.mark.asyncio
-async def test_repeated_lines_throttled_in_log_kept_in_lines(caplog) -> None:
-    with caplog.at_level(logging.DEBUG, logger="privacypark.process"):
-        lines = await _collect(b"boom\n" * 5 + b"ok\n")
-
-    assert lines == ["boom", "boom", "boom", "boom", "boom", "ok"]
-    logged = [r.getMessage() for r in caplog.records]
-    assert sum(message.endswith(" boom") for message in logged) == 1
-    assert any(message.endswith(" ok") for message in logged)
-    assert any("suppressed 4 repeat(s) of 1 recurring line(s)" in message for message in logged)
-
-
-@pytest.mark.asyncio
-async def test_repeated_line_relogged_every_log_every_occurrences(caplog) -> None:
-    reader = OutputReader(run_id="test", stream_name="stderr")
-    reader.LOG_EVERY = 3
-
-    with caplog.at_level(logging.DEBUG, logger="privacypark.process"):
-        lines = list(await reader.read(_FakeReader(b"x\n" * 7)))
-
-    assert lines == ["x"] * 7
-    logged = [r.getMessage() for r in caplog.records]
-    # occurrence 1 is logged as-is; 3 and 6 carry a running count; 2, 4, 5 and 7 are suppressed
-    assert sum(message.endswith(" x") for message in logged) == 1
-    assert [message for message in logged if "repeated" in message] == [
-        "[test][stderr] x [repeated 3x]",
-        "[test][stderr] x [repeated 6x]",
-    ]
-    assert any("suppressed 4 repeat(s) of 1 recurring line(s)" in message for message in logged)
-
-
-@pytest.mark.asyncio
-async def test_timestamp_prefix_ignored_for_duplicate_detection(caplog) -> None:
-    data = b"08/09/2026 23:20:19:WARNING:same event\n08/09/2026 23:20:20:WARNING:same event\n"
-
-    with caplog.at_level(logging.DEBUG, logger="privacypark.process"):
-        lines = await _collect(data)
-
-    assert lines == [
-        "08/09/2026 23:20:19:WARNING:same event",
-        "08/09/2026 23:20:20:WARNING:same event",
-    ]
-    logged = [r.getMessage() for r in caplog.records]
-    assert sum("same event" in message for message in logged) == 1
-
-
-@pytest.mark.asyncio
-async def test_unique_lines_are_not_suppressed(caplog) -> None:
-    with caplog.at_level(logging.DEBUG, logger="privacypark.process"):
-        lines = await _collect(b"a\nb\nc\n")
-
-    assert lines == ["a", "b", "c"]
-    logged = [r.getMessage() for r in caplog.records]
-    assert not any("suppressed" in message for message in logged)
+async def _collect(data: bytes, *, chunk_size=4):
+    chunks = [data[index : index + chunk_size] for index in range(0, len(data), chunk_size)]
+    return list(await OutputReader("test", "stdout").read(_Reader(chunks)))
 
 
 @pytest.mark.parametrize(
-    ("line", "key"),
+    ("data", "chunk_size", "expected"),
     [
-        (
-            "Batches: 1107, agg_loss=tensor([0.4461], device='cuda:0')",
-            "Batches: <N>, agg_loss=tensor([<N>], device='cuda:<N>')",
-        ),
-        ("[Training] 12.5% (3/24) [2s]", "[Training] <N>% (<N>/<N>) [<N>s]"),
-        ("[Training] 99.0% (24/24) [4s]", "[Training] <N>% (<N>/<N>) [<N>s]"),
-        ("08/09/2026 23:20:19:WARNING:sums to 1. Differ by: 1.1e-16.", "WARNING:sums to <N>. Differ by: <N>."),
-        ("[2026-08-11T01:59:47.002773+0100][1332976][CRITICAL] no dgl", "[<N>][CRITICAL] no dgl"),
+        (b"old\rnew", 4, ["new"]),
+        (b"old\rnew\n", 4, ["new"]),
+        (b"old\r", 4, ["old"]),
+        (b"a\rb\rc", 4, ["c"]),
+        (b"progress\r\n", 4, ["progress"]),
+        (b"progress\r\n", 1, ["progress"]),
+        ("café\n".encode(), 1, ["café"]),
+        (b"\nfirst\n\nsecond\n", 4, ["first", "second"]),
+        (b"\xc3", 1, ["�"]),
+        (b"\x1b[1mdone\x1b[0m\n", 4, ["done"]),
     ],
+    ids=["overwrite", "newline", "trailing-cr", "updates", "crlf", "split-crlf", "utf8", "empty", "invalid", "ansi"],
 )
-def test_dedup_key_collapses_what_varies_between_repeats(line: str, key: str) -> None:
-    """Step counters, losses, durations and library timestamps must not make a line look new."""
-    assert _dedup_key(line) == key
+async def test_parse(data, chunk_size, expected) -> None:
+    assert await _collect(data, chunk_size=chunk_size) == expected
 
 
-@pytest.mark.asyncio
-async def test_ansi_escapes_are_stripped() -> None:
-    assert await _collect(b"\x1b[1mComputing statistic:\x1b[0m done! (0.33).\n") == [
-        "Computing statistic: done! (0.33)."
+async def test_long_line_utf8() -> None:
+    reader = OutputReader("test", "stdout")
+    reader.MAX_LINE_BYTES = 2
+    assert list(await reader.read(_Reader([b"a\xc3", b"\xa9"]))) == ["a", "é"]
+
+
+@st.composite
+def _chunked_text(draw):
+    data = draw(
+        st.text(alphabet=st.one_of(st.sampled_from("\r\n"), st.characters(exclude_categories=("Cs",))), max_size=200)
+    ).encode()
+    cuts = sorted(draw(st.sets(st.integers(1, len(data) - 1), max_size=30))) if len(data) > 1 else []
+    edges = [0, *cuts, len(data)]
+    chunks = [data[a:b] for a, b in pairwise(edges) if a < b]
+    return data, chunks
+
+
+@given(_chunked_text())
+async def test_chunk_invariance(case) -> None:
+    # Keep examples below the long-line and saved-line limits.
+    data, chunks = case
+    whole = list(await OutputReader("test", "stdout").read(_Reader([data] if data else [])))
+    split = list(await OutputReader("test", "stdout").read(_Reader(chunks)))
+    assert split == whole
+
+
+async def test_log_throttling(tmp_path: Path, caplog) -> None:
+    path = tmp_path / "worker.log"
+    data = b"boom\n" * 205 + b"ok\n"
+    with caplog.at_level(logging.DEBUG, logger="privacypark.process"):
+        lines = list(await OutputReader("test", "stdout", log_path=path).read(_Reader([data])))
+    assert lines == ["boom"] * 199 + ["ok"]
+    assert path.read_text().splitlines() == ["boom"] * 205 + ["ok"]
+    logged = [record.getMessage() for record in caplog.records]
+    assert sum(message.endswith(" boom") for message in logged) == 1
+    assert any(message.endswith(" ok") for message in logged)
+    assert [message for message in logged if "repeated" in message] == [
+        "[test][stdout] boom [repeated 100x]",
+        "[test][stdout] boom [repeated 200x]",
     ]
+    assert any("suppressed 202 repeat(s) of 1 recurring line(s)" in message for message in logged)
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [
+            "Batches: 1107, agg_loss=tensor([0.4461], device='cuda:0')",
+            "Batches: 1200, agg_loss=tensor([0.1234], device='cuda:1')",
+        ],
+        ["[Training] 12.5% (3/24) [2s]", "[Training] 99.0% (24/24) [4s]"],
+        ["08/09/2026 23:20:19:WARNING:same event", "08/09/2026 23:20:20:WARNING:same event"],
+        ["WARNING:sums to 1. Differ by: 1.1e-16.", "WARNING:sums to 2. Differ by: -2.3e-12."],
+        [
+            "[2026-08-11T01:59:47.002773+0100][1332976][CRITICAL] no dgl",
+            "[2026-08-12T02:00:01.123456+0100][1234567][CRITICAL] no dgl",
+        ],
+    ],
+    ids=["loss", "progress", "timestamp", "scientific", "pid"],
+)
+async def test_similar_lines(lines, caplog) -> None:
+    data = ("\n".join(lines) + "\n").encode()
+    with caplog.at_level(logging.DEBUG, logger="privacypark.process"):
+        assert await _collect(data) == lines
+    logged = [record.getMessage() for record in caplog.records]
+    assert f"[test][stdout] {lines[0]}" in logged
+    assert f"[test][stdout] {lines[1]}" not in logged
+    assert any("suppressed 1 repeat(s)" in message for message in logged)
+
+
+async def test_distinct_lines(caplog) -> None:
+    with caplog.at_level(logging.DEBUG, logger="privacypark.process"):
+        assert await _collect(b"a\nb\nc\n") == ["a", "b", "c"]
+    logged = [record.getMessage() for record in caplog.records]
+    assert sum(message.startswith("[test][stdout]") for message in logged) == 3
+    assert not any("suppressed" in message for message in logged)

@@ -7,24 +7,19 @@ import pytest
 from privacypark.utils import pixi
 
 
-def test_pixi_command_uses_current_python_without_environment() -> None:
-    assert pixi.pixi_command(None) == [sys.executable]
+@pytest.mark.parametrize(
+    ("environment", "expected"),
+    [
+        (None, [sys.executable]),
+        ("env-sdv", ["pixi", "run", "--manifest-path", str(pixi.MANIFEST_PATH), "--frozen", "-e", "env-sdv", "python"]),
+    ],
+    ids=["builtin", "vendor"],
+)
+def test_command(environment, expected) -> None:
+    assert pixi.pixi_command(environment) == expected
 
 
-def test_pixi_command_wraps_environment_in_pixi_run() -> None:
-    assert pixi.pixi_command("env-sdv") == [
-        "pixi",
-        "run",
-        "--manifest-path",
-        str(pixi.MANIFEST_PATH),
-        "--frozen",
-        "-e",
-        "env-sdv",
-        "python",
-    ]
-
-
-def test_validate_pixi_envs_reports_missing(monkeypatch) -> None:
+def test_missing_environment(monkeypatch) -> None:
     stdout = json.dumps({"environments_info": [{"name": "default"}, {"name": "env-sdv"}]})
     monkeypatch.setattr(
         pixi.subprocess,
@@ -37,7 +32,7 @@ def test_validate_pixi_envs_reports_missing(monkeypatch) -> None:
         pixi.validate_pixi_envs(["env-sdv", "env-tabpfn"])
 
 
-def test_validate_pixi_envs_asks_about_this_project(monkeypatch) -> None:
+def test_project_manifest(monkeypatch) -> None:
     commands = []
     stdout = json.dumps({"environments_info": [{"name": "env-sdv"}]})
     monkeypatch.setattr(
@@ -50,9 +45,7 @@ def test_validate_pixi_envs_asks_about_this_project(monkeypatch) -> None:
     assert commands == [["pixi", "info", "--json", "--manifest-path", str(pixi.MANIFEST_PATH)]]
 
 
-def test_validate_pixi_envs_explains_a_failing_pixi(monkeypatch) -> None:
-    """If pixi exits non-zero, we must catch the actual error."""
-
+def test_pixi_failure(monkeypatch) -> None:
     def fail(command, **kwargs):
         raise subprocess.CalledProcessError(1, command, output="", stderr="could not solve the environment\n")
 
@@ -62,7 +55,7 @@ def test_validate_pixi_envs_explains_a_failing_pixi(monkeypatch) -> None:
         pixi.validate_pixi_envs(["env-sdv"])
 
 
-def test_validate_pixi_envs_skips_pixi_when_nothing_required(monkeypatch) -> None:
+def test_no_environments(monkeypatch) -> None:
     def fail(*args, **kwargs):
         pytest.fail("pixi should not be invoked when no environment is required")
 

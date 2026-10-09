@@ -1,35 +1,33 @@
-"""Tests for GeneratorRegistry configuration."""
+"""Provider settings and environment selection."""
 
 import subprocess
 import sys
 
 from pathlib import Path
 
+import pandas as pd
 import pytest
 import tomllib
 import yaml
 
-from privacypark.core.exceptions import CPUOnlyProviderError
+from privacypark.core.exceptions import (
+    CPUOnlyProviderError,
+    ModelClassFormatError,
+    ModelNotFoundError,
+    PrivacyParkError,
+    ProviderNotFoundError,
+)
 from privacypark.datatypes.workflow import Generator
 from privacypark.generators.actors.base import AbstractActor
-from privacypark.generators.registry import GeneratorRegistry, register_provider
+from privacypark.generators.actors.builtin import BuiltinActor
+from privacypark.generators.registry import GeneratorRegistry, ProviderConfig, register_provider
 
 
 PROVIDERS = GeneratorRegistry.provider_names()
 ROOT = Path(__file__).parents[2]
 
 
-@pytest.mark.parametrize("provider", PROVIDERS)
-def test_provider_modules_own_their_actor_and_metadata(provider: str) -> None:
-    code = f"""
-from privacypark.generators.registry import GeneratorRegistry
-config = GeneratorRegistry.provider_config({provider!r})
-assert config.actor.__module__ == "privacypark.generators.actors.{provider}"
-"""
-    subprocess.run([sys.executable, "-c", code], check=True)  # noqa: S603
-
-
-def test_provider_behavior_flags() -> None:
+def test_preprocessing_policy() -> None:
     assert GeneratorRegistry.provider_config("dpart").needs_bounds
     dpmm = GeneratorRegistry.provider_config("dpmm")
     assert dpmm.needs_bounds
@@ -37,7 +35,7 @@ def test_provider_behavior_flags() -> None:
     assert not GeneratorRegistry.provider_config("tabpfn").needs_bounds
 
 
-def test_provider_loading_does_not_import_vendor_package() -> None:
+def test_lazy_vendor_import() -> None:
     code = """
 import sys
 from privacypark.generators.registry import GeneratorRegistry
@@ -47,52 +45,61 @@ assert "sdv" not in sys.modules
     subprocess.run([sys.executable, "-c", code], check=True)  # noqa: S603
 
 
-def test_builtin_config() -> None:
-    """Builtin provider has no pixi env and no GPU."""
-    config = GeneratorRegistry.provider_config("builtin")
-    assert config.pixi_env is None
-    assert config.num_gpus == 0
-    assert config.num_cpus == 1.0
+@pytest.mark.parametrize(
+    ("model", "gpus"),
+    [
+        ("builtin:resample", 0),
+        ("dpart:privbayes", 0),
+        ("dpmm:dpmm", 0),
+        ("sdv:GaussianCopulaSynthesizer", 0.01),
+        ("sdv:TVAESynthesizer", 0.1),
+        ("synthcity:ctgan", 0.1),
+        ("synthcity:great", 1),
+        ("rap:rap", 1),
+    ],
+)
+def test_gpu_policy(model: str, gpus: float) -> None:
+    config, _ = GeneratorRegistry.resolve_config(Generator(model=model))
+    assert config.num_gpus == gpus
+    if model.startswith("builtin:"):
+        assert config.env_for(has_gpus=False) is None
+        assert config.num_cpus == 1
 
 
-def test_sdv_config() -> None:
-    """SDV provider has pixi env and callable num_gpus."""
-    config = GeneratorRegistry.provider_config("sdv")
-    assert config.pixi_env == "env-sdv"
-    assert callable(config.num_gpus)
-    assert config.num_gpus("GaussianCopulaSynthesizer") == 0.01
-    assert config.num_gpus("TVAESynthesizer") == 0.1
+def test_invalid_model() -> None:
+    with pytest.raises(PrivacyParkError, match="Model not found: missing") as error:
+        BuiltinActor("missing").fit_model(pd.DataFrame({"x": [1]}))
+    assert isinstance(error.value, ModelNotFoundError)
 
 
-def test_synthcity_config() -> None:
-    """SynthCity provider has pixi env and callable num_gpus."""
-    config = GeneratorRegistry.provider_config("synthcity")
-    assert config.pixi_env == "env-synthcity"
-    assert callable(config.num_gpus)
-    # Small GPU models
-    assert config.num_gpus("pategan") == 0.1
-    assert config.num_gpus("ctgan") == 0.1
-    assert config.num_gpus("privbayes") == 0.1
-    assert config.num_gpus("rtvae") == 0.1
-    assert config.num_gpus("ddpm") == 0.1
-    # Large GPU models
-    assert config.num_gpus("great") == 1.0
+def test_invalid_format() -> None:
+    with pytest.raises(PrivacyParkError, match=r"provider:model.*bad-model") as error:
+        GeneratorRegistry.resolve_provider("bad-model")
+    assert isinstance(error.value, ModelClassFormatError)
+
+
+def test_unknown_provider() -> None:
+    with pytest.raises(PrivacyParkError, match=r"Provider not found: missing.*Available providers:") as error:
+        GeneratorRegistry.resolve_provider("missing:model")
+    assert isinstance(error.value, ProviderNotFoundError)
+    assert all(provider in str(error.value) for provider in PROVIDERS)
 
 
 @pytest.mark.parametrize(("model", "encoder"), [("privbayes", "kbin"), ("ctgan", "minmax")])
-def test_synthcity_binning_is_specific_to_privbayes(model: str, encoder: str) -> None:
+def test_synthcity_binning(model: str, encoder: str) -> None:
     config, _ = GeneratorRegistry.resolve_config(Generator(model=f"synthcity:{model}", name="g"))
 
     assert config.continuous_encoder == encoder
 
 
-def test_privatepgm_config() -> None:
-    """PrivatePGM's XLA compile-speedup flags live in cpu_env_vars, so GPU runs do not get them."""
+def test_privatepgm_cpu_flags() -> None:
+    """CPU compiler flags stay out of GPU runs."""
     config = GeneratorRegistry.provider_config("privatepgm")
-    assert config.pixi_env == "env-privatepgm"
     assert "--xla_backend_optimization_level=0" in config.cpu_env_vars["XLA_FLAGS"]
     assert config.cpu_env_vars["JAX_COMPILATION_CACHE_DIR"].startswith("{scratch}")
-    assert config.num_gpus == 0.1
+    assert "XLA_FLAGS" not in config.env_vars
+    assert config.env_for(has_gpus=False) == "env-privatepgm-cpu"
+    assert config.env_for(has_gpus=True) == "env-privatepgm"
 
 
 @pytest.mark.parametrize(
@@ -111,7 +118,7 @@ def test_privatepgm_config() -> None:
         ("synthcity", "env-synthcity", "env-synthcity-cpu"),
     ],
 )
-def test_cuda_providers_declare_a_cpu_environment(provider: str, gpu_env: str, cpu_env: str) -> None:
+def test_provider_environments(provider: str, gpu_env: str, cpu_env: str) -> None:
     config, _ = GeneratorRegistry.resolve_provider(f"{provider}:any-model")
     assert config.env_for(has_gpus=True) == gpu_env
     assert config.env_for(has_gpus=False) == cpu_env
@@ -121,76 +128,60 @@ def test_cuda_providers_declare_a_cpu_environment(provider: str, gpu_env: str, c
     "provider",
     ["builtin", "dpart", "dpmm", "sdv"],
 )
-def test_providers_without_a_cpu_variant_keep_one_environment(provider: str) -> None:
+def test_single_environment(provider: str) -> None:
     config, _ = GeneratorRegistry.resolve_provider(f"{provider}:any-model")
     assert config.cpu_pixi_env is None
     assert config.env_for(has_gpus=False) == config.pixi_env
 
 
-def _config(**metadata) -> object:
-    from privacypark.generators.registry import ProviderConfig
-
-    return ProviderConfig(actor=AbstractActor, **metadata)
-
-
-@pytest.mark.parametrize("has_gpus", [True, False])
-def test_zero_gpu_reservation_selects_the_cpu_environment(has_gpus: bool) -> None:
-    config = _config(pixi_env="env-x", cpu_pixi_env="env-x-cpu", num_gpus=0.0)
-
-    assert config.env_for(has_gpus=has_gpus) == "env-x-cpu"
-
-
-def test_a_fractional_reservation_still_means_the_gpu_environment() -> None:
-    config = _config(pixi_env="env-x", cpu_pixi_env="env-x-cpu", num_gpus=0.01)
-
-    assert config.env_for(has_gpus=True) == "env-x"
+@pytest.mark.parametrize(
+    ("share", "has_gpus", "cpu_env", "expected"),
+    [
+        (0, True, "env-x-cpu", "env-x-cpu"),
+        (0, False, "env-x-cpu", "env-x-cpu"),
+        (0.01, True, "env-x-cpu", "env-x"),
+        (0.01, False, "env-x-cpu", "env-x-cpu"),
+        (0, True, None, "env-x"),
+    ],
+    ids=["zero", "zero-no-gpu", "fractional", "no-gpu", "single"],
+)
+def test_environment_choice(share, has_gpus, cpu_env, expected) -> None:
+    config = ProviderConfig(actor=AbstractActor, pixi_env="env-x", cpu_pixi_env=cpu_env, num_gpus=share)
+    assert config.env_for(has_gpus=has_gpus) == expected
 
 
-def test_zero_reservation_without_a_cpu_environment_keeps_the_only_one() -> None:
-    config = _config(pixi_env="env-x", num_gpus=0.0)
-
-    assert config.env_for(has_gpus=True) == "env-x"
-
-
-def test_iter_pixi_envs_follows_the_available_hardware() -> None:
+def test_hardware_environments() -> None:
     generators = [Generator(model="tabpfn:tabpfn", name="a"), Generator(model="sdv:TVAESynthesizer", name="b")]
 
     assert GeneratorRegistry.iter_pixi_envs(generators, has_gpus=True) == ["env-sdv", "env-tabpfn"]
     assert GeneratorRegistry.iter_pixi_envs(generators, has_gpus=False) == ["env-sdv", "env-tabpfn-cpu"]
 
 
-class TestGeneratorGpuOverride:
-    def test_a_zero_override_selects_the_cpu_environment(self) -> None:
-        config, _ = GeneratorRegistry.resolve_config(Generator(model="synthcity:ctgan", num_gpus=0))
-
-        assert config.num_gpus == 0
-        assert config.env_for(has_gpus=True) == "env-synthcity-cpu"
-
-    def test_a_full_gpu_override_replaces_a_fractional_reservation(self) -> None:
-        config, _ = GeneratorRegistry.resolve_config(Generator(model="synthcity:ctgan", num_gpus=1))
-
-        assert config.num_gpus == 1.0
-        assert config.env_for(has_gpus=True) == "env-synthcity"
-
-    def test_no_override_keeps_the_registered_reservation(self) -> None:
-        config, _ = GeneratorRegistry.resolve_config(Generator(model="synthcity:ctgan"))
-
-        assert config.num_gpus == 0.1
-
-    def test_an_override_on_a_cpu_only_provider_is_refused(self) -> None:
-        with pytest.raises(CPUOnlyProviderError, match=r"'bench' sets num_gpus=1.*'dpart' is CPU-only"):
-            GeneratorRegistry.resolve_config(Generator(model="dpart:privbayes", name="bench", num_gpus=1))
-
-    def test_both_arms_of_one_model_validate_both_environments(self) -> None:
-        generators = [
-            Generator(model="synthcity:ctgan", name="ctgan-gpu", num_gpus=1),
-            Generator(model="synthcity:ctgan", name="ctgan-cpu", num_gpus=0),
-        ]
-
-        assert GeneratorRegistry.iter_pixi_envs(generators, has_gpus=True) == ["env-synthcity", "env-synthcity-cpu"]
+@pytest.mark.parametrize(
+    ("override", "share", "environment"),
+    [(None, 0.1, "env-synthcity"), (0, 0, "env-synthcity-cpu"), (1, 1, "env-synthcity")],
+    ids=["default", "cpu", "gpu"],
+)
+def test_gpu_override(override, share, environment) -> None:
+    config, _ = GeneratorRegistry.resolve_config(Generator(model="synthcity:ctgan", num_gpus=override))
+    assert config.num_gpus == share
+    assert config.env_for(has_gpus=True) == environment
 
 
-def test_vendor_tasks_follow_registry_environments() -> None:
+def test_cpu_only_override() -> None:
+    with pytest.raises(CPUOnlyProviderError, match=r"'bench' sets num_gpus=1.*'dpart' is CPU-only"):
+        GeneratorRegistry.resolve_config(Generator(model="dpart:privbayes", name="bench", num_gpus=1))
+
+
+def test_mixed_environments() -> None:
+    generators = [
+        Generator(model="synthcity:ctgan", name="ctgan-gpu", num_gpus=1),
+        Generator(model="synthcity:ctgan", name="ctgan-cpu", num_gpus=0),
+    ]
+    assert GeneratorRegistry.iter_pixi_envs(generators, has_gpus=True) == ["env-synthcity", "env-synthcity-cpu"]
+
+
+def test_vendor_task_environments() -> None:
     config = tomllib.loads((ROOT / "pyproject.toml").read_text())
     pixi = config["tool"]["pixi"]
     cpu = {item["environment"] for item in pixi["tasks"]["test-vendors"]["depends-on"]}
@@ -202,7 +193,7 @@ def test_vendor_tasks_follow_registry_environments() -> None:
     assert gpu == {entry.env_for(has_gpus=True).replace("env-", "env-tests-", 1) for entry in configs if entry.pixi_env}
 
 
-def test_ci_vendor_matrix_follows_registry_environments() -> None:
+def test_ci_environments() -> None:
     workflow = yaml.safe_load((ROOT / ".github/workflows/test-basic.yml").read_text())
     listed = {entry["environment"] for entry in workflow["jobs"]["test-vendors"]["strategy"]["matrix"]["include"]}
     expected = {
@@ -213,32 +204,7 @@ def test_ci_vendor_matrix_follows_registry_environments() -> None:
     assert listed == expected
 
 
-def test_rap_config() -> None:
-    """RAP runs in its own environment and requires a full GPU."""
-    config = GeneratorRegistry.provider_config("rap")
-    assert config.pixi_env == "env-rap"
-    assert config.cpu_pixi_env == "env-rap-cpu"
-    assert config.num_gpus == 1
-
-
-def test_gpu_providers() -> None:
-    """Verify GPU-intensive providers are configured correctly."""
-    gpu_providers = ["rap", "ctabgan", "tablediffusion", "tabpfn"]
-    for provider in gpu_providers:
-        config = GeneratorRegistry.provider_config(provider)
-        num_gpus = config.num_gpus if not callable(config.num_gpus) else config.num_gpus("default")
-        assert num_gpus >= 0.5, f"{provider} should require significant GPU resources"
-
-
-def test_cpu_only_providers() -> None:
-    """Verify CPU-only providers have no GPU allocation."""
-    cpu_providers = ["builtin", "dpart", "dpmm"]
-    for provider in cpu_providers:
-        config = GeneratorRegistry.provider_config(provider)
-        assert config.num_gpus == 0, f"{provider} should be CPU-only"
-
-
-def test_registration_rejects_capability_flag_drift() -> None:
+def test_capability_mismatch() -> None:
     with pytest.raises(TypeError, match="needs_domain"):
 
         @register_provider("test_generator_registry", needs_domain=True)

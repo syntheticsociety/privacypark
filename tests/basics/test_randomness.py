@@ -1,4 +1,4 @@
-"""Seeding, seed derivation, and our replacement for numpy default_rng."""
+"""Python, NumPy and PyTorch repeatability."""
 
 from __future__ import annotations
 
@@ -14,6 +14,9 @@ import numpy as np
 import pytest
 import torch
 
+from hypothesis import given
+from hypothesis import strategies as st
+
 from privacypark.utils import deterministic, seed_random
 from privacypark.utils import random as pp_random
 from privacypark.utils.random import derive_seed, seeded_default_rng
@@ -26,7 +29,7 @@ requires_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="needs 
 
 @pytest.fixture(autouse=True)
 def _restore_seeding_settings() -> Iterator[None]:
-    # seed_random changes torch settings for the whole process. They must not leak into later tests.
+    # Restore process-wide settings after each test.
     cudnn = (torch.backends.cudnn.deterministic, torch.backends.cudnn.benchmark)
     enabled = torch.are_deterministic_algorithms_enabled()
     warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
@@ -36,7 +39,7 @@ def _restore_seeding_settings() -> Iterator[None]:
 
 
 def fingerprint(device: str = "cpu") -> tuple[float, ...]:
-    """Randomness fingerprint that draws from pure Python, numpy, and PyTorch."""
+    """Draw from Python, NumPy and PyTorch, including gradients."""
     net = torch.nn.Sequential(torch.nn.Conv2d(3, 8, 3), torch.nn.Dropout(0.5)).to(device)
     loss = net(torch.randn(4, 3, 16, 16, device=device)).sum()
     loss.backward()
@@ -49,26 +52,19 @@ def fingerprint(device: str = "cpu") -> tuple[float, ...]:
 
 
 @pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=requires_cuda)])
-class TestSeedRandomIsReproducible:
-    def test_the_same_seed_replays_every_generator(self, device: str) -> None:
+class TestSeeding:
+    def test_seed_replay(self, device: str) -> None:
         seed_random(7)
         first = fingerprint(device)
 
         seed_random(7)
-
         assert fingerprint(device) == first
-
-    def test_a_different_seed_diverges(self, device: str) -> None:
-        seed_random(7)
-        first = fingerprint(device)
-
         seed_random(8)
-
         assert fingerprint(device) != first
 
 
-class TestTorchAndCudnnSettings:
-    def test_cudnn_is_pinned_even_when_the_process_starts_undeterministic(self) -> None:
+class TestTorchSettings:
+    def test_cudnn_settings(self) -> None:
         torch.backends.cudnn.deterministic, torch.backends.cudnn.benchmark = False, True
 
         seed_random(7)
@@ -76,26 +72,18 @@ class TestTorchAndCudnnSettings:
         assert torch.backends.cudnn.deterministic
         assert not torch.backends.cudnn.benchmark
 
-    def test_a_strict_run_asks_torch_for_deterministic_kernels_but_only_warns(self) -> None:
+    def test_strict_settings(self) -> None:
         seed_random(7, strict=True)
 
         assert torch.are_deterministic_algorithms_enabled()
         assert torch.is_deterministic_algorithms_warn_only_enabled()
 
-    def test_a_kernel_without_a_deterministic_implementation_warns_rather_than_raises(self) -> None:
-        from torch._prims_common import alert_not_deterministic
-
-        seed_random(7, strict=True)
-
-        with pytest.warns(UserWarning, match="does not have a deterministic implementation"):
-            alert_not_deterministic("a_provider_kernel")
-
-    def test_deterministic_kernels_stay_off_unless_the_run_is_strict(self) -> None:
+    def test_default_settings(self) -> None:
         seed_random(7)
 
         assert not torch.are_deterministic_algorithms_enabled()
 
-    def test_an_unseeded_run_changes_no_setting(self) -> None:
+    def test_unseeded_settings(self) -> None:
         torch.backends.cudnn.deterministic, torch.backends.cudnn.benchmark = False, True
 
         seed_random(None, strict=True)
@@ -104,7 +92,7 @@ class TestTorchAndCudnnSettings:
         assert torch.backends.cudnn.benchmark
         assert not torch.are_deterministic_algorithms_enabled()
 
-    def test_random_and_numpy_are_still_seeded_when_torch_is_absent(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_seed_without_torch(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setitem(sys.modules, "torch", None)  # several provider environments ship no torch
 
         seed_random(7)
@@ -128,14 +116,14 @@ print(seed, random.random(), torch.rand(3).sum().item())
 
 
 class TestSeedDerivation:
-    def test_it_returns_none_only_when_the_run_is_unseeded(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_default_seed(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(pp_random, "RANDOM_SEED", None)
         assert derive_seed(0, "gen", "sample") is None
 
         monkeypatch.setattr(pp_random, "RANDOM_SEED", 99)
         assert derive_seed(1, "gen") == derive_seed(1, "gen", base=99)
 
-    def test_every_part_changes_the_derived_seed(self) -> None:
+    def test_seed_parts(self) -> None:
         reference = derive_seed(0, "generator", "sample", base=1234)
 
         assert reference != derive_seed(1, "generator", "sample", base=1234)
@@ -143,14 +131,14 @@ class TestSeedDerivation:
         assert reference != derive_seed(0, "generator", "other", base=1234)
         assert reference != derive_seed(0, "generator", "sample", base=1235)
 
-    def test_it_stays_within_the_range_pythonhashseed_accepts(self) -> None:
-        # flow.py passes a derived seed straight to PYTHONHASHSEED, which accepts [0, 4294967295].
-        seed = derive_seed(3, "generator", "sample", base=1234)
-
+    @given(base=st.integers(0, 2**32 - 1), parts=st.lists(st.text(max_size=30), max_size=4))
+    def test_seed_range(self, base: int, parts: list[str]) -> None:
+        seed = derive_seed(*parts, base=base)
+        assert seed == derive_seed(*parts, base=base)
         assert seed is not None
         assert 0 <= seed < 2**32
 
-    def test_the_derived_seed_and_its_draws_are_stable_across_processes(self) -> None:
+    def test_process_replay(self) -> None:
         outputs = {self._probe("0"), self._probe("424242")}
 
         assert len(outputs) == 1
@@ -175,21 +163,21 @@ def _unseeded_draw() -> int:
 
 
 class TestSeededDefaultRng:
-    def test_the_same_seed_replays_but_another_label_does_not(self) -> None:
+    def test_rng_replay(self) -> None:
         with seeded_default_rng(4242):
             first = _unseeded_draw()
         with seeded_default_rng(4242):
             assert _unseeded_draw() == first
         with seeded_default_rng(4242, label="another_model"):
-            assert _unseeded_draw() != first  # two generators in one run must not draw alike
+            assert _unseeded_draw() != first
 
-    def test_every_draw_from_one_call_site_differs(self) -> None:
+    def test_rng_sequence(self) -> None:
         with seeded_default_rng(4242):
             draws = [_unseeded_draw() for _ in range(8)]
 
         assert len(set(draws)) == 8
 
-    def test_a_generator_the_caller_seeded_itself_is_left_alone(self) -> None:
+    def test_explicit_rng_seed(self) -> None:
         with seeded_default_rng(4242):
             positional = np.random.default_rng(99).integers(0, 100, size=5)
             keyword = np.random.default_rng(seed=99).integers(0, 100, size=5)  # TabPFN calls it this way
@@ -197,14 +185,14 @@ class TestSeededDefaultRng:
         assert np.array_equal(positional, np.random.default_rng(99).integers(0, 100, size=5))
         assert np.array_equal(keyword, positional)
 
-    def test_a_draw_elsewhere_does_not_shift_a_call_site(self) -> None:
+    def test_rng_independence(self) -> None:
         with seeded_default_rng(4242):
-            np.random.default_rng()  # a warm-up that only the first run performs
+            np.random.default_rng()  # Only the first run draws here.
             cold = _unseeded_draw()
         with seeded_default_rng(4242):
             assert _unseeded_draw() == cold
 
-    def test_numpy_is_restored_even_when_the_body_raises(self) -> None:
+    def test_rng_restoration(self) -> None:
         before = np.random.default_rng
 
         with pytest.raises(RuntimeError), seeded_default_rng(1):
@@ -212,7 +200,7 @@ class TestSeededDefaultRng:
 
         assert np.random.default_rng is before
 
-    def test_it_replaces_numpy_only_for_a_seeded_run(self) -> None:
+    def test_rng_patching(self) -> None:
         before = np.random.default_rng
 
         with seeded_default_rng(None):
@@ -227,17 +215,17 @@ def _seeded_draw() -> tuple[float, float, float]:
 
 
 class TestDeterministicDecorator:
-    def test_seed_is_reproducible(self) -> None:
+    def test_decorator_replay(self) -> None:
         assert _seeded_draw(_random_seed=42) == _seeded_draw(_random_seed=42)
         assert _seeded_draw(_random_seed=42) != _seeded_draw(_random_seed=43)
 
-    def test_seed_zero_is_used_as_is_rather_than_treated_as_falsy(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_zero_seed(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(pp_random, "RANDOM_SEED", 42)
 
         assert _seeded_draw(_random_seed=0) == _seeded_draw(_random_seed=0)
         assert _seeded_draw(_random_seed=0) != _seeded_draw()  # equal if 0 fell back to RANDOM_SEED
 
-    def test_it_falls_back_to_the_seed_of_the_run(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_decorator_default_seed(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(pp_random, "RANDOM_SEED", 42)
         first = _seeded_draw()
 
@@ -245,8 +233,8 @@ class TestDeterministicDecorator:
 
         assert _seeded_draw() != first
 
-    def test_it_refuses_async_functions(self) -> None:
-        # Async functions should use make_rng instead
+    def test_reject_async(self) -> None:
+        # Async code uses a local RNG.
         with pytest.raises(TypeError, match="async"):
 
             @deterministic
