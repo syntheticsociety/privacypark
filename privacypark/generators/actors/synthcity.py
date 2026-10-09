@@ -107,6 +107,19 @@ class SynthCityActor(AbstractActor[SynthCityModelProtocol]):
             if isinstance(inner.device, torch.device):
                 inner.device = str(inner.device)
 
+            # synthcity calls be-great until it has enough valid rows, up to sampling_patience (500) times.
+            # We stop retrying early on, when be-great starts returning no valid rows.
+            def generate_or_stop(count: int, **kwargs: Any) -> pd.DataFrame:
+                rows = type(inner).generate(inner, count, **kwargs)
+                if rows.empty:
+                    raise RuntimeError(
+                        "be-great generates empty rows. The model may need more iterations (n_iter) "
+                        "or more training rows."
+                    )
+                return rows
+
+            inner.generate = generate_or_stop
+
         # generate() re-seeds from its own random_state when given one
         pinned = "random_state" in self._model_params or "random_state" in gen_params
         if (seed := self.seed) is not None and not pinned:
