@@ -21,7 +21,7 @@ from privacypark.generators.registry import register_provider
 _EPSILON_UNSET = object()
 
 # These GANs use DataProcessor to encode their inputs.
-_RAW_ARRAY_MODELS = frozenset({"pategan", "wgan", "dpautogan"})
+_RAW_ARRAY_MODELS = frozenset({"pategan", "wgan"})
 
 
 class TableDiffusionModelProtocol(Protocol):
@@ -51,7 +51,6 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
         import tablediffusion.models
 
         return {
-            "dpautogan": tablediffusion.models.DPautoGAN_Synthesiser,
             "wgan": tablediffusion.models.WGAN_Synthesiser,
             "pategan": tablediffusion.models.PATEGAN_Synthesiser,
             "tablediffusion": tablediffusion.models.TableDiffusion_Synthesiser,
@@ -69,6 +68,11 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
         mlflow_logging: bool = False,
         **model_params: Any,
     ) -> TableDiffusionModelProtocol:
+        if self._model_name == "dpautogan":
+            raise ValueError(
+                "tablediffusion:dpautogan is disabled: it uses fixed batches with a privacy accountant "
+                "that assumes random sampling, and assigns each training stage the full delta budget."
+            )
         # Keep epoch and epsilon for the later fitting step
         self._epoch_target = epoch_target
         self._epsilon_target = model_params.get("epsilon_target", _EPSILON_UNSET)

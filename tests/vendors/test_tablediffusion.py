@@ -9,12 +9,19 @@ from tests.generators.actor.helpers import MockModel, model_instance
 pytestmark = skip_unless_active("tablediffusion")
 
 
-@pytest.mark.parametrize("model_name", ["dpautogan", "pategan", "tablediffusion"])
+@pytest.mark.parametrize("model_name", ["pategan", "tablediffusion", "wgan"])
 def test_models_store_privacy_parameters(model_name):
     actor = make_actor("tablediffusion", model_name, {"cuda": False, "epsilon_target": 3.0, "delta": 4e-6})
     model = model_instance(actor)
 
     assert (model.epsilon_target, model._delta) == (3.0, 4e-6)
+
+
+def test_dpautogan_is_disabled():
+    actor = make_actor("tablediffusion", "dpautogan", {"cuda": False, "epsilon_target": 3.0})
+
+    with pytest.raises(ValueError, match=r"dpautogan is disabled"):
+        model_instance(actor)
 
 
 def test_rdp_alpha_grid_gains_orders():
@@ -55,7 +62,7 @@ def test_integer_codes_only_used_as_categories():
     assert generated.dtypes.to_dict() == data.dtypes.to_dict()
 
 
-@pytest.mark.parametrize("model_name", ["pategan", "wgan", "dpautogan"])
+@pytest.mark.parametrize("model_name", ["pategan", "wgan"])
 @pytest.mark.parametrize("missing_code", [False, True])
 def test_gans_encode_and_decode_categories_with_upstream_processor(model_name, missing_code, mocker):
     """Check the upstream processor with a mock model."""

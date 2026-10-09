@@ -209,7 +209,18 @@ def test_rapsoftmax_uses_privacy_parameters(sample_dataframe: pd.DataFrame, mock
     algorithm.return_value.fit.assert_called_once_with(answers.to.return_value)
 
 
-@pytest.mark.parametrize("model_name", ["dpautogan", "pategan", "wgan", "tablediffusion"])
+@pytest.mark.parametrize("epsilon", [1.0, None])
+def test_dpautogan_disabled(epsilon: float | None, mocker: Mock) -> None:
+    actor = actor_class("tablediffusion")("dpautogan", model_params={"epsilon_target": epsilon})
+    load_models = mocker.patch.object(actor, "_load_models")
+
+    with pytest.raises(ValueError, match=r"dpautogan is disabled."):
+        model_instance(actor)
+
+    load_models.assert_not_called()
+
+
+@pytest.mark.parametrize("model_name", ["pategan", "wgan", "tablediffusion"])
 def test_tablediffusion_passes_privacy_parameters(
     model_name: str, sample_dataframe: pd.DataFrame, mocker: Mock, mock_tablediffusion_processor: Mock
 ) -> None:
@@ -273,7 +284,7 @@ def test_tablediffusion_passes_discrete_columns_as_objects_and_restores_their_ty
     pd.testing.assert_series_equal(generated.dtypes, data.dtypes)
 
 
-@pytest.mark.parametrize("model_name", ["pategan", "wgan", "dpautogan"])
+@pytest.mark.parametrize("model_name", ["pategan", "wgan"])
 def test_tablediffusion_raw_array_generation_preserves_constant_columns(
     model_name: str, mocker: Mock, mock_tablediffusion_processor: Mock
 ) -> None:
@@ -296,10 +307,7 @@ def test_tablediffusion_raw_array_generation_preserves_constant_columns(
     pd.testing.assert_frame_equal(generated, expected)
 
 
-@pytest.mark.parametrize("model_name", ["wgan", "dpautogan"])
-def test_tablediffusion_tensor_samples_keep_training_columns(
-    model_name: str, mocker: Mock, mock_tablediffusion_processor: Mock
-) -> None:
+def test_tablediffusion_tensor_samples_keep_training_columns(mocker: Mock, mock_tablediffusion_processor: Mock) -> None:
     import torch
 
     class TensorModel(MockModel):
@@ -307,7 +315,7 @@ def test_tablediffusion_tensor_samples_keep_training_columns(
             return torch.tensor([[0.25, 0.75]], requires_grad=True).repeat(n, 1)
 
     data = pd.DataFrame({"minmax__first": [10.0, 20.0], "minmax__second": [-2.0, 2.0]})
-    actor = actor_class("tablediffusion")(model_name, model_params={"epsilon_target": 1.0})
+    actor = actor_class("tablediffusion")("wgan", model_params={"epsilon_target": 1.0})
     mocker.patch.object(actor, "_get_model_cls", return_value=TensorModel)
 
     model = actor.fit_model(data)
@@ -317,7 +325,7 @@ def test_tablediffusion_tensor_samples_keep_training_columns(
     pd.testing.assert_frame_equal(generated, expected)
 
 
-@pytest.mark.parametrize("model_name", ["pategan", "wgan", "dpautogan"])
+@pytest.mark.parametrize("model_name", ["pategan", "wgan"])
 @pytest.mark.parametrize("categorical_prefix", ["ordinal", "nominal_as_ordinal", "passthrough"])
 @pytest.mark.parametrize("missing_code", [False, True])
 def test_tablediffusion_raw_arrays_encode_categories_and_decode_highest_scores(
