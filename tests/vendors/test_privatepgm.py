@@ -8,7 +8,7 @@ import itertools
 import numpy as np
 import pandas as pd
 
-from mbi import Dataset, Domain, LinearMeasurement
+from mbi import Dataset, Domain, Factor, LinearMeasurement, estimation
 
 from privacypark.vendors.privatepgm import AIMModel, MSTModel
 from privacypark.vendors.privatepgm import mst as mst_module
@@ -72,16 +72,39 @@ def test_mst_spends_its_rho_in_three_equal_thirds(mocker) -> None:
     assert sum(spent) == pytest.approx(rho)
 
 
-def test_compressed_rare_categories_keep_their_mass() -> None:
-    counts = [100, 100, 100, 1, 1, 1]
-    df = pd.DataFrame({"a": [i for i, c in enumerate(counts) for _ in range(c)]})
-    data = Dataset(df, Domain.fromdict({"a": len(counts)}))
+def test_compressed_buckets_scale_measurements_and_queries() -> None:
+    counts = {"a": [10, 10, 10, 1, 1, 1], "b": [10, 10, 11, 1, 1], "c": [16, 17]}
+    data = Dataset(
+        pd.DataFrame({col: np.repeat(np.arange(len(sizes)), sizes) for col, sizes in counts.items()}),
+        Domain.fromdict({col: len(sizes) for col, sizes in counts.items()}),
+    )
+    measurements = [LinearMeasurement(np.array(values, dtype=float), (col,), 2.0) for col, values in counts.items()]
 
-    exact = np.asarray(data.project(("a",)).datavector(), dtype=float)
-    _, compressed, _ = compress_domain(data, [LinearMeasurement(exact, ("a",), 1.0)])
+    compressed_data, compressed, _ = compress_domain(data, measurements)
 
-    merged = np.asarray(compressed[0].noisy_measurement)
-    assert merged.tolist() == [100.0, 100.0, 100.0, 3.0]
+    assert np.asarray(compressed[0].noisy_measurement) == pytest.approx([10, 10, 10, 3 / np.sqrt(3)])
+    assert np.asarray(compressed[1].noisy_measurement) == pytest.approx([10, 10, 11, 2 / np.sqrt(2)])
+    for measurement in compressed:
+        marginal = compressed_data.project(measurement.clique)
+        factor = Factor(marginal.domain, marginal.datavector())
+        assert np.asarray(measurement.query(factor)) == pytest.approx(np.asarray(measurement.noisy_measurement))
+        assert measurement.stddev == 2.0
+    assert compressed[2] is measurements[2]
+
+
+def test_noisy_bucket_fits_near_true_count() -> None:
+    counts = np.array([1000] * 3 + [1] * 400)
+    data = Dataset(pd.DataFrame({"a": np.repeat(np.arange(counts.size), counts)}), Domain.fromdict({"a": counts.size}))
+    sigma = 20.0
+    noisy = counts + np.random.default_rng(7).normal(0, sigma, counts.size)
+    compressed_data, measurements, _ = compress_domain(data, [LinearMeasurement(noisy, ("a",), sigma)])
+
+    estimate = estimation.mirror_descent(compressed_data.domain, measurements, known_total=counts.sum(), iters=1000)
+
+    # The noisy sum is negative; the fitted count should still be near 400.
+    assert noisy[3:].sum() < 0
+    assert compressed_data.domain.size() == 4
+    assert float(estimate.project(("a",)).datavector()[-1]) == pytest.approx(400, abs=30)
 
 
 def test_workload_emptied_by_max_cells_is_reported() -> None:

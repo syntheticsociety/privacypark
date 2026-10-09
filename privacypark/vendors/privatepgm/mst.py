@@ -1,5 +1,6 @@
 import itertools
 
+import jax.numpy as jnp
 from mbi import Dataset, Domain, LinearMeasurement, estimation
 import networkx as nx
 import numpy as np
@@ -53,11 +54,15 @@ def compress_domain(data, measurements):
         supports[col] = sup
         if supports[col].all():
             new_measurements.append(M)
-        else:  # need to re-express measurement over the new domain
+        else:  # Merge rare labels into one bucket.
             y2 = np.append(y[sup], y[~sup].sum())
-            # PATCH: upstream shrinks this merged bin and undoes it in a query our mbi rejects, so we skip both.
-            # The bin is now trusted slightly too much, rather than fitted far too small.
-            new_measurements.append(LinearMeasurement(y2, M.clique, M.stddev))
+            m = y.size - y2.size + 1
+            y2[-1] /= np.sqrt(m)
+            # PATCH: mbi 1.1.0 requires a callable query instead of upstream's sparse matrix
+            scale = jnp.ones(y2.size).at[-1].set(1 / np.sqrt(m))
+            new_measurements.append(
+                LinearMeasurement(y2, M.clique, M.stddev, query=lambda factor, scale=scale: factor.datavector() * scale)
+            )
     undo_compress_fn = lambda data: reverse_data(data, supports)
     return transform_data(data, supports), new_measurements, undo_compress_fn
 
