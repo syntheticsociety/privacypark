@@ -1,13 +1,35 @@
 from __future__ import annotations
 
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pandas as pd
 import pytest
 
+from hypothesis import given
+from hypothesis import strategies as st
+
 from privacypark.generators.actors.realtabformer import N_CRITIC, REaLTabFormerActor
 
 from .helpers import MockModel, model_instance
+
+
+@given(
+    whole=st.none() | st.integers(-(10**12), 10**12),
+    places=st.integers(0, 6),
+    user_length=st.none() | st.integers(1, 30),
+)
+def test_number_length_follows_data_or_user_setting(whole, places, user_length) -> None:
+    # These fractions can be stored exactly as floats.
+    value = None if whole is None else whole + (2**-places if places else 0)
+    expected = max(10, len(f"{value:.{places}f}")) if value is not None else 10
+    params = {"numeric_precision": places}
+    if user_length is not None:
+        params["numeric_max_len"] = expected = user_length
+    actor = REaLTabFormerActor("tabular")
+    with patch.object(actor, "_get_model_cls", return_value=MockModel):
+        model = actor.build_model(pd.DataFrame({"x": [value, None]}), **params)
+
+    assert model.init_kwargs["numeric_max_len"] == expected
 
 
 def fitted_model(trained_epoch: float, kept_epoch: float | None) -> Mock:

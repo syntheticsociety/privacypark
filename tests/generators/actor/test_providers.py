@@ -377,7 +377,7 @@ def test_sdv_actor_sets_column_types_without_guessing(mocker: Mock) -> None:
 BUILD_DEFAULTS = {
     "tablediffusion": {"epoch_target": 100, "mlflow_logging": False},
     "begreat": {"llm": "distilgpt2", "save_strategy": "no"},
-    "realtabformer": {"epochs": 100, "save_total_limit": 1, "model_type": "mock_model"},
+    "realtabformer": {"epochs": 100, "save_total_limit": 1, "model_type": "mock_model", "numeric_max_len": 10},
     "mostlyai": {"max_training_time": 360.0, "verbose": 1},
     "dpmm": {
         "epsilon": 0.9,

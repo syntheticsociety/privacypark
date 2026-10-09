@@ -19,6 +19,21 @@ DEFAULT_MAX_TRAINING_TIME = 360.0
 PROGRESS_MESSAGES_PATH = Path("ModelStore", "model-data", "progress-messages.csv")
 
 
+def _check_decimal_places(data: pd.DataFrame, encoding_types: Mapping[str, str]) -> None:
+    """Reject fractions that mostlyai-engine 2.6.2 mistakes for whole numbers."""
+    for column, series in data.select_dtypes(include="number").items():
+        if encoding_types.get(column, "LANGUAGE_NUMERIC") != "LANGUAGE_NUMERIC":
+            continue
+        values = series.dropna()
+        if values.empty or (values % 1 == 0).all():
+            continue
+        if values.map(lambda value: "." not in format(value, "f").rstrip("0").rstrip(".")).all():
+            raise ValueError(
+                f"mostlyai:lm cannot use column {column!r}: it mistakes these values for whole numbers "
+                "after rounding to six decimal places. Use mostlyai:argn instead."
+            )
+
+
 @register_provider(
     "mostlyai",
     pixi_env="env-mostlyai",
@@ -47,6 +62,9 @@ class MostlyAIActor(AbstractActor[ModelProtocol]):
         differential_privacy: Mapping[str, Any] | None = None,
         **model_params: Any,
     ) -> ModelProtocol:
+        if self._model_name == "lm":
+            _check_decimal_places(data, model_params.get("tgt_encoding_types") or {})
+
         if differential_privacy is not None:
             from mostlyai.engine.domain import DifferentialPrivacyConfig
 

@@ -24,6 +24,32 @@ MAX_GEN_BATCH = 128
 N_CRITIC = 5
 
 
+def _max_formatted_number_length(data: pd.DataFrame, decimal_places: int) -> int:
+    """Return the character limit for numbers written as text by REaLTabFormer."""
+    max_length = 10
+    for column in data.select_dtypes(include="number"):
+        values = data[column].dropna()
+        if values.empty:
+            continue
+
+        # Omit decimal places only if every value in the column is a whole number.
+        try:
+            whole_numbers = values.astype(pd.Int64Dtype())
+        except (TypeError, ValueError):
+            formatted = values.map(lambda value: f"{value:.{decimal_places}f}".rstrip("0"))
+            # The longest parts before and after the point may come from different rows.
+            max_before_point = formatted.str.find(".").max()
+            if max_before_point > 0:
+                max_after_point = formatted.str.partition(".")[2].str.len().max()
+                # REaLTabFormer requires room for a digit after the point, even for "0.".
+                max_length = max(max_length, max_before_point + 1 + max(1, max_after_point))
+            else:
+                max_length = max(max_length, formatted.str.len().max())
+        else:
+            max_length = max(max_length, whole_numbers.astype(str).str.len().max())
+    return max_length
+
+
 class REaLTabFormerModelProtocol(Protocol):
     trainer_state: dict[str, Any] | None
 
@@ -44,9 +70,24 @@ class REaLTabFormerActor(AbstractActor[REaLTabFormerModelProtocol]):
 
     @staticmethod
     def _load_models() -> Mapping[str, type[Any]]:
-        from realtabformer import REaLTabFormer
+        from realtabformer import REaLTabFormer, rtf_sampler
 
-        return {TABULAR_MODEL: REaLTabFormer}
+        class REaLTabFormerWithZeroFix(REaLTabFormer):
+            def sample(self, *args: Any, **kwargs: Any) -> pd.DataFrame:
+                # PATCH: REaLTabFormer 0.2.4 removes the zero from "0.", leaving ".".
+                # Restore it so conversion to a number succeeds, including during training.
+                original_fix = rtf_sampler.fix_multi_decimal
+
+                def restore_zero(value: str) -> str:
+                    return original_fix("0." if value == "." else value)
+
+                rtf_sampler.fix_multi_decimal = restore_zero
+                try:
+                    return super().sample(*args, **kwargs)
+                finally:
+                    rtf_sampler.fix_multi_decimal = original_fix
+
+        return {TABULAR_MODEL: REaLTabFormerWithZeroFix}
 
     def build_model(
         self,
@@ -65,6 +106,11 @@ class REaLTabFormerActor(AbstractActor[REaLTabFormerModelProtocol]):
         # Keep checkpoints when the critic or a validation split needs them
         if self._fit_params.get("n_critic", N_CRITIC) <= 0 and model_params.get("train_size", 1.0) >= 1:
             model_params.setdefault("save_strategy", "no")
+
+        if "numeric_max_len" not in model_params:
+            model_params.setdefault(
+                "numeric_max_len", _max_formatted_number_length(data, model_params.get("numeric_precision", 4))
+            )
 
         self._set_seed(model_params, "random_state")
         return super().build_model(
