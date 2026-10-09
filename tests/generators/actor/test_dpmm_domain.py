@@ -6,7 +6,10 @@ import pandas as pd
 import pytest
 
 from privacypark.core.exceptions import UnknownParameterError
+from privacypark.generators.actors.base import DEFAULT_DELTA
 from privacypark.generators.actors.dpmm import PROCESSING_FRACTION, DPMMActor, build_domain
+
+from tests.generators.actor.helpers import model_instance
 
 
 def frame(**columns) -> pd.DataFrame:
@@ -66,6 +69,25 @@ def test_model_reserves_a_fixed_processing_budget(mocker: Mock) -> None:
     kwargs = model_cls.call_args.kwargs
     assert kwargs["epsilon"] == pytest.approx(2.0 * (1 - PROCESSING_FRACTION))
     assert kwargs["proc_epsilon"] == pytest.approx(2.0 * PROCESSING_FRACTION)
+
+
+def test_model_defaults_and_recorded_budget(mocker: Mock) -> None:
+    instance = actor(model_params={"epsilon": 1.0})
+    model_cls = mocker.patch.object(instance, "_get_model_cls", return_value=Mock()).return_value
+    model_cls.return_value.gen.generator.rho = 0.25
+
+    model_instance(instance)
+
+    assert model_cls.call_args.kwargs == {
+        "epsilon": 0.9,
+        "proc_epsilon": 0.1,
+        "delta": DEFAULT_DELTA,
+        "n_jobs": 2,
+        "max_model_size": None,
+        "compress": True,
+        "gen_kwargs": {},
+    }
+    assert instance.run_metadata == {"delta": DEFAULT_DELTA, "cdp_rho": 0.25}
 
 
 @pytest.mark.parametrize(

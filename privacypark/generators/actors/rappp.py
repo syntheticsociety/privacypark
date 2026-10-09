@@ -7,12 +7,20 @@ from typing import Any, Protocol
 
 import pandas as pd
 
-from privacypark.generators.actors.base import AbstractActor, reject_missing_values, validate_privacy_budget
+from privacypark.generators.actors.base import (
+    DEFAULT_DELTA,
+    AbstractActor,
+    reject_missing_values,
+    validate_privacy_budget,
+)
 from privacypark.generators.columns import identify_column_types
 from privacypark.generators.registry import register_provider
 
 
 class RAPppModelProtocol(Protocol):
+    epsilon: float
+    run_info: dict[str, Any]
+
     def fit(self, data: pd.DataFrame, **kwargs: Any) -> Any: ...
     def sample(self, count: int) -> pd.DataFrame: ...
 
@@ -27,7 +35,7 @@ class RAPppModelProtocol(Protocol):
     env_vars={"TF_CPP_MIN_LOG_LEVEL": "3"},
 )
 class RAPppActor(AbstractActor[RAPppModelProtocol]):
-    """Run RAP++ with its fixed ``delta = 1 / n²``."""
+    """Run RAP++."""
 
     @classmethod
     def _load_models(cls) -> Mapping[str, type[Any]]:
@@ -55,22 +63,12 @@ class RAPppActor(AbstractActor[RAPppModelProtocol]):
         epsilon: float | None = None,
         delta: float | None = None,
     ) -> None:
-        actual_delta = 1 / max(1, len(data)) ** 2
-        validate_privacy_budget(epsilon if epsilon is not None else 1.0, delta)
-        if delta is not None and delta < actual_delta:
-            raise ValueError(f"RAP++ fixes delta at 1/n^2 ({actual_delta:g}), above the requested {delta:g}.")
-        if epsilon is not None:
-            self._log_info(
-                "Fitting RAP++ at epsilon=%g; delta is fixed by the library at 1/n^2 = %g",
-                epsilon,
-                actual_delta,
-            )
-        else:
-            self._log_warning(
-                "No 'epsilon' configured in fit_params for rappp: the library's default budget "
-                "(epsilon=1.0) is used and nothing in the workflow records it."
-            )
-        model.fit(data, **({"epsilon": epsilon} if epsilon is not None else {}))
+        epsilon = model.epsilon if epsilon is None else epsilon
+        delta = DEFAULT_DELTA if delta is None else delta
+        validate_privacy_budget(epsilon, delta)
+        model.fit(data, epsilon=epsilon, delta=delta)
+        self.run_metadata.update(model.run_info)
+        self.run_metadata["epsilon"] = epsilon
 
     def generate(self, model: RAPppModelProtocol, count: int) -> pd.DataFrame:
         """Sample ``count`` rows and unpack the vendor's object array."""

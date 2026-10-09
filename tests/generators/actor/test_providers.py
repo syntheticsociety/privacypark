@@ -143,14 +143,6 @@ def test_rap_rejects_the_unknown_code_the_encoder_writes(mocker: Mock) -> None:
         actor.fit_model(pd.DataFrame({"age": [-1, 0, 1]}))
 
 
-@pytest.mark.parametrize("epsilon", [None, 1.0])
-def test_rappp_rejects_a_delta_below_its_fixed_value(epsilon: float | None) -> None:
-    actor = actor_class("rappp")("rappp")
-
-    with pytest.raises(ValueError, match="fixes delta"):
-        actor.fit(Mock(), pd.DataFrame({"x": range(100)}), epsilon=epsilon, delta=1e-9)
-
-
 def tabpfn_actor(mocker: Mock, *, max_rows: int, max_features: int):
     actor = actor_class("tabpfn")("tabpfn_unsupervised")
     mocker.patch.object(actor, "limits", return_value=(max_rows, max_features))
@@ -380,19 +372,12 @@ BUILD_DEFAULTS = {
     "begreat": {"llm": "distilgpt2", "save_strategy": "no"},
     "realtabformer": {"epochs": 100, "save_total_limit": 1, "model_type": "mock_model", "numeric_max_len": 10},
     "mostlyai": {"max_training_time": 360.0, "verbose": 1},
-    "dpmm": {
-        "epsilon": 0.9,
-        "proc_epsilon": 0.1,
-        "delta": 1e-5,
-        "n_jobs": 2,
-        "max_model_size": None,
-        "compress": True,
-    },
 }
-MODEL_PARAMS = {"privatepgm": {"epsilon": 1.0, "delta": 1e-9}, "dpmm": {"epsilon": 1.0}}
+MODEL_PARAMS = {"privatepgm": {"epsilon": 1.0, "delta": 1e-9}}
 
 
-@pytest.mark.parametrize("provider", PROVIDERS)
+# dpmm reads its mechanism's rho while building: tests/generators/actor/test_dpmm_domain.py
+@pytest.mark.parametrize("provider", [provider for provider in PROVIDERS if provider != "dpmm"])
 def test_providers_build_model_from_model_params(provider: str, mocker: Mock) -> None:
     model_params = MODEL_PARAMS.get(provider, {"extra_model": "val"})
     actor = actor_class(provider)("mock_model", model_params=model_params)

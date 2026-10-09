@@ -93,7 +93,7 @@ class RAPSoftmaxModel(RAPBase):
     default_T = 25
     max_idxs = 10000
 
-    def fit(self, df, epsilon, delta=1e-6, T=None, domain=None, device="cuda"):
+    def fit(self, df, epsilon, delta, T=None, domain=None, device="cuda"):
         if isinstance(domain, str):
             import json
 
@@ -142,6 +142,8 @@ class RAPSoftmaxModel(RAPBase):
             "marginals_per_round": self.samples_per_round,
             "max_steps_per_round": self.max_iters,
             "max_queries_per_step": self.max_idxs,
+            "delta": delta,
+            "cdp_rho": rho,
         }
 
 

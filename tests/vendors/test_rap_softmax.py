@@ -65,3 +65,13 @@ def test_defaults_follow_upstream(monkeypatch) -> None:
     assert calls[0]["max_idxs"] == 10000
     expected_eps0, _ = get_per_round_budget_zCDP(1.0, 1e-6, 25 * 2, alpha=model.alpha)
     assert calls[0]["eps0"] == pytest.approx(expected_eps0)
+
+
+def test_records_delta_and_rho(monkeypatch) -> None:
+    record_algo_calls(monkeypatch)
+    model = RAPSoftmaxModel()
+
+    model.fit(DATA, epsilon=1.0, delta=1e-9, domain=DOMAIN, device="cpu")
+
+    assert model.run_info["delta"] == 1e-9
+    assert model.run_info["cdp_rho"] == get_per_round_budget_zCDP(1.0, 1e-9, MAX_ROUNDS * 2)[1]

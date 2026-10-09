@@ -7,7 +7,7 @@ from typing import Any, Protocol
 
 import pandas as pd
 
-from privacypark.generators.actors.base import AbstractActor, DomainMixin, validate_privacy_budget
+from privacypark.generators.actors.base import DEFAULT_DELTA, AbstractActor, DomainMixin, validate_privacy_budget
 from privacypark.generators.devices import torch_device
 from privacypark.generators.registry import register_provider
 
@@ -74,6 +74,7 @@ class RAPActor(DomainMixin, AbstractActor[RAPModelProtocol]):
         device: str | None = None,
     ) -> None:
         if epsilon is not None:
+            delta = DEFAULT_DELTA if delta is None else delta
             validate_privacy_budget(epsilon, delta)
         # model.fit() defaults to "cuda", which is not available on a CPU-only machine
         params = {

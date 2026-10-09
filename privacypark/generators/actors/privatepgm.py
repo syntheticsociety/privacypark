@@ -8,7 +8,13 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from privacypark.generators.actors.base import AbstractActor, DomainMixin, ModelProtocol, validate_privacy_budget
+from privacypark.generators.actors.base import (
+    DEFAULT_DELTA,
+    AbstractActor,
+    DomainMixin,
+    ModelProtocol,
+    validate_privacy_budget,
+)
 from privacypark.generators.registry import register_provider
 
 
@@ -45,9 +51,12 @@ class PrivatePGMActor(DomainMixin, AbstractActor[ModelProtocol]):
 
         return {"aim": AIMModel, "mst": MSTModel}
 
-    def build_model(self, data: pd.DataFrame, *, epsilon: float, delta: float = 1e-9) -> ModelProtocol:
+    def build_model(self, data: pd.DataFrame, *, epsilon: float, delta: float = DEFAULT_DELTA) -> ModelProtocol:
+        from privacypark.vendors.privatepgm.cdp2adp import cdp_rho
+
         # AIM and MST turn this budget into rho the moment fit() starts
         validate_privacy_budget(epsilon, delta)
+        self.run_metadata.update(delta=delta, cdp_rho=cdp_rho(epsilon, delta))
         return super().build_model(data, epsilon=epsilon, delta=delta)
 
     def prepare_data(self, data: pd.DataFrame) -> pd.DataFrame:

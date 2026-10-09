@@ -59,6 +59,10 @@ def reject_missing_values(data: pd.DataFrame, library: str) -> None:
     )
 
 
+# Use the same default delta across approximate-DP providers
+DEFAULT_DELTA = 1e-9
+
+
 def validate_privacy_budget(epsilon: float, delta: float | None = None) -> None:
     """Reject budgets that the accountants would turn into a crash or into pure noise."""
     if epsilon is None or epsilon <= 0:

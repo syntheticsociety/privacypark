@@ -7,7 +7,7 @@ from typing import Any, Protocol
 
 import pandas as pd
 
-from privacypark.generators.actors.base import AbstractActor, BoundsMixin, validate_privacy_budget
+from privacypark.generators.actors.base import DEFAULT_DELTA, AbstractActor, BoundsMixin, validate_privacy_budget
 from privacypark.generators.columns import identify_column_types
 from privacypark.generators.registry import register_provider
 
@@ -15,7 +15,6 @@ from privacypark.generators.registry import register_provider
 PROCESSING_FRACTION = 0.1
 NUM_CPUS = 2  # CPU slots reserved per run (default for dpmm)
 _DEFAULT_EPSILON = 1.0
-_DEFAULT_DELTA = 1e-5
 
 
 class DPMMModelProtocol(Protocol):
@@ -93,7 +92,7 @@ class DPMMActor(BoundsMixin, AbstractActor[DPMMModelProtocol]):
         data: pd.DataFrame,
         *,
         epsilon: float = _DEFAULT_EPSILON,
-        delta: float = _DEFAULT_DELTA,
+        delta: float = DEFAULT_DELTA,
         n_jobs: int = NUM_CPUS,
         max_model_size: float | None = None,
         compress: bool = True,
@@ -108,7 +107,7 @@ class DPMMActor(BoundsMixin, AbstractActor[DPMMModelProtocol]):
             proc_epsilon,
             delta,
         )
-        return super().build_model(
+        pipeline = super().build_model(
             data,
             epsilon=epsilon - proc_epsilon,
             proc_epsilon=proc_epsilon,
@@ -117,6 +116,9 @@ class DPMMActor(BoundsMixin, AbstractActor[DPMMModelProtocol]):
             max_model_size=max_model_size,
             compress=compress,
         )
+        # PrivBayes exposes the rho of its measurement half; its structure step is pure-DP
+        self.run_metadata.update(delta=delta, cdp_rho=pipeline.gen.generator.rho)
+        return pipeline
 
     def fit(self, model: DPMMModelProtocol, data: pd.DataFrame) -> None:
         """Fit with the declared domain and run seed."""
