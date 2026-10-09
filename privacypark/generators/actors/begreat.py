@@ -14,9 +14,6 @@ from privacypark.generators.actors.base import AbstractActor, BoundsMixin
 from privacypark.generators.registry import register_provider
 
 
-# sample() can return too few rows without raising an error
-MAX_SAMPLE_ATTEMPTS = 4
-
 # Keep full batches even when only a few rows are needed
 DEFAULT_SAMPLE_BATCH = 100
 
@@ -111,9 +108,9 @@ class BeGreatActor(BoundsMixin, AbstractActor[GReaTModelProtocol]):
 
     def _clean_sample(self, frame: pd.DataFrame) -> pd.DataFrame:
         """Restore names and labels, then drop rows with unknown categories."""
+        frame = frame.apply(lambda values: values.map(_unescape)).rename(columns=self._names)
         if frame.empty:
             return frame
-        frame = frame.apply(lambda values: values.map(_unescape)).rename(columns=self._names)
         valid = pd.Series(True, index=frame.index)
         for column, allowed in self._allowed_values.items():
             values = frame[column]
@@ -124,20 +121,18 @@ class BeGreatActor(BoundsMixin, AbstractActor[GReaTModelProtocol]):
     def generate(
         self, model: GReaTModelProtocol, count: int, *, device: str = "auto", **gen_params: Any
     ) -> pd.DataFrame:
-        """Sample ``count`` rows, rejecting unknown categories and retrying as needed."""
+        """Sample once and drop rows with unknown categories.
+
+        be-great can return invalid rows with unknown categories. While users might detect and
+        retry them, we conservatively drop them to avoid returning invalid data.
+        """
         gen_params = self._sample_params(device, gen_params)
         self.run_metadata["rejected_rows"] = 0
-        frames: list[pd.DataFrame] = []
-        generated = 0
-        for attempt in range(MAX_SAMPLE_ATTEMPTS):
-            remaining = count - generated
-            frame = self._clean_sample(model.sample(n_samples=remaining, **gen_params))
-            if not frame.empty:
-                frames.append(frame)
-                generated += len(frame)
-            if generated >= count:
-                return pd.concat(frames, ignore_index=True).iloc[:count]
+        # be-great truncates batches before we can filter unknown categories.
+        n_samples = count if gen_params.get("guided_sampling") else max(count, gen_params["k"])
+        sample = model.sample(n_samples=n_samples, **gen_params)
+        if sample.empty:
             self._log_warning(
-                "Attempt %d of %d returned %d of %d rows", attempt + 1, MAX_SAMPLE_ATTEMPTS, generated, count
+                "be-great generated an empty dataset. Check gen_params.max_length and the training settings."
             )
-        raise RuntimeError(f"be-great returned {generated} of {count} rows after {MAX_SAMPLE_ATTEMPTS} attempts.")
+        return self._clean_sample(sample)

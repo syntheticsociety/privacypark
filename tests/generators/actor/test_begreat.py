@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pandas as pd
 import pytest
 
-from privacypark.generators.actors.begreat import DEFAULT_SAMPLE_BATCH, MAX_SAMPLE_ATTEMPTS, BeGreatActor
+from privacypark.generators.actors.begreat import DEFAULT_SAMPLE_BATCH, BeGreatActor
 
 
 @pytest.mark.parametrize("options", [{}, {"max_length": 200}])
@@ -26,7 +26,7 @@ def test_generation_options(options: dict) -> None:
 
 
 @pytest.mark.parametrize("batch", [None, 25])
-def test_retries_unknown_categories(batch: int | None) -> None:
+def test_filters_unknown_categories_in_one_call(batch: int | None) -> None:
     data = pd.DataFrame(
         {
             "passthrough__bit": ["0", "1"],
@@ -43,31 +43,60 @@ def test_retries_unknown_categories(batch: int | None) -> None:
             "passthrough_extra__count": [15.5] * 5,
         }
     )
-    second = data.iloc[[1]].astype({"ordinal_manual__level": float, "ordinal_auto__grade": float})
     model = Mock()
-    model.sample.side_effect = [first, second]
+    model.sample.return_value = first
     actor = BeGreatActor("great")
     actor.fit(model, data)
 
     generated = actor.generate(model, 2, **({"k": batch} if batch is not None else {}))
 
-    pd.testing.assert_frame_equal(generated, pd.concat([first.iloc[[0]], second], ignore_index=True))
+    pd.testing.assert_frame_equal(generated, first.iloc[[0]])
     assert json.loads(json.dumps(actor.run_metadata))["rejected_rows"] == 4
-    assert [call.kwargs["n_samples"] for call in model.sample.call_args_list] == [2, 1]
-    assert all(call.kwargs["k"] == (batch or DEFAULT_SAMPLE_BATCH) for call in model.sample.call_args_list)
+    model.sample.assert_called_once_with(
+        n_samples=batch or DEFAULT_SAMPLE_BATCH, k=batch or DEFAULT_SAMPLE_BATCH, device="auto"
+    )
 
 
-def test_stops_after_repeated_unknown_categories() -> None:
+@pytest.mark.parametrize("labels", [[], ["no"]])
+def test_empty_dataset_without_retrying(labels: list[str]) -> None:
     model = Mock()
-    model.sample.return_value = pd.DataFrame({"passthrough__bit": ["no"]})
+    model.sample.return_value = pd.DataFrame({"bit": labels})
     actor = BeGreatActor("great")
     actor.fit(model, pd.DataFrame({"passthrough__bit": ["0", "1"]}))
 
-    with pytest.raises(RuntimeError, match=f"returned 0 of 1 rows after {MAX_SAMPLE_ATTEMPTS} attempts"):
-        actor.generate(model, 1)
+    generated = actor.generate(model, 1)
 
-    assert model.sample.call_count == MAX_SAMPLE_ATTEMPTS
-    assert actor.run_metadata["rejected_rows"] == MAX_SAMPLE_ATTEMPTS
+    assert generated.empty
+    assert generated.columns.tolist() == ["passthrough__bit"]
+    model.sample.assert_called_once()
+    assert actor.run_metadata["rejected_rows"] == len(labels)
+
+
+@pytest.mark.parametrize("kept", [20, 75])
+def test_output_row_count(kept: int) -> None:
+    model = Mock()
+    model.sample.return_value = pd.DataFrame({"bit": ["0"] * kept + ["no"] * 25})
+    actor = BeGreatActor("great", gen_params={"k": 10})
+    actor.fit(model, pd.DataFrame({"passthrough__bit": ["0", "1"]}))
+
+    generated = actor.generate_data(model, 50)
+
+    assert generated["passthrough__bit"].tolist() == ["0"] * min(kept, 50)
+    assert generated.index.tolist() == list(range(min(kept, 50)))
+    assert actor.run_metadata["rejected_rows"] == 25
+    model.sample.assert_called_once_with(n_samples=50, k=10, device="auto")
+
+
+@pytest.mark.parametrize(("guided", "asked"), [(False, DEFAULT_SAMPLE_BATCH), (True, 3)])
+def test_asks_for_a_whole_batch_unless_sampling_is_guided(guided: bool, asked: int) -> None:
+    model = Mock()
+    model.sample.return_value = pd.DataFrame({"passthrough__bit": ["0"] * asked})
+    actor = BeGreatActor("great")
+    actor.fit(model, pd.DataFrame({"passthrough__bit": ["0", "1"]}))
+
+    actor.generate(model, 3, guided_sampling=guided)
+
+    assert model.sample.call_args.kwargs["n_samples"] == asked
 
 
 def test_keeps_missing_values_only_in_columns_with_missing_values() -> None:
