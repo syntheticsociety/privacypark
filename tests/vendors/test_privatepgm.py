@@ -8,7 +8,7 @@ import itertools
 import numpy as np
 import pandas as pd
 
-from mbi import Dataset, Domain, Factor, LinearMeasurement, estimation
+from mbi import CliqueVector, Dataset, Domain, Factor, LinearMeasurement, estimation, marginal_loss
 
 from privacypark.vendors.privatepgm import AIMModel, MSTModel
 from privacypark.vendors.privatepgm import mst as mst_module
@@ -92,6 +92,21 @@ def test_compressed_buckets_scale_measurements_and_queries() -> None:
     assert compressed[2] is measurements[2]
 
 
+def test_uncompress_restores_large_codes_from_uint8_samples() -> None:
+    domain = Domain.fromdict({"a": 300})
+    data = Dataset({"a": [257, 299, 256, 298]}, domain)
+    noisy = np.zeros(300)
+    noisy[[257, 299]] = 10
+    compressed, _, undo = compress_domain(data, [LinearMeasurement(noisy, ("a",), 1.0)])
+    sample = Dataset({"a": compressed.to_dict()["a"].astype(np.uint8)}, compressed.domain)
+
+    restored = undo(sample)
+
+    assert restored.domain == domain
+    np.testing.assert_array_equal(restored.to_dict()["a"][:2], [257, 299])
+    assert set(restored.to_dict()["a"][2:]) <= set(range(300)) - {257, 299}
+
+
 def test_noisy_bucket_fits_near_true_count() -> None:
     counts = np.array([1000] * 3 + [1] * 400)
     data = Dataset(pd.DataFrame({"a": np.repeat(np.arange(counts.size), counts)}), Domain.fromdict({"a": counts.size}))
@@ -99,7 +114,9 @@ def test_noisy_bucket_fits_near_true_count() -> None:
     noisy = counts + np.random.default_rng(7).normal(0, sigma, counts.size)
     compressed_data, measurements, _ = compress_domain(data, [LinearMeasurement(noisy, ("a",), sigma)])
 
-    estimate = estimation.mirror_descent(compressed_data.domain, measurements, known_total=counts.sum(), iters=1000)
+    estimate = estimation.MirrorDescent().estimate(
+        compressed_data.domain, measurements, known_total=counts.sum(), iters=1000
+    )
 
     # The noisy sum is negative; the fitted count should still be near 400.
     assert noisy[3:].sum() < 0
@@ -117,7 +134,6 @@ def test_workload_emptied_by_max_cells_is_reported() -> None:
 
 @pytest.mark.parametrize("model_name", ["mst", "aim"])
 def test_float_coded_bins_are_accepted(model_name: str) -> None:
-    """The kbin encoder returns values in a float64 column, but mbi needs integers."""
     rng = np.random.default_rng(0)
     data = pd.DataFrame(
         {"a": rng.integers(0, 8, 200).astype(np.float64), "b": rng.integers(0, 5, 200).astype(np.float64)}
@@ -136,3 +152,29 @@ def test_fit_rejects_codes_outside_the_provided_domain(model_class) -> None:
 
     with pytest.raises(ValueError, match="does not match the encoded data"):
         model_class(epsilon=1.0).fit(data, domain={"a": 2, "b": 2})
+
+
+def test_loss_weighs_each_measurement_by_its_inverse_variance() -> None:
+    domain = Domain.fromdict({"a": 2})
+
+    def loss(first_residual: float, second_residual: float) -> float:
+        measurements = [
+            LinearMeasurement(np.array([first_residual, 0.0]), ("a",), stddev=1.0),
+            LinearMeasurement(np.array([second_residual, 0.0]), ("a",), stddev=2.0),
+        ]
+        loss_fn = marginal_loss.from_linear_measurements(measurements, domain=domain)
+        return float(loss_fn(CliqueVector.zeros(domain, [("a",)])))
+
+    assert loss(1.0, 0.0) / loss(0.0, 1.0) == pytest.approx(4.0)
+
+
+@pytest.mark.parametrize("model_class", [MSTModel, AIMModel])
+def test_sample_preserves_column_order(mocker, model_class) -> None:
+    sample = Dataset({"b": [1, 0], "a": [0, 1]}, Domain.fromdict({"a": 2, "b": 2}))
+    model = model_class(epsilon=1.0)
+    model.model = mocker.Mock()
+    model.model.synthetic_data.return_value = sample
+    if isinstance(model, MSTModel):
+        model.undo_compress_fn = lambda data: data
+
+    pd.testing.assert_frame_equal(model.sample(2), pd.DataFrame({"a": [0, 1], "b": [1, 0]}))

@@ -89,24 +89,24 @@ env-synthcity = {features = ["cuda", "synthcity", "torch21-gpu", "min-reqs", "py
 env-synthcity-cpu = {features = ["portable", "synthcity", "torch21-cpu", "mkl", "min-reqs", "py310"], no-default-feature = true, solve-group = "synthcity-cpu"}
 env-ctabgan = {features = ["cuda", "ctabgan", "torch-gpu", "min-reqs", "py312"], no-default-feature = true, solve-group = "ctabgan"}
 env-tabpfn = {features = ["cuda", "torch-gpu", "tabpfn", "min-reqs", "py314"], no-default-feature = true, solve-group = "tabpfn"}
-env-privatepgm = {features = ["cuda", "privatepgm", "jax-gpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "privatepgm"}
+env-privatepgm = {features = ["cuda", "privatepgm", "privatepgm-jax-gpu", "min-reqs", "py311"], no-default-feature = true, solve-group = "privatepgm"}
 env-tablediffusion = {features = ["cuda", "tablediffusion", "tablediffusion-gpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "tablediffusion"}
 env-tests-dpart = {features = ["portable", "dpart", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "dpart"}
 env-tests-sdv = {features = ["portable", "sdv", "min-reqs", "py314", "tests"], no-default-feature = true, solve-group = "sdv"}
 env-tests-synthcity = {features = ["cuda", "synthcity", "torch21-gpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "synthcity"}
 env-tests-synthcity-cpu = {features = ["portable", "synthcity", "torch21-cpu", "mkl", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "synthcity-cpu"}
 env-tests-ctabgan = {features = ["cuda", "ctabgan", "torch-gpu", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "ctabgan"}
-env-tests-privatepgm = {features = ["cuda", "privatepgm", "jax-gpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "privatepgm"}
+env-tests-privatepgm = {features = ["cuda", "privatepgm", "privatepgm-jax-gpu", "min-reqs", "py311", "tests"], no-default-feature = true, solve-group = "privatepgm"}
 env-tests-tablediffusion = {features = ["cuda", "tablediffusion", "tablediffusion-gpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "tablediffusion"}
 env-tests-tabpfn = {features = ["cuda", "torch-gpu", "tabpfn", "min-reqs", "py314", "tests"], no-default-feature = true, solve-group = "tabpfn"}
 # CUDA-free versions of the four GPU environments
 env-ctabgan-cpu = {features = ["portable", "ctabgan", "torch-cpu", "mkl", "min-reqs", "py312"], no-default-feature = true, solve-group = "ctabgan-cpu"}
 env-tabpfn-cpu = {features = ["portable", "torch-cpu", "mkl", "tabpfn", "min-reqs", "py314"], no-default-feature = true, solve-group = "tabpfn-cpu"}
-env-privatepgm-cpu = {features = ["portable", "privatepgm", "jax-cpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "privatepgm-cpu"}
+env-privatepgm-cpu = {features = ["portable", "privatepgm", "privatepgm-jax-cpu", "min-reqs", "py311"], no-default-feature = true, solve-group = "privatepgm-cpu"}
 env-tablediffusion-cpu = {features = ["portable", "tablediffusion", "tablediffusion-cpu", "mkl", "min-reqs", "py310"], no-default-feature = true, solve-group = "tablediffusion-cpu"}
 env-tests-ctabgan-cpu = {features = ["portable", "ctabgan", "torch-cpu", "mkl", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "ctabgan-cpu"}
 env-tests-tabpfn-cpu = {features = ["portable", "torch-cpu", "mkl", "tabpfn", "min-reqs", "py314", "tests"], no-default-feature = true, solve-group = "tabpfn-cpu"}
-env-tests-privatepgm-cpu = {features = ["portable", "privatepgm", "jax-cpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "privatepgm-cpu"}
+env-tests-privatepgm-cpu = {features = ["portable", "privatepgm", "privatepgm-jax-cpu", "min-reqs", "py311", "tests"], no-default-feature = true, solve-group = "privatepgm-cpu"}
 env-tests-tablediffusion-cpu = {features = ["portable", "tablediffusion", "tablediffusion-cpu", "mkl", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "tablediffusion-cpu"}
 # Torch providers use CPU or CUDA conda builds instead of CUDA-heavy PyPI wheels.
 env-mostlyai = {features = ["cuda", "torch-gpu", "mostlyai", "min-reqs", "py312"], no-default-feature = true, solve-group = "mostlyai"}
@@ -184,12 +184,18 @@ pytorch = {version = "==2.1.0", channel="pytorch"}
 [tool.pixi.feature.torch21-cpu.dependencies]
 pytorch-cpu = "2.1.*"
 
-# JAX, shared by privatepgm and rappp
+# JAX for RAP++
 [tool.pixi.feature.jax-gpu.pypi-dependencies]
 jax = {version = "==0.6.2", extras = ["cuda12"]}
 
 [tool.pixi.feature.jax-cpu.pypi-dependencies]
 jax = "==0.6.2"
+
+[tool.pixi.feature.privatepgm-jax-gpu.pypi-dependencies]
+jax = {version = ">=0.9,<0.10", extras = ["cuda12"]}
+
+[tool.pixi.feature.privatepgm-jax-cpu.pypi-dependencies]
+jax = ">=0.9,<0.10"
 
 [tool.pixi.feature.tests.dependencies]
 pytest = "*"
@@ -265,7 +271,7 @@ joblib = "*"
 scikit-learn = ">=1.6.1,<2"
 [tool.pixi.feature.privatepgm.pypi-dependencies]
 tensorflow = ">=2.19,<2.20"
-mbi = {git = "https://github.com/ryan112358/mbi.git", rev = "97d9bf16449bfcaee1f9f558833e76056894e4e5"}
+mbi = "==2.0.0"
 fastparquet = "*"
 
 [tool.pixi.feature.tablediffusion.dependencies]
@@ -414,7 +420,7 @@ site-package-path = [
     ".pixi/envs/env-synthcity/lib/python3.10/site-packages",
     ".pixi/envs/env-ctabgan-cpu/lib/python3.10/site-packages",
     ".pixi/envs/env-tabpfn-cpu/lib/python3.10/site-packages",
-    ".pixi/envs/env-privatepgm-cpu/lib/python3.10/site-packages",
+    ".pixi/envs/env-privatepgm-cpu/lib/python3.11/site-packages",
     ".pixi/envs/env-dpmm/lib/python3.11/site-packages",
     ".pixi/envs/env-synthyverse-cpu/lib/python3.12/site-packages",
     ".pixi/envs/env-mostlyai-cpu/lib/python3.12/site-packages",

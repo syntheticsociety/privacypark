@@ -60,7 +60,7 @@ def filter_candidates(candidates, model, size_limit):
     free_cliques = downward_closure(model.cliques)
     for cl in candidates:
         cond1 = (
-                    junction_tree.hypothetical_model_size(model.domain, model.cliques + [cl]) <= size_limit
+                    junction_tree.hypothetical_model_size(model.domain, (*model.cliques, cl)) <= size_limit
         )
         cond2 = cl in free_cliques
         if cond1 or cond2:
@@ -150,7 +150,9 @@ class AIM(Mechanism):
             y = x + self.gaussian_noise(sigma, x.size)
             measurements.append(LinearMeasurement(y, cl, stddev=sigma))
 
-        model = estimation.mirror_descent(data.domain, measurements, iters=self.max_iters, callback_fn=lambda *_: None)
+        model = estimation.MirrorDescent().estimate(
+            data.domain, measurements, iters=self.max_iters, callback_fn=lambda *_: None
+        )
 
         # Precompute domain sizes for all candidates
         domain_sizes = {cl: data.domain.size(cl) for cl in candidates}
@@ -204,15 +206,15 @@ class AIM(Mechanism):
 
             pcliques = list(set(M.clique for M in measurements))
             potentials = model.potentials.expand(pcliques)
-            model = estimation.mirror_descent(
-                data.domain, measurements, iters=self.max_iters, potentials=potentials, callback_fn=lambda *_: None
+            model = estimation.MirrorDescent().estimate(
+                data.domain, measurements, iters=self.max_iters, warm_start=potentials, callback_fn=lambda *_: None
             )
             w = model.project(cl).datavector()
             if np.linalg.norm(w - z, 1) <= sigma * np.sqrt(2 / np.pi) * n:
                 sigma /= 2
                 epsilon *= 2
 
-        return estimation.mirror_descent(data.domain, measurements, iters=self.max_iters, potentials=potentials)
+        return estimation.MirrorDescent().estimate(data.domain, measurements, iters=self.max_iters, warm_start=potentials)
 
 
 

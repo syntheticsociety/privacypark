@@ -4,6 +4,7 @@ import jax.numpy as jnp
 from mbi import Dataset, Domain, LinearMeasurement, estimation
 import networkx as nx
 import numpy as np
+import pandas as pd
 from scipy.cluster.hierarchy import DisjointSet
 from scipy.special import logsumexp
 
@@ -27,7 +28,7 @@ def MST(data, epsilon, delta):
     data, log1, undo_compress_fn = compress_domain(data, log1)
     cliques = select(data, rho / 3.0, log1)
     log2 = measure(data, cliques, sigma)
-    est = estimation.mirror_descent(data.domain, log1 + log2, iters=10000)
+    est = estimation.MirrorDescent().estimate(data.domain, log1 + log2, iters=10000)
     synth = est.synthetic_data()
     return undo_compress_fn(synth)
 
@@ -58,7 +59,7 @@ def compress_domain(data, measurements):
             y2 = np.append(y[sup], y[~sup].sum())
             m = y.size - y2.size + 1
             y2[-1] /= np.sqrt(m)
-            # PATCH: mbi 1.1.0 requires a callable query instead of upstream's sparse matrix
+            # Scale the merged sum and its query equally to preserve the noise standard deviation.
             scale = jnp.ones(y2.size).at[-1].set(1 / np.sqrt(m))
             new_measurements.append(
                 LinearMeasurement(y2, M.clique, M.stddev, query=lambda factor, scale=scale: factor.datavector() * scale)
@@ -75,18 +76,18 @@ def exponential_mechanism(q, eps, sensitivity, prng=np.random, monotonic=False):
 
 
 def select(data, rho, measurement_log, cliques=[]):
-    est = estimation.mirror_descent(data.domain, measurement_log, iters=2500)
+    est = estimation.MirrorDescent().estimate(data.domain, measurement_log, iters=2500)
 
     weights = {}
-    candidates = list(itertools.combinations(data.domain.attrs, 2))
+    candidates = list(itertools.combinations(data.domain.attributes, 2))
     for a, b in candidates:
         xhat = est.project([a, b]).datavector()
         x = data.project([a, b]).datavector()
         weights[a, b] = np.linalg.norm(x - xhat, 1)
 
     T = nx.Graph()
-    T.add_nodes_from(data.domain.attrs)
-    ds = DisjointSet(data.domain.attrs)
+    T.add_nodes_from(data.domain.attributes)
+    ds = DisjointSet(data.domain.attributes)
 
     for e in cliques:
         T.add_edge(*e)
@@ -106,7 +107,7 @@ def select(data, rho, measurement_log, cliques=[]):
 
 
 def transform_data(data, supports):
-    df = data.df.copy()
+    df = pd.DataFrame(data.to_dict(), columns=data.domain.attributes)
     newdom = {}
     for col in data.domain:
         support = supports[col]
@@ -124,11 +125,12 @@ def transform_data(data, supports):
         assert idx == size
         df[col] = df[col].map(mapping).astype(int)
     newdom = Domain.fromdict(newdom)
-    return Dataset(df, newdom)
+    return Dataset(df.to_dict("list"), newdom)
 
 
 def reverse_data(data, supports):
-    df = data.df.copy()
+    # Compressed samples can use uint8, but restored category codes can be larger
+    df = pd.DataFrame(data.to_dict(), columns=data.domain.attributes).astype(np.int64)
     newdom = {}
     for col in data.domain:
         support = supports[col]
@@ -142,4 +144,4 @@ def reverse_data(data, supports):
             df.loc[mask, col] = np.random.choice(extra, mask.sum())
         df.loc[~mask, col] = idx[df.loc[~mask, col]]
     newdom = Domain.fromdict(newdom)
-    return Dataset(df, newdom)
+    return Dataset(df.to_dict("list"), newdom)

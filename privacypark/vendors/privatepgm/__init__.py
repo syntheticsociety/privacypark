@@ -15,7 +15,7 @@ def _validate_codes(data: pd.DataFrame, domain: dict[str, int] | None = None) ->
             invalid = sorted(np.unique(values[values < 0]).tolist())
             raise ValueError(
                 f"Column {col!r} contains negative codes {invalid}; private-PGM needs non-negative "
-                "integer codes (-1 encodes an unknown category and -2 a missing value)."
+                "integer codes (-1 encodes a missing value or an unknown category)."
             )
         if not np.array_equal(values, np.floor(values)):
             raise ValueError(f"Column {col!r} is not integer-coded; discretise it before fitting private-PGM.")
@@ -55,7 +55,7 @@ class MSTModel:
         from privacypark.vendors.privatepgm.cdp2adp import cdp_rho
         from privacypark.vendors.privatepgm.mst import compress_domain, measure, select
 
-        dataset = Dataset(data, domain)
+        dataset = Dataset(data.astype(int).to_dict("list"), domain)
 
         rho = cdp_rho(self.epsilon, self.delta)
         sigma = np.sqrt(3 / (2 * rho))
@@ -66,12 +66,12 @@ class MSTModel:
         cliques = select(dataset, rho / 3.0, log1)
         log2 = measure(dataset, cliques, sigma)
 
-        self.model = estimation.mirror_descent(dataset.domain, log1 + log2, iters=10000)
+        self.model = estimation.MirrorDescent().estimate(dataset.domain, log1 + log2, iters=10000)
         self.undo_compress_fn = undo_compress_fn
 
     def sample(self, size: int | None = None):
-        synth = self.model.synthetic_data(size)
-        return self.undo_compress_fn(synth).df
+        synth = self.undo_compress_fn(self.model.synthetic_data(size))
+        return pd.DataFrame(synth.to_dict(), columns=synth.domain.attributes)
 
 
 class AIMModel:
@@ -92,7 +92,7 @@ class AIMModel:
         from mbi import Dataset  # noqa: I001
         from privacypark.vendors.privatepgm.aim import AIM
 
-        data = Dataset(data, domain)
+        data = Dataset(data.astype(int).to_dict("list"), domain)
 
         workload = list(itertools.combinations(data.domain, kways))
         sizes = {cl: data.domain.size(cl) for cl in workload}
@@ -111,4 +111,5 @@ class AIMModel:
         self.model = aim.run(data, workload)
 
     def sample(self, size: int | None = None):
-        return self.model.synthetic_data(size).df
+        synth = self.model.synthetic_data(size)
+        return pd.DataFrame(synth.to_dict(), columns=synth.domain.attributes)
