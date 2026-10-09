@@ -11,7 +11,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from privacypark.datatypes import DomainConfig
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
+
+from privacypark.datatypes import ContinuousEncoderType, DomainConfig, NominalEncoderType
 from privacypark.generators.columns import restore_dtypes
 from privacypark.generators.preprocessing import (
     domain_rows,
@@ -23,7 +26,7 @@ from privacypark.generators.preprocessing import (
 )
 from privacypark.modules.generation.validation import validate_sample
 
-from tests.generators.preprocessing.factories import DataFrameFactory, DomainConfigFactory, encode
+from tests.generators.preprocessing.factories import DomainConfigFactory, encode, preprocessing_cases
 
 
 def test_domain_ranges_and_categories() -> None:
@@ -118,8 +121,8 @@ def test_numeric_text_bounds_preserve_labels() -> None:
 
 
 def test_json_preserves_numeric_text_bounds() -> None:
-    source = StringIO("x,label\n100000000000000000000,a\n90000000000000000000,b\n2e20,c\n")
-    full = pd.read_csv(source, float_precision="round_trip")
+    csv_data = StringIO("x,label\n100000000000000000000,a\n90000000000000000000,b\n2e20,c\n")
+    full = pd.read_csv(csv_data, float_precision="round_trip")
     config = DomainConfigFactory.create({"x": "continuous", "label": "nominal"})
     validate_sample(full, Path("numeric.csv"), config)
 
@@ -130,24 +133,34 @@ def test_json_preserves_numeric_text_bounds() -> None:
     np.testing.assert_allclose(inverse_transform_data(encoded, processor)["x"], [1e20, 9e19, 2e20])
 
 
-@pytest.mark.parametrize(
-    ("nominal_encoder", "continuous_encoder"),
-    [("OrdinalEncoder", "kbin"), ("OrdinalEncoder", "minmax"), ("passthrough", "passthrough")],
+@pytest.mark.parametrize("nominal_encoder", ["OrdinalEncoder", "passthrough"])
+@pytest.mark.parametrize("continuous_encoder", ["minmax", "kbin", "passthrough"])
+@settings(max_examples=30, deadline=None)
+@given(case=preprocessing_cases(), sample_rows=st.integers(1, 20))
+@example(
+    case=(
+        pd.DataFrame({"value": [0.0, 5.0, 9.0], "label": ["a", "b", "c"]}),
+        DomainConfigFactory.create({"value": "continuous", "label": "nominal"}),
+    ),
+    sample_rows=1,
 )
-def test_encoding_does_not_depend_on_sample_size(nominal_encoder, continuous_encoder) -> None:
-    full = DataFrameFactory.mixed(n_rows=500)
-    config = DomainConfigFactory.mixed()
-    rows = domain_rows(domain_summary(full, config))
+def test_encoding_does_not_depend_on_sample_size(
+    case: tuple[pd.DataFrame, DomainConfig],
+    sample_rows: int,
+    nominal_encoder: NominalEncoderType,
+    continuous_encoder: ContinuousEncoderType,
+) -> None:
+    full, config = case
+    rows = domain_rows(json.loads(json.dumps(domain_summary(full, config), allow_nan=False)))
+    sample = full.iloc[:sample_rows, :]
 
-    small_encoder, large_encoder = (
-        transform_data(full.sample(n, random_state=0), config, nominal_encoder, continuous_encoder, fit_on=rows)[1]
-        for n in (10, 200)
-    )
+    full_encoded, full_encoder = transform_data(full, config, nominal_encoder, continuous_encoder, fit_on=rows)
+    sample_encoded, sample_encoder = transform_data(sample, config, nominal_encoder, continuous_encoder, fit_on=rows)
 
-    pd.testing.assert_frame_equal(small_encoder.transform(full), large_encoder.transform(full))
-    if continuous_encoder == "kbin":
-        assert get_domain_from_preprocessor(small_encoder) == get_domain_from_preprocessor(large_encoder)
-        assert get_domain_from_preprocessor(small_encoder)["nominal_as_ordinal_auto__nominal"] == 4
+    pd.testing.assert_frame_equal(sample_encoded, full_encoded.iloc[:sample_rows, :], check_dtype=False)
+    pd.testing.assert_frame_equal(sample_encoder.transform(full), full_encoder.transform(full))
+    if continuous_encoder == "kbin" and nominal_encoder == "OrdinalEncoder":
+        assert get_domain_from_preprocessor(sample_encoder) == get_domain_from_preprocessor(full_encoder)
 
 
 def test_json_preserves_types_and_order() -> None:

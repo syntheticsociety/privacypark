@@ -48,7 +48,7 @@ class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
         return np.where(mask, fill_values, X)
 
     def fit(self, X, y=None, **fit_params):
-        values = np.asarray(X, dtype=float)
+        values = pd.DataFrame(X).to_numpy(dtype=float, na_value=np.nan)
         mask = np.isnan(values)
         if mask.any():
             # Filling missing values with the column's minimum leaves the bin edges unchanged.
@@ -71,7 +71,7 @@ class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
         return self
 
     def transform(self, X):
-        mask = np.isnan(np.asarray(X, dtype=float))
+        mask = np.isnan(pd.DataFrame(X).to_numpy(dtype=float, na_value=np.nan))
         if not mask.any():
             return super().transform(X)
         # A constant column has the edges [-inf, inf], so any finite replacement
@@ -147,7 +147,7 @@ class _TextPassthrough(FunctionTransformer):
         frame = pd.DataFrame(X)
         return np.column_stack(
             [
-                column.map(_label_text, na_action="ignore").map(labels)
+                column.map(_label_text, na_action="ignore").map(labels).to_numpy(dtype=object)
                 for (_, column), labels in zip(frame.items(), self.labels_, strict=True)
             ]
         )
@@ -458,6 +458,8 @@ def _inverse_transform_columns(
         raise TypeError(f"Unsupported transformer type: {type(transformer)}")
 
     decoded = pd.DataFrame(values, columns=columns, index=data.index)
+    if isinstance(transformer, _TextPassthrough):
+        decoded = decoded.infer_objects()
     if isinstance(transformer, OrdinalEncoder):
         _restore_category_dtypes(decoded, columns, transformer.categories_)
     return decoded

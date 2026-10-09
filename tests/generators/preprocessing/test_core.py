@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import logging
 
@@ -8,9 +10,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from hypothesis import assume, given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
-from hypothesis.extra.pandas import column, data_frames, range_indexes
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import FunctionTransformer, KBinsDiscretizer, MinMaxScaler, OrdinalEncoder
 
@@ -27,107 +28,30 @@ from privacypark.generators.preprocessing import (
     transform_data,
 )
 
-from tests.generators.preprocessing.factories import DataFrameFactory, DomainConfigFactory, encode
-
-
-# ---- Helper Functions ----
-
-
-def assert_transformation_properties(
-    original_df: pd.DataFrame, transformed_df: pd.DataFrame, processor: Any, config: DomainConfig
-) -> None:
-    """Assert common transformation properties."""
-    assert isinstance(transformed_df, pd.DataFrame)
-    assert len(transformed_df) == len(original_df)
-    assert not transformed_df.empty
-
-    recovered_df = inverse_transform_data(transformed_df, processor)
-    assert isinstance(recovered_df, pd.DataFrame)
-    assert len(recovered_df) == len(original_df)
-
-
-def assert_encoder_type(preprocessor: Any, expected_type: type) -> None:
-    """Assert the type of the active transformer."""
-    active_transformers = [t for t in preprocessor.transformers if t[1] != "passthrough"]
-    if active_transformers:
-        transformer = active_transformers[0][1]
-        assert isinstance(transformer, expected_type)
-
-
-@st.composite
-def dataframe_strategy(
-    draw: st.DrawFn, feature_types: list | None = None, min_rows: int = 1, max_rows: int = 10
-) -> pd.DataFrame:
-    """Generate test DataFrames with specified feature types."""
-    types = feature_types or ["continuous", "nominal", "ordinal"]
-    n_rows = draw(st.integers(min_rows, max_rows))
-    n_cols = draw(st.integers(1, len(types)))
-
-    elements_map = {
-        "continuous": st.floats(-10, 10, allow_nan=False),
-        "nominal": st.sampled_from(["a", "b", "c"]),
-        "ordinal": st.integers(1, 5),
-    }
-
-    columns = [column(f"col_{i}", elements=elements_map[draw(st.sampled_from(types))]) for i in range(n_cols)]
-    return draw(data_frames(columns, index=range_indexes(n_rows, n_rows)))
-
-
-# ---- Fixtures ----
-@pytest.fixture(params=["OrdinalEncoder", "passthrough"])
-def nominal_encoder(request: Any) -> str:
-    return request.param
-
-
-@pytest.fixture(params=["minmax", "kbin", "passthrough"])
-def continuous_encoder(request: Any) -> str:
-    """Fixture for continuous encoders."""
-    return request.param
-
-
-@pytest.fixture(
-    params=[
-        ({"col1": "continuous"}, MinMaxScaler),
-        ({"col1": "nominal"}, OrdinalEncoder),
-    ]
-)
-def single_feature_case(request: Any) -> tuple[dict[str, str], type]:
-    return request.param
-
-
-# ---- Tests ----
+from tests.generators.preprocessing.factories import DomainConfigFactory, encode, preprocessing_cases
 
 
 class TestPreprocessorCreation:
+    @pytest.mark.parametrize(
+        ("feature", "nominal_encoder", "expected_type"),
+        [
+            ("continuous", "OrdinalEncoder", MinMaxScaler),
+            ("continuous", "passthrough", MinMaxScaler),
+            ("nominal", "OrdinalEncoder", OrdinalEncoder),
+            ("nominal", "passthrough", FunctionTransformer),
+        ],
+    )
     def test_single_feature_preprocessor(
-        self, single_feature_case: tuple[dict[str, str], type], nominal_encoder: NominalEncoderType
+        self, feature: str, nominal_encoder: NominalEncoderType, expected_type: type
     ) -> None:
-        features, expected_type = single_feature_case
-
-        if features.get("col1") == "nominal" and nominal_encoder == "passthrough":
-            expected_type = FunctionTransformer
-
-        config = DomainConfigFactory.create(features)
-        preprocessor = make_preprocessor_from_domain_config(config, nominal_encoder, "minmax")
-        assert_encoder_type(preprocessor, expected_type)
-
-    @pytest.mark.parametrize("n_features", [2, 5, 10])
-    def test_mixed_features_preprocessor(self, nominal_encoder: NominalEncoderType, n_features: int) -> None:
-        """Test preprocessor creation for mixed feature types."""
-        features = {
-            **{f"cont_{i}": "continuous" for i in range(n_features // 2)},
-            **{f"cat_{i}": "nominal" for i in range(n_features // 2, n_features)},
-        }
-
-        config = DomainConfigFactory.create(features)
+        config = DomainConfigFactory.create({"value": feature})
         preprocessor = make_preprocessor_from_domain_config(config, nominal_encoder, "minmax")
 
-        preprocessor.fit(DataFrameFactory.create(features, n_rows=5))
-        assert len([t for t in preprocessor.transformers_ if t[1] != "passthrough"]) >= 1
+        assert len(preprocessor.transformers) == 1
+        assert isinstance(preprocessor.transformers[0][1], expected_type)
 
     @pytest.mark.parametrize("invalid_config", [None, {"features": None}, {"features": {"col1": "invalid_type"}}])
     def test_invalid_configs(self, invalid_config: dict | None) -> None:
-        """Test invalid configuration handling."""
         if invalid_config is None:
             with pytest.raises((cattrs.errors.ClassValidationError, ValueError, TypeError)):
                 DomainConfig.from_json_string(json.dumps(None))
@@ -137,47 +61,6 @@ class TestPreprocessorCreation:
 
 
 class TestDataTransformation:
-    """Tests for data transformation and inverse transformation."""
-
-    @pytest.mark.parametrize(
-        "feature_combo",
-        [
-            {"continuous": "continuous"},
-            {"nominal": "nominal"},
-            {"mixed1": "continuous", "mixed2": "nominal"},
-        ],
-    )
-    def test_transformation_pipeline(
-        self,
-        feature_combo: dict[str, str],
-        nominal_encoder: NominalEncoderType,
-        continuous_encoder: ContinuousEncoderType,
-    ) -> None:
-        config = DomainConfigFactory.create(feature_combo)
-        test_data = DataFrameFactory.create(feature_combo, n_rows=10)
-
-        transformed_df, processor = encode(test_data, config, nominal_encoder, continuous_encoder)
-        assert_transformation_properties(test_data, transformed_df, processor, config)
-
-    @pytest.mark.parametrize("n_categories", [2, 10, 50])
-    def test_nominal_category_counts(self, n_categories: int, nominal_encoder: NominalEncoderType) -> None:
-        rng = np.random.default_rng(42)
-
-        categories = [f"cat_{i}" for i in range(n_categories)]
-        test_data = pd.DataFrame({"nominal": rng.choice(categories, 20)})
-        config = DomainConfigFactory.create({"nominal": "nominal"})
-
-        transformed_df, processor = encode(test_data, config, nominal_encoder, "minmax")
-        assert_transformation_properties(test_data, transformed_df, processor, config)
-
-    def test_ordinal_manual_categories(self) -> None:
-        config = DomainConfigFactory.ordinal()
-        test_data = pd.DataFrame({"size": ["small", "medium", "large"], "quality": ["high", "premium", "medium"]})
-
-        transformed_df, processor = encode(test_data, config, "OrdinalEncoder", "minmax")
-
-        assert_transformation_properties(test_data, transformed_df, processor, config)
-
     def test_ordinal_defaults_and_unknown_values(self) -> None:
         data = pd.DataFrame({"manual": ["low", "other"], "automatic": ["a", "b"]})
         config = DomainConfig.from_dict(
@@ -192,19 +75,6 @@ class TestDataTransformation:
 
         assert transformed.shape == data.shape
         assert -1 in transformed.to_numpy()
-
-    def test_missing_nominal_labels_round_trip(self) -> None:
-        data = pd.DataFrame({"cat": ["a", np.nan, "b", "a"]})
-        config = DomainConfigFactory.create({"cat": "nominal"})
-
-        transformed, processor = encode(data, config, "OrdinalEncoder", "minmax")
-        codes = transformed.iloc[:, 0].tolist()
-        assert codes[1] == -1
-        assert all(code >= 0 for i, code in enumerate(codes) if i != 1)
-
-        recovered = inverse_transform_data(transformed, processor)
-        assert recovered["cat"].isna().tolist() == [False, True, False, False]
-        assert recovered["cat"][[0, 2, 3]].tolist() == ["a", "b", "a"]
 
     def test_unknown_ordinal_category_warns_and_decodes_to_nan(self, caplog: pytest.LogCaptureFixture) -> None:
         config = DomainConfig.from_dict(
@@ -241,31 +111,11 @@ class TestDataTransformation:
         train_data = pd.DataFrame({"category": ["alpha", "beta", "alpha", "beta"]})
 
         transformed_df, processor = encode(train_data, config, "OrdinalEncoder", "minmax")
-        assert_transformation_properties(train_data, transformed_df, processor, config)
+        pd.testing.assert_frame_equal(inverse_transform_data(transformed_df, processor), train_data, check_dtype=False)
 
         test_data = pd.DataFrame({"category": ["alpha", "gamma", "delta"]})
         test_transformed = processor.transform(test_data)
         assert isinstance(test_transformed, pd.DataFrame | np.ndarray)
-
-    def test_continuous_and_ordinal_encoders_return_numbers(self) -> None:
-        continuous_data = pd.DataFrame({"continuous": [1.0, 2.0, 3.0, 4.0, 5.0]})
-        config = DomainConfigFactory.create({"continuous": "continuous"})
-
-        transformed_df, _ = encode(continuous_data, config, "OrdinalEncoder", "minmax")
-
-        assert all(pd.api.types.is_numeric_dtype(transformed_df[col]) for col in transformed_df.columns)
-
-        ordinal_data = pd.DataFrame({"ordinal": ["small", "medium", "large", "small", "medium"]})
-        config_ord = DomainConfig.from_dict(
-            {
-                "features": {"ordinal": "ordinal"},
-                "features_categories": {"ordinal": ["small", "medium", "large"]},
-            }
-        )
-
-        transformed_ord, _ = encode(ordinal_data, config_ord, "OrdinalEncoder", "minmax")
-
-        assert all(pd.api.types.is_numeric_dtype(transformed_ord[col]) for col in transformed_ord.columns)
 
     def test_decoding_rejects_wrong_columns(self) -> None:
         test_data = pd.DataFrame({"cont": [1.0, 2.0, 3.0], "cat": ["a", "b", "c"]})
@@ -292,14 +142,6 @@ class TestDataTransformation:
 
     def test_numeric_text_encodes_as_continuous(self) -> None:
         test_data = pd.DataFrame({"amount": ["1.5", "2", "3"]})
-        config = DomainConfigFactory.create({"amount": "continuous"})
-
-        encoded, _ = encode(test_data, config, "OrdinalEncoder", "minmax")
-
-        assert encoded.shape == (3, 1)
-
-    def test_missing_continuous_values_are_allowed(self) -> None:
-        test_data = pd.DataFrame({"amount": [1.5, np.nan, 3.0]})
         config = DomainConfigFactory.create({"amount": "continuous"})
 
         encoded, _ = encode(test_data, config, "OrdinalEncoder", "minmax")
@@ -523,193 +365,185 @@ class TestDataTransformation:
 
     @pytest.mark.parametrize("n_columns", [50, 100])
     def test_very_wide_datasets(self, n_columns: int) -> None:
-        feature_types = {}
-        for i in range(n_columns):
-            if i % 2 == 0:
-                feature_types[f"cont_{i}"] = "continuous"
-            elif i % 2 == 1:
-                feature_types[f"cat_{i}"] = "nominal"
+        data = pd.DataFrame({f"value_{i}": [0.0, 1.0] if i % 2 == 0 else ["a", "b"] for i in range(n_columns)})
+        features = {column: "continuous" if i % 2 == 0 else "nominal" for i, column in enumerate(data)}
+        config = DomainConfigFactory.create(features)
 
-        test_data = DataFrameFactory.create(feature_types, n_rows=20)
-        config = DomainConfigFactory.create(feature_types)
+        encoded, processor = encode(data, config, "OrdinalEncoder", "minmax")
 
-        # Should handle wide datasets without memory issues
-        transformed_df, _ = encode(test_data, config, "OrdinalEncoder", "minmax")
-
-        assert isinstance(transformed_df, pd.DataFrame)
-        assert len(transformed_df) == len(test_data)
-        assert not transformed_df.empty
+        pd.testing.assert_frame_equal(inverse_transform_data(encoded, processor), data, check_dtype=False)
 
 
 class TestColumnIdentification:
     def test_every_prefix_has_one_kind(self) -> None:
         assert set(PREFIX_KINDS) == set(Prefixes)
 
-    def test_prefix_based_identification(self) -> None:
-        test_df = DataFrameFactory.with_prefixes()
-        continuous_cols, categorical_cols = identify_column_types(test_df)
+    @pytest.mark.parametrize("dtype", ["float64", "Float64", "int64", "Int64", "bool", "boolean", "object", "string"])
+    @given(suffix=st.text(max_size=40), values=st.lists(st.integers(0, 1), max_size=10))
+    @example(suffix=" with spaces-.@#字符__é", values=[0, 1])
+    def test_prefix_overrides_dtype(self, dtype: str, suffix: str, values: list[int]) -> None:
+        prefixes = [
+            "minmax",
+            "ordinal_manual",
+            "kbin",
+            "nominal_as_ordinal_auto",
+            "passthrough",
+            "passthrough_extra",
+            "ordinal_auto",
+            "nominal_as_ordinal_manual",
+        ]
+        continuous = {"minmax", "kbin", "passthrough_extra"}
+        frame = pd.DataFrame({f"{prefix}__{suffix}": pd.Series(values, dtype=dtype) for prefix in prefixes})
 
-        # Verify prefix-based identification
-        assert "minmax__numeric" in continuous_cols
-        assert "nominal_as_ordinal_auto__cat1" in categorical_cols
-        assert "ordinal_manual__cat2" in categorical_cols
-
-        # Verify type-based identification
-        assert "no_prefix_float" in continuous_cols
-        assert "no_prefix_int" in categorical_cols
-        assert "no_prefix_str" in categorical_cols
-
-    @pytest.mark.parametrize(
-        ("prefixes", "expected_type"),
-        [
-            ([prefix.value for prefix, kind in PREFIX_KINDS.items() if kind == "continuous"], "continuous"),
-            ([prefix.value for prefix, kind in PREFIX_KINDS.items() if kind == "categorical"], "categorical"),
-            (["minmax__"], "continuous"),
-            (["ordinal_manual__"], "categorical"),
-        ],
-    )
-    def test_all_prefixes(self, prefixes: list[str], expected_type: str) -> None:
-        """Test that all defined prefixes are correctly identified."""
-        test_data = {f"{prefix}test": [1, 2, 3] for prefix in prefixes}
-        test_df = pd.DataFrame(test_data)
-
-        continuous_cols, categorical_cols = identify_column_types(test_df)
-
-        if expected_type == "continuous":
-            assert set(test_df.columns) == set(continuous_cols)
-            assert len(categorical_cols) == 0
-        else:
-            assert set(test_df.columns) == set(categorical_cols)
-            assert len(continuous_cols) == 0
-
-    def test_column_identification_consistency(self) -> None:
-        # Test with mixed numeric data that could be either continuous or ordinal
-        test_df = pd.DataFrame(
-            {
-                "integers_as_ordinal": [1, 2, 3, 4, 5],  # Could be ordinal or continuous
-                "floats_as_continuous": [1.1, 2.2, 3.3, 4.4, 5.5],  # Should be continuous
-                "strings_as_nominal": ["a", "b", "c", "d", "e"],  # Should be categorical
-                "binary_as_bool": [0, 1, 0, 1, 1],  # Could be bool/nominal/ordinal
-            }
+        assert identify_column_types(frame) == (
+            [f"{prefix}__{suffix}" for prefix in prefixes if prefix in continuous],
+            [f"{prefix}__{suffix}" for prefix in prefixes if prefix not in continuous],
         )
 
-        continuous_cols, categorical_cols = identify_column_types(test_df)
-
-        # Verify consistency - floats should always be continuous
-        assert "floats_as_continuous" in continuous_cols
-
-        # Strings should always be categorical
-        assert "strings_as_nominal" in categorical_cols
-
-        # Integers follow the rule: integers are treated as categorical by default
-        assert "integers_as_ordinal" in categorical_cols
-        assert "binary_as_bool" in categorical_cols
-
-        # Test edge case: single column with prefix should override type inference
-        prefixed_df = pd.DataFrame(
-            {
-                "minmax__integer_but_continuous": [1, 2, 3, 4, 5],
-                "nominal_as_ordinal_auto__float_but_categorical": [1.0, 2.0, 3.0, 4.0, 5.0],
-            }
+    @given(suffix=st.text(max_size=40), values=st.lists(st.integers(0, 1), max_size=10))
+    @example(suffix=" with spaces-.@#字符__é", values=[])
+    def test_unprefixed_columns_follow_dtype(self, suffix: str, values: list[int]) -> None:
+        continuous = ["float64", "Float64"]
+        categorical = ["int64", "Int64", "bool", "boolean", "object", "string"]
+        frame = pd.DataFrame(
+            {f"raw__{dtype}__{suffix}": pd.Series(values, dtype=dtype) for dtype in continuous + categorical}
         )
 
-        continuous_cols_prefix, categorical_cols_prefix = identify_column_types(prefixed_df)
-
-        # Prefixes should override dtype-based inference
-        assert "minmax__integer_but_continuous" in continuous_cols_prefix
-        assert "nominal_as_ordinal_auto__float_but_categorical" in categorical_cols_prefix
-
-    def test_special_characters_in_column_names(self) -> None:
-        test_df = pd.DataFrame(
-            {
-                "minmax__col with spaces": [1.0, 2.0, 3.0],
-                "nominal_as_ordinal_auto__col-with-dashes": [0, 1, 0],
-                "ordinal_manual__col.with.dots": [1, 2, 3],
-                "col_with_underscores": [4.0, 5.0, 6.0],
-                "col@with#symbols": ["a", "b", "c"],
-                "col_with_unicode_字符": [7.0, 8.0, 9.0],
-            }
+        assert identify_column_types(frame) == (
+            [f"raw__{dtype}__{suffix}" for dtype in continuous],
+            [f"raw__{dtype}__{suffix}" for dtype in categorical],
         )
-
-        continuous_cols, categorical_cols = identify_column_types(test_df)
-
-        # Verify prefix-based identification works with special characters
-        assert "minmax__col with spaces" in continuous_cols
-        assert "nominal_as_ordinal_auto__col-with-dashes" in categorical_cols
-        assert "ordinal_manual__col.with.dots" in categorical_cols
-
-        # Verify type-based identification works with special characters
-        assert "col_with_underscores" in continuous_cols
-        assert "col@with#symbols" in categorical_cols
-        assert "col_with_unicode_字符" in continuous_cols
 
 
 class TestPropertyBased:
-    """Property-based tests using Hypothesis."""
-
-    @given(test_data=dataframe_strategy(min_rows=2, max_rows=20, feature_types=["continuous", "nominal"]))
-    def test_transformation_properties(self, test_data: pd.DataFrame) -> None:
-        features = {}
-        for col in test_data.columns:
-            if test_data[col].dtype in [np.float64]:
-                features[col] = "continuous"
-            else:
-                features[col] = "nominal"
-
-        config = DomainConfigFactory.create(features)
-
-        transformed_df, processor = encode(test_data, config, "OrdinalEncoder", "minmax")
-        assert_transformation_properties(test_data, transformed_df, processor, config)
-
     @pytest.mark.parametrize("nominal_encoder", ["OrdinalEncoder", "passthrough"])
     @pytest.mark.parametrize("continuous_encoder", ["minmax", "kbin", "passthrough"])
-    @settings(max_examples=20, deadline=None)
-    @given(test_data=dataframe_strategy(min_rows=2, max_rows=20, feature_types=["continuous", "nominal"]))
+    @settings(max_examples=30, deadline=None)
+    @given(case=preprocessing_cases())
+    @example(
+        case=(
+            pd.DataFrame(
+                {
+                    "value é": [-1e6, np.nan, 0.0, 1e6],
+                    "constant": [7.0, 7.0, np.nan, 7.0],
+                    "label__字符": ["001", "é", np.nan, "001"],
+                    "size": ["small", np.nan, "large", "small"],
+                    "flag": [True, False, np.nan, True],
+                },
+                index=pd.Index([4, 1, 8, 2], name="row"),
+            ),
+            DomainConfig.from_dict(
+                {
+                    "features": {
+                        "size": "ordinal",
+                        "flag": "nominal",
+                        "constant": "continuous",
+                        "label__字符": "nominal",
+                        "value é": "continuous",
+                    },
+                    "features_categories": {"size": ["small", "medium", "large"]},
+                    "preprocessing": {"missing_ordinal_categories_in_data": "ignore"},
+                }
+            ),
+        )
+    )
+    @example(
+        case=(
+            pd.DataFrame({"label": [f"cat_{i}" for i in range(50)]}),
+            DomainConfigFactory.create({"label": "nominal"}),
+        )
+    )
+    @example(
+        case=(
+            pd.DataFrame({"label": ["same"] * 50}),
+            DomainConfigFactory.create({"label": "nominal"}),
+        )
+    )
+    @example(
+        case=(
+            pd.DataFrame({"value": [1.0], "label": ["x"]}),
+            DomainConfigFactory.create({"value": "continuous", "label": "nominal"}),
+        )
+    )
+    @example(
+        case=(
+            pd.DataFrame({"ordinary": [0.0, 1.0], "nullable": pd.Series([None, 2.0], dtype="Float64")}),
+            DomainConfigFactory.create({"ordinary": "continuous", "nullable": "continuous"}),
+        )
+    )
+    @example(
+        case=(
+            pd.DataFrame({"number": [0], "flag": [False]}),
+            DomainConfigFactory.create({"number": "nominal", "flag": "nominal"}),
+        )
+    )
     def test_encoder_pairs_round_trip(
         self,
-        test_data: pd.DataFrame,
+        case: tuple[pd.DataFrame, DomainConfig],
         nominal_encoder: NominalEncoderType,
         continuous_encoder: ContinuousEncoderType,
     ) -> None:
-        feature_types = {
-            column: "continuous" if pd.api.types.is_float_dtype(test_data[column]) else "nominal"
-            for column in test_data
-        }
-        config = DomainConfigFactory.create(feature_types)
-
-        transformed, processor = encode(test_data, config, nominal_encoder, continuous_encoder)
+        test_data, config = case
+        unchanged = test_data.copy(deep=True)
+        transformed, processor = encode(test_data, config, nominal_encoder, continuous_encoder, seed=1)
         recovered = inverse_transform_data(transformed, processor)
         reencoded = processor.transform(recovered)
 
-        pd.testing.assert_frame_equal(reencoded, transformed, check_dtype=False)
-        for feature_column, feature_type in feature_types.items():
-            if feature_type == "nominal":
-                assert recovered[feature_column].tolist() == test_data[feature_column].tolist()
+        assert transformed.shape == test_data.shape
+        pd.testing.assert_index_equal(transformed.index, test_data.index)
+        pd.testing.assert_frame_equal(recovered.isna(), test_data.isna())
+        pd.testing.assert_frame_equal(test_data, unchanged)
+        pd.testing.assert_frame_equal(reencoded.isna(), transformed.isna())
+        for column in transformed:
+            pd.testing.assert_series_equal(reencoded[column].dropna(), transformed[column].dropna(), check_dtype=False)
+        for feature_column, feature_type in config.features.items():
+            if feature_type != "continuous":
+                pd.testing.assert_series_equal(
+                    recovered[feature_column].dropna(), test_data[feature_column].dropna(), check_dtype=False
+                )
             elif continuous_encoder != "kbin":
-                np.testing.assert_allclose(recovered[feature_column], test_data[feature_column], rtol=1e-12, atol=1e-12)
+                expected = test_data[feature_column].to_numpy(dtype=float, na_value=np.nan)
+                tolerance = 16 * np.finfo(float).eps * max(1.0, np.nanmax(np.abs(expected)))
+                np.testing.assert_allclose(recovered[feature_column], expected, rtol=1e-12, atol=tolerance)
+            else:
+                observed = test_data[feature_column].dropna()
+                decoded = recovered[feature_column].dropna()
+                assert decoded.between(observed.min(), observed.max()).all()
 
-    @given(
-        nominal_encoder=st.sampled_from(["OrdinalEncoder", "passthrough"]),
-        continuous_encoder=st.sampled_from(["minmax", "kbin"]),
-    )
-    def test_continuous_properties(self, nominal_encoder: str, continuous_encoder: str) -> None:
-        test_data = pd.DataFrame({"cont1": [1.0, 2.0, 3.0, 4.0, 5.0], "cont2": [0.1, 0.2, 0.3, 0.4, 0.5]})
+    @pytest.mark.parametrize("nominal_encoder", ["OrdinalEncoder", "passthrough"])
+    @pytest.mark.parametrize("continuous_encoder", ["minmax", "kbin", "passthrough"])
+    @settings(max_examples=30, deadline=None)
+    @given(case=preprocessing_cases())
+    def test_encoded_values_follow_the_fitted_domain(
+        self,
+        case: tuple[pd.DataFrame, DomainConfig],
+        nominal_encoder: NominalEncoderType,
+        continuous_encoder: ContinuousEncoderType,
+    ) -> None:
+        data, config = case
+        encoded, processor = encode(data, config, nominal_encoder, continuous_encoder, seed=1)
 
-        assume(not test_data.empty and len(test_data) > 1)
-
-        features = dict.fromkeys(test_data.columns, "continuous")
-        config = DomainConfigFactory.create(features)
-
-        transformed_df, _ = encode(test_data, config, nominal_encoder, continuous_encoder)
-
-        assert isinstance(transformed_df, pd.DataFrame)
-        assert len(transformed_df) == len(test_data)
-        assert not transformed_df.isna().any().any()
-
-        if continuous_encoder == "minmax":
-            # MinMax should produce values between 0 and 1
-            assert (transformed_df >= 0).all().all()
-            assert (transformed_df <= 1).all().all()
+        for name, transformer, columns in processor.transformers_:
+            for offset, column in enumerate(columns):
+                values = encoded.iloc[:, processor.output_indices_[name]].iloc[:, offset]
+                missing = data[column].isna()
+                observed = values[~missing]
+                if isinstance(transformer, OrdinalEncoder):
+                    labels = config.features_categories.get(column, data[column].dropna().unique())
+                    assert np.asarray(transformer.categories_[offset]).size == len(labels)
+                    assert pd.api.types.is_numeric_dtype(values)
+                    assert observed.between(0, len(labels) - 1).all()
+                    assert (observed == np.floor(observed)).all()
+                    assert (values[missing] == -1).all()
+                else:
+                    pd.testing.assert_series_equal(values.isna(), missing, check_names=False)
+                    if isinstance(transformer, MinMaxScaler):
+                        assert pd.api.types.is_numeric_dtype(values)
+                        assert observed.between(-1e-12, 1 + 1e-12).all()
+                    elif isinstance(transformer, KBinsDiscretizer):
+                        assert pd.api.types.is_numeric_dtype(values)
+                        assert observed.between(0, transformer.n_bins_[offset] - 1).all()
+                        assert (observed == np.floor(observed)).all()
 
 
 class TestDomainConfigValidation:
