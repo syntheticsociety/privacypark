@@ -81,7 +81,7 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
         return super().build_model(data, epoch_target=epoch_target, mlflow_logging=mlflow_logging, **model_params)
 
     def _widen_rdp_alpha_grid(self) -> None:
-        """PATCH: add RDP orders (alphas) close to 1 to opacus's default grid.
+        """PATCH: add RDP orders (alphas) to opacus's default grid.
 
         Opacus can overstate small epsilon values due to a narrow grid search (with a warning that
         "Optimal order is the smallest alpha"). We widen the grid to ensure a more accurate privacy
@@ -92,8 +92,13 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
         except ImportError:  # opacus only ships with the tablediffusion environments
             return
 
+        # PATCH: orders close to 1 give a tighter epsilon at large budgets.
         near_one = [1 + x / 100 for x in range(1, 10)]
-        RDPAccountant.DEFAULT_ALPHAS = sorted(set(near_one) | set(RDPAccountant.DEFAULT_ALPHAS))
+        # PATCH: orders above 63 are needed for small budgets: without them, epsilon stays above
+        # about 0.103 at delta = 1e-5 whatever the noise. They are spaced 1.5x apart (96 to 486)
+        # to keep the epsilon check that runs at every training step fast.
+        large = [int(64 * 1.5**k) for k in range(1, 6)]
+        RDPAccountant.DEFAULT_ALPHAS = sorted(set(near_one) | set(RDPAccountant.DEFAULT_ALPHAS) | set(large))
 
     def fit(self, model: TableDiffusionModelProtocol, data: pd.DataFrame, *, verbose: bool = True) -> None:
         self._widen_rdp_alpha_grid()

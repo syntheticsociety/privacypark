@@ -15,7 +15,7 @@ def test_models_store_privacy_parameters(model_name):
     assert (model.epsilon_target, model._delta) == (3.0, 4e-6)
 
 
-def test_rdp_alpha_grid_gains_orders_close_to_one():
+def test_rdp_alpha_grid_gains_orders():
     from opacus.accountants.rdp import RDPAccountant
 
     actor = make_actor("tablediffusion", "tablediffusion", {"cuda": False, "epsilon_target": 1.0})
@@ -23,5 +23,20 @@ def test_rdp_alpha_grid_gains_orders_close_to_one():
 
     actor._widen_rdp_alpha_grid()
 
-    assert 1.01 in RDPAccountant.DEFAULT_ALPHAS
+    assert (min(RDPAccountant.DEFAULT_ALPHAS), max(RDPAccountant.DEFAULT_ALPHAS)) == (1.01, 486)
     assert set(default_grid) <= set(RDPAccountant.DEFAULT_ALPHAS)
+
+
+@pytest.mark.parametrize(("epsilon", "delta", "sample_rate"), [(0.1, 1e-9, 1.0), (1000.0, 1e-5, 1 / 98)])
+def test_rdp_alpha_grid_contains_opacus_order(epsilon, delta, sample_rate):
+    from opacus.accountants.rdp import RDPAccountant
+    from opacus.accountants.utils import get_noise_multiplier
+
+    make_actor("tablediffusion", "tablediffusion", {"cuda": False, "epsilon_target": 1.0})._widen_rdp_alpha_grid()
+    sigma = get_noise_multiplier(target_epsilon=epsilon, target_delta=delta, sample_rate=sample_rate, epochs=100)
+    accountant = RDPAccountant()
+    accountant.history = [(sigma, sample_rate, int(100 / sample_rate))]
+
+    _, order = accountant.get_privacy_spent(delta=delta)
+
+    assert min(RDPAccountant.DEFAULT_ALPHAS) < order < max(RDPAccountant.DEFAULT_ALPHAS)
