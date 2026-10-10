@@ -34,6 +34,28 @@ DEEP_MODELS = frozenset({"cdtd", "ctgan", "tabcascade", "tabddpm", "tabdiff", "t
 UNCONDITIONAL_MODELS = frozenset({"tabddpm", "tabsyn"})
 
 
+def _check_tabsyn_validation(tabsyn: Any, data: pd.DataFrame, discrete: list[str]) -> None:
+    """Fail when TabSyn would select its VAE on an empty validation split.
+
+    TabSyn drops the validation rows that hold a category its training rows lack (tabsyn_generator/tabsyn.py,
+    _fit). With none left its validation loss is NaN, and it keeps the VAE's initial weights.
+    """
+    from sklearn.model_selection import train_test_split
+
+    target = tabsyn.target_column
+    train, valid = train_test_split(
+        data[discrete],
+        test_size=tabsyn.val_size,
+        random_state=tabsyn.random_state,
+        stratify=data[target] if target in discrete else None,
+    )
+    if not valid.apply(lambda column: column.isin(train[column.name])).all(axis=1).any():
+        raise ValueError(
+            "synthyverse:tabsyn cannot validate its VAE: its validation split contains only category data "
+            "missing from its training data. Try merging rare categories or using a larger sample."
+        )
+
+
 @register_provider(
     "synthyverse",
     pixi_env="env-synthyverse",
@@ -49,7 +71,6 @@ class SynthyverseActor(AbstractActor[ModelProtocol]):
 
     @staticmethod
     def _load_models() -> Mapping[str, type[Any]]:
-        """Map each name to the shared wrapper."""
         from synthyverse.generators import SynthyverseGenerator
 
         return dict.fromkeys(GENERATOR_NAMES, SynthyverseGenerator)
@@ -113,6 +134,14 @@ class SynthyverseActor(AbstractActor[ModelProtocol]):
             if discrete_features is None
             else [self._resolve_column(data, column) for column in discrete_features]
         )
+        if self._model_name == "tabsyn":
+            varying_columns = set(data.columns[data.nunique(dropna=False) > 1])  # noqa: PD101
+            continuous = [column for column in data.columns if column not in discrete]
+            if not varying_columns.intersection(discrete):
+                raise ValueError("synthyverse:tabsyn requires at least one varying categorical column.")
+            if not varying_columns.intersection(continuous):
+                raise ValueError("synthyverse:tabsyn requires at least one varying continuous column.")
+            _check_tabsyn_validation(model.generator, data, discrete)
         model.fit(data, discrete_features=discrete)
 
     def generate(self, model: ModelProtocol, count: int) -> pd.DataFrame:

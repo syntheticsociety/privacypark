@@ -73,3 +73,15 @@ def test_neural_models_request_a_gpu(name: str) -> None:
     config, _ = GeneratorRegistry.resolve_provider(f"synthyverse:{name}")
 
     assert config.num_gpus == 1.0
+
+
+@pytest.mark.parametrize("name", ["tabsyn"])
+def test_constant_continuous_columns_are_rejected(name) -> None:
+    actor = SynthyverseActor(name)
+    model = Mock()
+    data = actor.prepare_data(pd.DataFrame({"ordinal__level": [1.0, 2.0], "passthrough_extra__x": [1, 1]}))
+
+    with pytest.raises(ValueError, match=f"{name} requires at least one varying continuous column"):
+        actor.fit(model, data, discrete_features=["ordinal__level"])
+
+    model.fit.assert_not_called()
