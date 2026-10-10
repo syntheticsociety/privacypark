@@ -120,6 +120,14 @@ class REaLTabFormerActor(AbstractActor[REaLTabFormerModelProtocol]):
     def fit(
         self, model: REaLTabFormerModelProtocol, data: pd.DataFrame, *, n_critic: int = N_CRITIC, **fit_params: Any
     ) -> None:
+        for column, values in data.items():
+            # The sampler treats these labels as missing only in columns that already have missing values.
+            if values.isna().any() and (literals := sorted(set(values.dropna()) & {"NaN", "<NA>"})):
+                self._log_warning(
+                    "REaLTabFormer converts literal value(s) %s in column %r to missing values in synthetic data.",
+                    literals,
+                    column.split("__", 1)[-1],
+                )
         fit_params.setdefault("device", torch_device())
         if n_critic > 0:
             # In realtabformer 0.2.4, these defaults prevent crashes when generating rows

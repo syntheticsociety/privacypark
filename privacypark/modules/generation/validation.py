@@ -24,19 +24,12 @@ log = logging.getLogger(__name__)
 MAX_REPORTED_VALUES = 5
 MAX_LISTED_COLUMNS = 10
 
-REJECTS_MISSING: dict[str, dict[str, str]] = {
-    "dpart": {"*": "its bounds refuse a missing value in the encoded data"},
-    "privatepgm": {"*": "its own check refuses missing and infinite codes"},
-    "rap": {"*": "a missing value encodes to a negative code RAP cannot represent"},
-    "synthcity": {"ctgan": "the plugin does nothing about missing values"},
-    "ctabgan": {"*": "CTAB-GAN+'s transformer does not handle missing values"},
-    "tablediffusion": {"*": "TableDiffusion's quantile transformer does not handle missing values"},
-}
-
-WARNS_MISSING: dict[str, dict[str, str]] = {
-    "sdv": {"*": "SDV imputes missing values in its own transformers, but CTGAN can drop them"},
-    "synthcity": {"*": "synthcity does not model missing data; impute missing values first"},
-    "tabpfn": {"*": "TabPFN warns and passes missing values straight to torch"},
+WARNS_MISSING: dict[str, str] = {
+    "tabpfn": "Missing values in continuous columns. TabPFN will not generate any in the synthetic data.",
+    "sdv": (
+        "Missing values in continuous columns are generated independently of other columns. "
+        "Relationships between whether a value is missing and values in other columns will not be preserved."
+    ),
 }
 
 
@@ -200,30 +193,20 @@ def warn_high_cardinality(data: pd.DataFrame, dataset_path: Path, domain: Domain
 
 
 def warn_missing_values(data: pd.DataFrame, dataset_path: Path, models: Sequence[str]) -> None:
-    """Warn which columns hold missing values, and which generators will reject or struggle with them."""
-    counts = {column: count for column in data.columns if (count := data[column].isna().sum())}
+    """Warn about changes to missing continuous values in the synthetic data."""
+    reasons = [
+        (model, WARNS_MISSING[provider]) for model in models if (provider := model.partition(":")[0]) in WARNS_MISSING
+    ]
+    if not reasons:
+        return
+    counts = {
+        column: count for column in data.select_dtypes(include="number").columns if (count := data[column].isna().sum())
+    }
     if not counts:
         return
     ranked = sorted(counts.items(), key=lambda item: -item[1])
     listed = ", ".join(f"{column} ({count})" for column, count in ranked[:MAX_LISTED_COLUMNS])
     suffix = ", ..." if len(ranked) > MAX_LISTED_COLUMNS else ""
-    lines = [f"{dataset_path.name}: missing values in {len(counts)} of {len(data.columns)} column(s): {listed}{suffix}"]
-
-    rejecting = _configured(models, REJECTS_MISSING)
-    rejected = {model for model, _ in rejecting}
-    lines += [f"  {m} will reject them: {r}" for m, r in rejecting]
-    lines += [f"  {m} cannot model them: {r}" for m, r in _configured(models, WARNS_MISSING) if m not in rejected]
-
-    for line in lines:
-        log.warning("%s", line)
-
-
-def _configured(models: Sequence[str], table: dict[str, dict[str, str]]) -> list[tuple[str, str]]:
-    """Return the configured models a provider/model table lists, each with its reason."""
-    found = []
-    for model in models:
-        provider, _, name = model.partition(":")
-        reasons = table.get(provider, {})
-        if reason := reasons.get(name) or reasons.get("*"):
-            found.append((model, reason))
-    return found
+    log.warning("%s: missing values in continuous column(s): %s%s", dataset_path.name, listed, suffix)
+    for model, reason in reasons:
+        log.warning("  %s: %s", model, reason)
