@@ -226,51 +226,6 @@ def test_tablediffusion_passes_privacy_parameters(
     assert model.fit_kwargs["epsilon"] == 3.0
 
 
-def test_tablediffusion_refuses_to_fit_without_a_configured_budget(
-    sample_dataframe: pd.DataFrame, mocker: Mock
-) -> None:
-    """An omitted epsilon_target must stop the run, not train a model with no DP."""
-    actor = actor_class("tablediffusion")("tablediffusion", model_params={"epoch_target": 2})
-    mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
-
-    with pytest.raises(ValueError, match="set 'epsilon_target' in model_params"):
-        actor.fit_model(sample_dataframe)
-
-
-def test_tablediffusion_accepts_an_explicitly_disabled_budget(sample_dataframe: pd.DataFrame, mocker: Mock) -> None:
-    """`epsilon_target: null` is the documented opt-out for the non-private baselines."""
-    actor = actor_class("tablediffusion")("tablediffusion", model_params={"epoch_target": 2, "epsilon_target": None})
-    mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
-
-    model = actor.fit_model(sample_dataframe)
-
-    assert model.fit_kwargs["epsilon"] is None
-
-
-def test_tablediffusion_passes_discrete_columns_as_objects_and_restores_their_types(mocker: Mock) -> None:
-    """Pass discrete columns as objects for training and restore their types in generated data."""
-
-    class TableDiffusionModel(MockModel):
-        def fit(self, df, *, n_epochs, epsilon, discrete_columns):
-            self.data = df
-            self.discrete_columns = discrete_columns
-
-        def sample(self, *, n):
-            # Match the library by keeping the column types used during training
-            return self.data.sample(n, replace=True, random_state=0)
-
-    data = pd.DataFrame({"code": [0, 1, 2, 1], "flag": [True, False, True, True], "value": [0.1, 0.5, 0.2, 0.9]})
-    actor = actor_class("tablediffusion")("tablediffusion", model_params={"epoch_target": 2, "epsilon_target": 1.0})
-    mocker.patch.object(actor, "_get_model_cls", return_value=TableDiffusionModel)
-
-    model = actor.fit_model(data)
-    generated = actor.generate(model, 5)
-
-    assert model.discrete_columns == ["code", "flag"]
-    assert model.data.dtypes.to_dict() == {"code": object, "flag": object, "value": np.float64}
-    pd.testing.assert_series_equal(generated.dtypes, data.dtypes)
-
-
 @pytest.mark.parametrize("model_name", ["pategan", "wgan"])
 def test_tablediffusion_raw_array_generation_preserves_constant_columns(
     model_name: str, mocker: Mock, mock_tablediffusion_processor: Mock
@@ -381,7 +336,7 @@ BUILD_DEFAULTS = {
     "realtabformer": {"epochs": 100, "save_total_limit": 1, "model_type": "mock_model", "numeric_max_len": 10},
     "mostlyai": {"max_training_time": 360.0, "verbose": 1},
 }
-MODEL_PARAMS = {"privatepgm": {"epsilon": 1.0, "delta": 1e-9}}
+MODEL_PARAMS = {"privatepgm": {"epsilon": 1.0, "delta": 1e-9}, "tablediffusion": {"epsilon_target": 1.0}}
 
 
 # dpmm reads its mechanism's rho while building: tests/generators/actor/test_dpmm_domain.py

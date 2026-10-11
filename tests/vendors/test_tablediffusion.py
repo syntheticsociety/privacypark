@@ -90,3 +90,22 @@ def test_gans_encode_and_decode_categories_with_upstream_processor(model_name, m
     np.testing.assert_allclose(model.data[:, 0], [0, 1 / 3, 2 / 3, 1])
     expected = pd.DataFrame({"minmax__value": [25.0] * 4, "ordinal__label": codes[::-1]})
     pd.testing.assert_frame_equal(generated, expected)
+
+
+def test_columns_whose_names_share_a_prefix_fit_and_sample():
+    rng = np.random.default_rng(0)
+    data = pd.DataFrame(
+        {
+            "nominal_as_ordinal_auto__a": rng.integers(0, 3, 64),
+            "nominal_as_ordinal_auto__a_b": rng.integers(0, 4, 64),
+            "minmax__x": rng.uniform(0, 1, 64),
+        }
+    )
+    actor = make_actor("tablediffusion", "tablediffusion", {"cuda": False, "epsilon_target": 10.0, "epoch_target": 1})
+
+    generated = actor.generate(actor.fit_model(data), 10)
+
+    assert list(generated.columns) == list(data.columns)
+    assert len(generated) == 10
+    assert generated["nominal_as_ordinal_auto__a"].isin(range(3)).all()
+    assert generated["nominal_as_ordinal_auto__a_b"].isin(range(4)).all()

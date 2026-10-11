@@ -12,13 +12,11 @@ from typing import Any, Protocol
 import numpy as np
 import pandas as pd
 
-from privacypark.generators.actors.base import AbstractActor, reject_missing_values
+from privacypark.generators.actors.base import AbstractActor, reject_missing_values, validate_privacy_budget
 from privacypark.generators.columns import identify_column_types, prefix_kind
 from privacypark.generators.devices import cuda_available
 from privacypark.generators.registry import register_provider
 
-
-_EPSILON_UNSET = object()
 
 # These GANs use DataProcessor to encode their inputs.
 _RAW_ARRAY_MODELS = frozenset({"pategan", "wgan"})
@@ -73,10 +71,13 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
                 "tablediffusion:dpautogan is disabled: it uses fixed batches with a privacy accountant "
                 "that assumes random sampling, and assigns each training stage the full delta budget."
             )
-        # Keep epoch and epsilon for the later fitting step
+        model_cls = self._get_model_cls(self._model_name)
         self._epoch_target = epoch_target
-        self._epsilon_target = model_params.get("epsilon_target", _EPSILON_UNSET)
-        if "cuda" in inspect.signature(self._get_model_cls(self._model_name)).parameters:
+        self._epsilon_target = model_params.get("epsilon_target")
+        if self._epsilon_target is None:
+            raise ValueError("Set a positive 'epsilon_target' in model_params.")
+        validate_privacy_budget(self._epsilon_target, model_params.get("delta"))
+        if "cuda" in inspect.signature(model_cls).parameters:
             model_params.setdefault("cuda", cuda_available())
         return super().build_model(data, epoch_target=epoch_target, mlflow_logging=mlflow_logging, **model_params)
 
@@ -102,20 +103,20 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
 
     def fit(self, model: TableDiffusionModelProtocol, data: pd.DataFrame, *, verbose: bool = True) -> None:
         self._widen_rdp_alpha_grid()
-        if self._epsilon_target is _EPSILON_UNSET:
-            # Harden code so that the generator doesn't automatically run with no DP
-            raise ValueError(
-                "TableDiffusion consumes its privacy budget in fit(): set 'epsilon_target' in "
-                "model_params (use 'epsilon_target: null' for the non-private baselines)."
-            )
-
         fit_signature = inspect.signature(model.fit).parameters
         self._log_info(f"Training TableDiffusion with epsilon={self._epsilon_target}, epochs={self._epoch_target}")
 
         kwargs: dict[str, Any] = {"n_epochs": self._epoch_target, "epsilon": self._epsilon_target}
         self._added_dummy = False
         self._discrete_dtypes: dict[str, Any] = {}
+        self._original_names: dict[str, str] = {}
         if "discrete_columns" in fit_signature:
+            # PATCH: Upstream confuses category columns such as AGE and AGE_GROUP.
+            # Give columns distinct names while preserving their encoder prefixes.
+            self._original_names = {
+                f"{column.split('__', 1)[0]}__c{i}": column for i, column in enumerate(data.columns)
+            }
+            data = data.set_axis(list(self._original_names), axis=1)
             _, discrete_cols = identify_column_types(data)
             if not discrete_cols:
                 self._log_info("No discrete columns detected. Adding dummy categorical column for TableDiffusion.")
@@ -168,4 +169,4 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
         if self._added_dummy:
             self._log_info("Removing dummy categorical column from synthetic data")
             sampled_data = sampled_data.drop(columns=["_tablediffusion_dummy_"])
-        return sampled_data
+        return sampled_data.rename(columns=self._original_names)
