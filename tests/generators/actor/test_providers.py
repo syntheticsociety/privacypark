@@ -44,7 +44,6 @@ def actor_class(provider: str) -> type:
 @pytest.mark.parametrize(
     "actor_config",
     [
-        ("dpart", "privbayes", {"epsilon": 2.0}, {}),
         ("privatepgm", "aim", {"epsilon": 2.0, "delta": 3e-6}, {}),
         ("privatepgm", "mst", {"epsilon": 2.0, "delta": 3e-6}, {}),
         ("rap", "rapsoftmax", {}, {"epsilon": 2.0, "delta": 3e-6}),
@@ -66,6 +65,15 @@ def test_dp_parameters_are_forwarded(
 
     assert model.init_kwargs == model_params
     assert {key: model.fit_kwargs[key] for key in fit_params} == fit_params
+
+
+def test_dpart_forwards_constructor_privacy_parameters(mocker: Mock) -> None:
+    actor = actor_class("dpart")("privbayes", model_params={"epsilon": 2.0})
+    mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
+
+    model = model_instance(actor)
+
+    assert model.init_kwargs == {"epsilon": 2.0}
 
 
 def test_dpart_rejects_fit_params() -> None:

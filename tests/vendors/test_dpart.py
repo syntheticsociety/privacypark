@@ -6,6 +6,7 @@ import pytest
 pytest.importorskip("sklearn", reason="dpart's tests need scikit-learn; run `pixi run -e env-tests-dpart pytest`")
 
 import logging
+import math
 
 from types import SimpleNamespace
 
@@ -14,9 +15,10 @@ import pandas as pd
 
 from sklearn.preprocessing import KBinsDiscretizer, OrdinalEncoder
 
+from privacypark.generators.actors.dpart import _public_categories
 from privacypark.generators.preprocessing import get_bounds_from_preprocessor
 
-from .helpers import dataset, make_actor, skip_unless_active
+from .helpers import SEED, dataset, make_actor, skip_unless_active
 
 
 pytestmark = skip_unless_active("dpart")
@@ -33,6 +35,58 @@ def test_models_use_epsilon_from_model_params(model_name, dependency_epsilon, co
 
     assert model.dep_manager.epsilon == dependency_epsilon
     assert {method.epsilon for method in model.methods.values()} == {column_epsilon}
+
+
+def test_privbayes_scores_and_sensitivity_use_bits(monkeypatch):
+    from dpart.utils.dependencies import selection
+
+    data = pd.DataFrame({"a": [0, 1] * 50, "b": [0, 1] * 50})
+    assert selection.score_candidate(data, ["a"], "b") == pytest.approx(1.0)
+
+    deltas = []
+    exponential_mechanism = selection.exponential_mechanism
+
+    def record(scores, delta):
+        deltas.append(delta)
+        return exponential_mechanism(scores, delta=delta)
+
+    monkeypatch.setattr(selection, "exponential_mechanism", record)
+    n = len(data)
+
+    make_actor("dpart", "privbayes", {"epsilon": 1.0}).fit_model(data)
+
+    # PrivBayes (Zhang et al. 2017, Lemma 4.1) uses base-2 logarithms.
+    sensitivity = (2 / n) * math.log2((n + 1) / 2) + ((n - 1) / n) * math.log2((n + 1) / (n - 1))
+    # With two columns, selecting the predictor uses half the privacy budget.
+    assert deltas == [pytest.approx(sensitivity / 0.5)]
+
+
+@pytest.mark.parametrize("model_name", ["independent", "privbayes"])
+def test_histograms_generate_public_categories_absent_from_training(model_name):
+    rng = np.random.default_rng(4)
+    data = pd.DataFrame({"a": rng.integers(0, 2, 60), "b": rng.integers(0, 3, 60)})
+    actor = make_actor("dpart", model_name, {"epsilon": 1.0})
+    actor.set_bounds({"a": {"categories": list(range(10))}, "b": {"categories": [0, 1, 2]}})
+
+    generated = actor.fit_and_generate(data, count=2000, _random_seed=SEED)
+
+    assert generated["a"].astype(float).isin(range(2, 10)).any()
+    assert generated.notna().all().all()
+
+
+def test_noise_uses_full_public_histogram(mocker) -> None:
+    from dpart.methods import probability_tensor
+
+    noise = mocker.patch.object(probability_tensor, "laplace_mechanism", return_value=np.ones((3, 3)))
+    X = pd.DataFrame({"parent": [0, 2]})
+    y = pd.Series([0, 2], name="child")
+    with _public_categories({"parent": 3, "child": 3}):
+        model = probability_tensor.ProbabilityTensor(epsilon=0.5)
+        model.fit(*model.preprocess(X, y))
+
+    noise.assert_called_once()
+    np.testing.assert_array_equal(noise.call_args.args[0], [[1, 0, 0], [0, 0, 0], [0, 0, 1]])
+    assert noise.call_args.kwargs == {"sensitivity": 2, "epsilon": 0.5}
 
 
 def test_dpart_receives_each_columns_actual_bin_bounds():

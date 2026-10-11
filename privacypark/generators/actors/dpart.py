@@ -11,6 +11,7 @@ import warnings
 from collections.abc import Iterator, Mapping
 from typing import Any, Protocol
 
+import numpy as np
 import pandas as pd
 
 from privacypark.generators.actors.base import AbstractActor, BoundsMixin
@@ -56,6 +57,59 @@ def _seeded_diffprivlib(seed: int | None) -> Iterator[None]:
         dp_base.secrets = original_secrets
 
 
+@contextlib.contextmanager
+def _mi_sensitivity_in_bits() -> Iterator[None]:
+    """PATCH: Match sensitivity to dpart's mutual information scores in bits.
+
+    Upstream uses natural logarithms for sensitivity, underestimating the required noise.
+    """
+    from dpart.utils.dependencies import selection
+
+    in_nats = selection.mi_sensitivity
+    selection.mi_sensitivity = lambda n_rows: in_nats(n_rows) / math.log(2)
+    try:
+        yield
+    finally:
+        selection.mi_sensitivity = in_nats
+
+
+@contextlib.contextmanager
+def _public_categories(sizes: Mapping[str, int]) -> Iterator[None]:
+    """PATCH: Include every public category in noisy histograms.
+
+    Upstream encodes and counts only observed categories, revealing which categories occur in training.
+    ``sizes`` gives each column's public category count (dpart has already encoded its categories as 0..k-1).
+    """
+    from dpart.methods import probability_tensor
+    from sklearn.preprocessing import OrdinalEncoder
+
+    class PublicBinEncoder(probability_tensor.BinEncoder):
+        def fit(self, data: pd.Series) -> None:
+            if data.name not in sizes:
+                super().fit(data)
+                return
+            self.dkind = "O"
+            self.encoder = OrdinalEncoder(categories=[np.arange(sizes[data.name], dtype=float)]).fit(data.to_frame())
+
+    def fit(self: Any, X: pd.DataFrame, y: pd.Series) -> None:
+        joint = X.join(y)
+        counts = np.zeros([sizes[column] if column in sizes else joint[column].max() + 1 for column in joint])
+        for cell, rows in joint.groupby(list(joint.columns)):
+            counts[cell] += len(rows)
+        if self.epsilon is not None:
+            # Keep upstream's sensitivity: replacing one row changes at most two counts.
+            counts = probability_tensor.laplace_mechanism(counts, sensitivity=2, epsilon=self.epsilon)
+        self.conditional_dist = probability_tensor.normalise_proba(counts, conditional=True, _clip=True)
+
+    tensor = probability_tensor.ProbabilityTensor
+    upstream = probability_tensor.BinEncoder, tensor.fit
+    probability_tensor.BinEncoder, tensor.fit = PublicBinEncoder, fit
+    try:
+        yield
+    finally:
+        probability_tensor.BinEncoder, tensor.fit = upstream
+
+
 class DPartModelProtocol(Protocol):
     bounds: dict[str, dict[str, Any]]
     methods: dict[str, Any]
@@ -86,7 +140,8 @@ class DPartActor(BoundsMixin, AbstractActor[DPartModelProtocol]):
             return data
         data = data.copy()
         for column, bounds in self._bounds.items():
-            data[column] = data[column].astype("category" if "categories" in bounds else "float")
+            categories = bounds.get("categories")
+            data[column] = data[column].astype(pd.CategoricalDtype(categories) if categories is not None else "float")
         return data
 
     def _feature_magnitudes(self) -> dict[str, float]:
@@ -101,10 +156,12 @@ class DPartActor(BoundsMixin, AbstractActor[DPartModelProtocol]):
         return magnitudes
 
     def _classifier_data_norm(self) -> float:
-        """PATCH: Clipping norm for DPsynthpop's DP logistic regressions: dpart's constant ``__ROOT__``
-        feature gives the first fitted column an all-zero feature matrix, so diffprivlib derives
-        ``data_norm = 0`` from the data by mistake. Measuring it also leaks privacy."""
-        # DPart's default network gives each column at most n_parents=2 parents
+        """PATCH: Set DPsynthpop's clipping bound from public bounds.
+
+        Otherwise, diffprivlib measures it from private data. It also rejects the zero bound it measures
+        for the first column, whose only predictor is dpart's constant ``__ROOT__`` column.
+        """
+        # DPart predicts each column from at most two other columns by default.
         largest = sorted(self._feature_magnitudes().values(), reverse=True)[:2]
         return max(math.sqrt(sum(magnitude**2 for magnitude in largest)), 1.0)
 
@@ -139,6 +196,8 @@ class DPartActor(BoundsMixin, AbstractActor[DPartModelProtocol]):
         if self._bounds:
             self._log_debug("Setting DP bounds: %s", self._bounds)
             model.bounds = self._bounds
+        bounds = self._bounds or {}
+        sizes = {column: len(bound["categories"]) for column, bound in bounds.items() if "categories" in bound}
 
         # DPart is noisy during fit ("target X has no specified method", sklearn binning
         # warnings), hence the blanket filter. Privacy warnings must still get through: DPart
@@ -148,7 +207,7 @@ class DPartActor(BoundsMixin, AbstractActor[DPartModelProtocol]):
             warnings.simplefilter("ignore")
             for category in _privacy_warning_categories():
                 warnings.simplefilter("always", category)
-            with _seeded_diffprivlib(self.seed):
+            with _seeded_diffprivlib(self.seed), _mi_sensitivity_in_bits(), _public_categories(sizes):
                 model.fit(data)
         for entry in caught:
             self._log_warning("DPart reported a privacy issue: %s", entry.message)
