@@ -10,11 +10,20 @@ import pandas as pd
 from privacypark.generators.actors.base import (
     DEFAULT_DELTA,
     AbstractActor,
+    BoundsMixin,
     reject_missing_values,
     validate_privacy_budget,
 )
 from privacypark.generators.columns import identify_column_types
 from privacypark.generators.registry import register_provider
+
+
+def _encoded_column(name: str, columns: list[str]) -> str:
+    """Return the encoded column of an original column name."""
+    matches = [column for column in columns if name in (column, column.split("__", 1)[-1])]
+    if len(matches) != 1:
+        raise ValueError(f"rappp's target {name!r} must name one categorical column, among {columns}.")
+    return matches[0]
 
 
 class RAPppModelProtocol(Protocol):
@@ -33,8 +42,9 @@ class RAPppModelProtocol(Protocol):
     continuous_encoder="minmax",
     num_gpus=1.0,
     env_vars={"TF_CPP_MIN_LOG_LEVEL": "3"},
+    needs_bounds=True,
 )
-class RAPppActor(AbstractActor[RAPppModelProtocol]):
+class RAPppActor(BoundsMixin, AbstractActor[RAPppModelProtocol]):
     """Run RAP++."""
 
     @classmethod
@@ -47,11 +57,22 @@ class RAPppActor(AbstractActor[RAPppModelProtocol]):
         reject_missing_values(data, "RAP++")
         return data
 
-    def build_model(self, data: pd.DataFrame, **model_params: Any) -> RAPppModelProtocol:
+    def _categories(self, column: str) -> list[Any]:
+        """Return a column's population categories; a numeric range stands for the integer codes in it."""
+        if not self._bounds:
+            raise ValueError("rappp needs the population bounds of the encoded columns.")
+        bound = self._bounds[column]
+        return list(bound.get("categories") or range(round(bound["min"]), round(bound["max"]) + 1))
+
+    def build_model(self, data: pd.DataFrame, *, target: str | None = None, **model_params: Any) -> RAPppModelProtocol:
+        self._get_model_cls(self._model_name)
         continuous, categorical = identify_column_types(data)
         model_params.setdefault("categorical_columns", [str(column) for column in categorical])
         model_params.setdefault("continuous_columns", [str(column) for column in continuous])
-        model_params.setdefault("num_generated_points", max(1, len(data)))
+        if target is not None:
+            target = _encoded_column(target, categorical)
+            model_params["target_columns"] = [target]
+            self.run_metadata["target"] = target.split("__", 1)[-1]
         self._set_seed(model_params, "seed")
         return super().build_model(data, **model_params)
 
@@ -66,7 +87,10 @@ class RAPppActor(AbstractActor[RAPppModelProtocol]):
         epsilon = model.epsilon if epsilon is None else epsilon
         delta = DEFAULT_DELTA if delta is None else delta
         validate_privacy_budget(epsilon, delta)
-        model.fit(data, epsilon=epsilon, delta=delta)
+        _, categorical = identify_column_types(data)
+        # Include population categories absent from the sample.
+        categories = {column: self._categories(column) for column in categorical}
+        model.fit(data, epsilon=epsilon, delta=delta, categories=categories)
         self.run_metadata.update(model.run_info)
         self.run_metadata["epsilon"] = epsilon
 
