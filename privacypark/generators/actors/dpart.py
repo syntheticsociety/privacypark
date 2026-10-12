@@ -145,10 +145,7 @@ class DPartActor(BoundsMixin, AbstractActor[DPartModelProtocol]):
         return data
 
     def _feature_magnitudes(self) -> dict[str, float]:
-        """Largest value each encoded column can reach.
-
-        For DPart, we encode categorical features as ordinals (0 .. n-1) and use min-max for numeric ones in [0, 1].
-        """
+        """Return the maximum encoded value allowed by each column's public domain."""
         magnitudes: dict[str, float] = {}
         for column, bound in (self._bounds or {}).items():
             categories = bound.get("categories")
@@ -185,6 +182,10 @@ class DPartActor(BoundsMixin, AbstractActor[DPartModelProtocol]):
     def fit(self, model: DPartModelProtocol, data: pd.DataFrame) -> None:
         """Fit the model without any keyword arguments."""
         if self._model_name == "dpsynthpop" and self._model_params.get("epsilon") is not None:
+            self.run_metadata["dp_accounting"] = "incomplete"
+            self._log_warning(
+                "DPsynthpop's epsilon does not account for selecting observed classes or choosing methods from private data."
+            )
             for column, method in self._default_dpsynthpop_methods(data).items():
                 model.methods.setdefault(column, method)
         if self._model_params.get("epsilon") is None:
