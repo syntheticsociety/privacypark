@@ -33,6 +33,7 @@ def test_preprocessing_policy() -> None:
     assert dpmm.needs_bounds
     assert dpmm.nominal_encoder == "OrdinalEncoder"
     assert not GeneratorRegistry.provider_config("tabpfn").needs_bounds
+    assert GeneratorRegistry.provider_config("synthcity").continuous_encoder == "minmax"
 
 
 def test_lazy_vendor_import() -> None:
@@ -54,7 +55,7 @@ assert "sdv" not in sys.modules
         ("sdv:GaussianCopulaSynthesizer", 0.01),
         ("sdv:TVAESynthesizer", 0.1),
         ("synthcity:ctgan", 0.1),
-        ("synthcity:great", 1),
+        ("synthcity:tvae", 1),
         ("rap:rap", 1),
     ],
 )
@@ -83,13 +84,6 @@ def test_unknown_provider() -> None:
         GeneratorRegistry.resolve_provider("missing:model")
     assert isinstance(error.value, ProviderNotFoundError)
     assert all(provider in str(error.value) for provider in PROVIDERS)
-
-
-@pytest.mark.parametrize(("model", "encoder"), [("privbayes", "kbin"), ("ctgan", "minmax")])
-def test_synthcity_binning(model: str, encoder: str) -> None:
-    config, _ = GeneratorRegistry.resolve_config(Generator(model=f"synthcity:{model}", name="g"))
-
-    assert config.continuous_encoder == encoder
 
 
 def test_privatepgm_cpu_flags() -> None:

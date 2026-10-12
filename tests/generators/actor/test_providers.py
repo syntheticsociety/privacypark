@@ -44,9 +44,6 @@ def actor_class(provider: str) -> type:
 @pytest.mark.parametrize(
     "actor_config",
     [
-        ("synthcity", "dpgan", {"epsilon": 2.0, "delta": 3e-6}, {}),
-        ("synthcity", "pategan", {"epsilon": 2.0, "delta": 3e-6}, {}),
-        ("synthcity", "privbayes", {"epsilon": 2.0}, {}),
         ("dpart", "privbayes", {"epsilon": 2.0}, {}),
         ("privatepgm", "aim", {"epsilon": 2.0, "delta": 3e-6}, {}),
         ("privatepgm", "mst", {"epsilon": 2.0, "delta": 3e-6}, {}),

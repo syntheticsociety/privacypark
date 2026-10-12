@@ -38,7 +38,6 @@ ALL_CASES = [
     ("sdv", "GaussianCopulaSynthesizer", {}, {}),
     ("sdv", "CTGANSynthesizer", {"epochs": 1}, {}),
     ("sdv", "TVAESynthesizer", {"epochs": 1}, {}),
-    ("synthcity", "privbayes", {"epsilon": 1.0}, {}),
     ("synthcity", "marginal_distributions", {}, {}),
     ("tablediffusion", "tablediffusion", {"epoch_target": 2, "epsilon_target": 1.0}, {}),
     ("tablediffusion", "tablediffusion", {"epoch_target": 2, "epsilon_target": 1000.0}, {}),

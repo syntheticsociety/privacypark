@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import inspect
-import math
 
 from typing import Any, Protocol
 
@@ -17,14 +16,24 @@ from privacypark.utils.random import derive_seed
 
 PRIVACY_PARAMS = ("epsilon", "delta", "dp_epsilon", "dp_delta")
 
+# Disable plugins with known privacy or generation bugs
+DISABLED_MODELS = {
+    "aim": "synthcity re-runs AIM on the private data for every sampling attempt. "
+    "Use privatepgm:aim or dpmm:aim instead.",
+    "privbayes": "synthcity applies noise scaled for frequencies to raw counts and omits unobserved combinations "
+    "from its noisy marginals. Use dpart:privbayes or dpmm:privbayes instead.",
+    "pategan": "synthcity trains the student discriminator directly on private rows, outside the teacher "
+    "privacy accounting.",
+    "great": "synthcity passes encoded values to be-great and limits generation to 100 tokens, which can "
+    "truncate wide rows and prevent sampling. Use begreat:great instead.",
+}
+
 
 class SynthCityDataProtocol(Protocol):
     def dataframe(self) -> pd.DataFrame: ...
 
 
 class SynthCityModelProtocol(Protocol):
-    model: Any
-
     def fit(self, data: pd.DataFrame, **kwargs: Any) -> Any: ...
     def generate(self, count: int, **kwargs: Any) -> SynthCityDataProtocol: ...
 
@@ -34,9 +43,8 @@ class SynthCityModelProtocol(Protocol):
     pixi_env="env-synthcity",
     cpu_pixi_env="env-synthcity-cpu",
     nominal_encoder="passthrough",
-    # Bin floats because PrivBayes treats each distinct value as a category and otherwise copies exact inputs
-    continuous_encoder=lambda model: "kbin" if model == "privbayes" else "minmax",
-    num_gpus=lambda model: 0.1 if model in ("pategan", "ctgan", "privbayes", "rtvae", "ddpm") else 1.0,
+    continuous_encoder="minmax",
+    num_gpus=lambda model: 0.1 if model in ("ctgan", "rtvae", "ddpm") else 1.0,
 )
 class SynthCityActor(AbstractActor[SynthCityModelProtocol]):
     """Run SynthCity plugins."""
@@ -79,47 +87,18 @@ class SynthCityActor(AbstractActor[SynthCityModelProtocol]):
         )
 
     def build_model(self, data: pd.DataFrame, **plugin_params: Any) -> SynthCityModelProtocol:
-        if self._model_name == "aim":
-            raise ValueError(
-                "synthcity:aim is disabled: synthcity re-runs AIM on the private data for every "
-                "sampling attempt. Use privatepgm:aim or dpmm:aim instead."
-            )
+        if reason := DISABLED_MODELS.get(self._model_name):
+            raise ValueError(f"synthcity:{self._model_name} is disabled: {reason}")
         self._warn_unconfigured_budget(plugin_params)
-        if self._model_name == "pategan":
-            if plugin_params.get("delta") is not None:
-                self._log_warning(
-                    "PATEGAN ignores delta=%s and uses 1/(n * sqrt(n)) from the training data.",
-                    plugin_params["delta"],
-                )
-            if len(data):
-                # Record the delta PATEGAN will actually use
-                self.run_metadata["effective_delta"] = 1 / (len(data) * math.sqrt(len(data)))
+        # Set strict=False to allow for duplicated rows when generating records. This is required for small samples with
+        # few unique values, including constant columns.
+        plugin_params.setdefault("strict", False)
+        self.run_metadata["strict"] = plugin_params["strict"]
         # The plugin replaces the process seed with its own value during fit.
         self._set_seed(plugin_params, "random_state")
         return super().build_model(data, **plugin_params)
 
     def generate(self, model: SynthCityModelProtocol, count: int, **gen_params: Any) -> pd.DataFrame:
-        if self._model_name == "great":
-            import torch
-
-            # be_great expects a device name, but synthcity stores a torch.device.
-            inner = model.model
-            if isinstance(inner.device, torch.device):
-                inner.device = str(inner.device)
-
-            # synthcity calls be-great until it has enough valid rows, up to sampling_patience (500) times.
-            # We stop retrying early on, when be-great starts returning no valid rows.
-            def generate_or_stop(count: int, **kwargs: Any) -> pd.DataFrame:
-                rows = type(inner).generate(inner, count, **kwargs)
-                if rows.empty:
-                    raise RuntimeError(
-                        "be-great generates empty rows. The model may need more iterations (n_iter) "
-                        "or more training rows."
-                    )
-                return rows
-
-            inner.generate = generate_or_stop
-
         # generate() re-seeds from its own random_state when given one
         pinned = "random_state" in self._model_params or "random_state" in gen_params
         if (seed := self.seed) is not None and not pinned:
