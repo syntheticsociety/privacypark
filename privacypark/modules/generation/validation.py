@@ -87,11 +87,12 @@ def check_columns(columns: list[str], dataset_path: Path) -> None:
         raise DuplicateColumnError(dataset_path, duplicates)
 
 
-def validate_sample(data: pd.DataFrame, dataset_path: Path, domain: DomainConfig | None = None) -> None:
-    """Reject a sample that no generator in the pipeline could model.
+def validate_sample(
+    data: pd.DataFrame, dataset_path: Path, domain: DomainConfig | None = None, *, allow_empty_columns: bool = False
+) -> None:
+    """Check that the data has some rows, at least two columns, and valid numeric values.
 
-    The most basic problems are checked first, so the reason reported back is the one worth
-    fixing first.
+    Reject entirely missing columns unless ``allow_empty_columns`` is True.
     """
     check_column_count(data.shape[1], dataset_path)
     if data.shape[0] == 0:
@@ -101,7 +102,8 @@ def validate_sample(data: pd.DataFrame, dataset_path: Path, domain: DomainConfig
 
     _reject_non_numeric(data, converted, dataset_path)
     _reject_unusable_ranges(converted, dataset_path)
-    _reject_empty_columns(data, dataset_path)
+    if not allow_empty_columns:
+        _reject_empty_columns(data, dataset_path)
 
 
 def _continuous_columns(data: pd.DataFrame, domain: DomainConfig | None) -> list[str]:

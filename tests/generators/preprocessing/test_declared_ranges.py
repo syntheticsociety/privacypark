@@ -39,13 +39,13 @@ DATA = pd.DataFrame({"x": [10.0, 20.0, 50.0], "label": ["a", "b", "a"]})
 def test_bounds_override_data_range() -> None:
     summary = domain_summary(DATA, _domain(features_bounds={"x": [0, 200]}))
 
-    assert summary["x"] == {"min": 0.0, "max": 200.0}
+    assert (summary["x"]["min"], summary["x"]["max"]) == (0, 200)
 
 
 def test_edges_define_bounds() -> None:
     summary = domain_summary(DATA, _domain(features_bin_edges={"x": [5, 30, 60]}))
 
-    assert summary["x"] == {"min": 5.0, "max": 60.0}
+    assert (summary["x"]["min"], summary["x"]["max"]) == (5, 60)
 
 
 def test_minmax_uses_bounds() -> None:

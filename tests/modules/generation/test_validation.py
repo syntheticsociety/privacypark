@@ -53,6 +53,12 @@ def test_a_column_that_is_empty_in_this_draw_is_rejected() -> None:
         validate_sample(data, SOURCE, domain(a="continuous", b="continuous"))
 
 
+def test_sample_allows_empty_columns() -> None:
+    data = pd.DataFrame({"a": [1.0, 2.0], "b": [np.nan, np.nan]})
+
+    validate_sample(data, SOURCE, domain(a="continuous", b="continuous"), allow_empty_columns=True)
+
+
 def test_an_empty_column_of_any_declared_type_is_rejected() -> None:
     data = pd.DataFrame({"a": [1.0, 2.0], "label": [None, None]})
 

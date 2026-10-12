@@ -22,6 +22,9 @@ log = logging.getLogger(__name__)
 
 DPartBound: TypeAlias = dict[str, float | list]
 
+#: Do not round columns that need more than this many decimal places.
+MAX_DECIMALS = 6
+
 
 class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
     """Encode values as bin numbers while preserving constant and missing values.
@@ -210,8 +213,20 @@ def make_preprocessor_from_domain_config(
     return preprocessor
 
 
+def _decimals(values: np.ndarray) -> int | None:
+    """Return the fewest decimal places that leave every value unchanged.
+
+    Return None if more than MAX_DECIMALS are needed.
+    """
+    return next((count for count in range(MAX_DECIMALS + 1) if np.array_equal(np.round(values, count), values)), None)
+
+
 def domain_summary(dataset: pd.DataFrame, domain_conf: DomainConfig) -> dict[str, dict[str, Any]]:
-    """Collect column ranges and categories, using the configuration where provided and the data otherwise."""
+    """Collect column ranges, categories, and the number of decimal places.
+
+    Use configured ranges and categories where provided; otherwise use the full dataset.
+    Determine decimal places from the full dataset.
+    """
     declared = domain_conf.declared_bounds()
     summary: dict[str, dict[str, Any]] = {}
     for column in dataset.columns:
@@ -219,12 +234,42 @@ def domain_summary(dataset: pd.DataFrame, domain_conf: DomainConfig) -> dict[str
         if domain_conf.features.get(column) == FeatureType.continuous:
             observed = observed.astype(float)
             lower, upper = declared.get(column, (observed.min(), observed.max()))
-            summary[column] = {"min": float(lower), "max": float(upper)}
+            decimals = _decimals(observed.to_numpy())
+            summary[column] = {"min": float(lower), "max": float(upper), "integer": decimals == 0, "decimals": decimals}
         else:
             summary[column] = {
                 "categories": domain_conf.features_categories.get(column) or observed.drop_duplicates().tolist()
             }
     return summary
+
+
+def population_types(
+    decoded: pd.DataFrame, dtypes: pd.Series, summary: dict[str, dict[str, Any]]
+) -> tuple[pd.DataFrame, pd.Series]:
+    """Round generated numbers to the full dataset's decimal places and choose their data types.
+
+    Columns of whole numbers, including integer category labels, use an integer type.
+    Use the full dataset because missing values can make a sample's integers appear as floats.
+    """
+    decoded, dtypes = decoded.copy(), dtypes.copy()
+    for column, values in summary.items():
+        if dtypes[column].kind == "b":
+            continue
+        if "integer" in values:
+            dtypes[column] = np.dtype("int64" if values["integer"] else "float64")
+            if values["decimals"] is not None:
+                decimals = values["decimals"]
+                lower, upper = np.round([values["min"], values["max"]], decimals)
+                step = 10.0**-decimals
+                # Account for rounding when clipping, so not to go outside the bounds
+                if lower < values["min"]:
+                    lower = np.round(lower + step, decimals)
+                if upper > values["max"]:
+                    upper = np.round(upper - step, decimals)
+                decoded[column] = decoded[column].round(decimals).clip(lower, upper)
+        elif all(isinstance(label, int) and not isinstance(label, bool) for label in values["categories"]):
+            dtypes[column] = np.dtype("int64")
+    return decoded, dtypes
 
 
 def domain_rows(summary: dict[str, dict[str, Any]]) -> pd.DataFrame:
@@ -260,18 +305,28 @@ def transform_data(
     return encoded, preprocessor
 
 
-def constant_columns(encoded: pd.DataFrame, preprocessor: ColumnTransformer, fit_rows: pd.DataFrame) -> dict[str, Any]:
-    """Return encoded columns with only one value across domain and sample.
+def constant_columns(
+    encoded: pd.DataFrame, preprocessor: ColumnTransformer, fit_rows: pd.DataFrame, sample: pd.DataFrame
+) -> dict[str, Any]:
+    """Return the encoded values needed to restore constant and entirely missing columns.
 
-    Several libraries fail with constant columns. Keep columns with missing values in the
-    sample so the generator can model those missing values.
+    Constant columns must have the same value in the sample and the encoder's fitting rows.
+    Columns with both observed and missing values stay with the generator.
     """
     encoded_rows: pd.DataFrame = preprocessor.transform(fit_rows)  # type: ignore[assignment]
-    return {
+    constants = {
         column: values.iloc[0]
         for column, values in encoded_rows.items()
         if values.eq(values.iloc[0]).all() and encoded[column].eq(values.iloc[0]).all()
     }
+    # Keep the encoder's missing-value representation so decoding restores the missing values.
+    empty = [
+        f"{name}__{column}"
+        for name, _, columns in preprocessor.transformers_
+        for column in columns
+        if sample[column].isna().all()
+    ]
+    return constants | {column: encoded[column].iloc[0] for column in empty}
 
 
 def inverse_transform_data(
@@ -447,7 +502,7 @@ def get_bounds_from_preprocessor(encoded_data: pd.DataFrame, preprocessor: Colum
 
         bounds.update(zip(columns, column_bounds, strict=True))
 
-    return _validate_bounds(encoded_data, bounds)
+    return _validate_bounds(encoded_data, {column: bounds[column] for column in encoded_data})
 
 
 def get_domain_from_preprocessor(preprocessor: ColumnTransformer) -> dict[str, int]:

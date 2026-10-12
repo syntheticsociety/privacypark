@@ -50,14 +50,12 @@ def fits_integer_dtype(values: pd.Series, dtype: np.dtype) -> bool:
 
 
 def restore_dtypes(data: pd.DataFrame, dtypes: pd.Series) -> tuple[pd.DataFrame, list[str]]:
-    """Cast each column back to a recorded data type.
+    """Restore each column's data type and report any failures.
 
-    Integer and boolean columns are rounded first: generators return floats, and casting a value
-    like 0.3 straight to bool would turn it into True instead of the nearest original value,
-    False. A column that cannot be cast (for example an integer column that now contains NaN, or
-    a value too large for its type) keeps its current type.
+    Round integer and boolean values before conversion. Use pandas' ``Int64`` type
+    for integers with missing values. If conversion fails, leave the column unchanged.
 
-    Returns the DataFrame and the names of the columns that could not be cast.
+    Return the DataFrame and the names of columns that could not be converted.
     """
     failed_columns: list[str] = []
     for column, dtype in dtypes.items():
@@ -72,12 +70,15 @@ def restore_dtypes(data: pd.DataFrame, dtypes: pd.Series) -> tuple[pd.DataFrame,
             needs_rounding = pd.api.types.is_integer_dtype(dtype) or pd.api.types.is_bool_dtype(dtype)
             if needs_rounding:
                 values = pd.to_numeric(values, errors="raise").round()
-            if pd.api.types.is_integer_dtype(dtype) and not fits_integer_dtype(values, np.dtype(dtype)):
-                # numpy casts an overflow to int instead of raising an error
-                raise OverflowError  # noqa: TRY301
+            if pd.api.types.is_integer_dtype(dtype):
+                if not fits_integer_dtype(values.dropna(), np.dtype(dtype)):
+                    # NumPy can convert an out-of-range value to the wrong integer without raising an error
+                    raise OverflowError  # noqa: TRY301
+                if values.isna().any():
+                    dtype = "Int64"  # noqa: PLW2901 -- NumPy integer types cannot store missing values
             data[column] = values.astype(dtype)
         except (OverflowError, TypeError, ValueError):  # noqa: PERF203
-            log.warning("Could not restore the original data type for column %s", column)
+            log.warning("Could not convert column %s to %s; keeping its current type.", column, dtype)
             failed_columns.append(str(column))
     return data, failed_columns
 

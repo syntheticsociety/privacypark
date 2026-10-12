@@ -200,7 +200,7 @@ def _sample_runner(
     """Build a sample run with the full dataset's summary."""
     sample_path = tmp_path / "sample.csv"
     domain_path = tmp_path / "sample.csv.json"
-    features = {"constant": "continuous", "x": "continuous", "label": "nominal"}
+    features = dict.fromkeys(["constant", "x", "age", "lab"], "continuous") | {"label": "nominal", "note": "nominal"}
     domain_path.write_text(json.dumps({"features": {column: features[column] for column in dataset}}))
     sample.to_csv(sample_path, index=False)
     summary_path = domain_summary_path(tmp_path, "sample")
@@ -237,15 +237,72 @@ async def test_constants_are_restored_after_generation(tmp_path: Path, mocker) -
 
 
 @pytest.mark.asyncio
-async def test_constants_avoid_single_column_input(tmp_path: Path, mocker) -> None:
-    full = pd.DataFrame({"constant": [7, 7, 7], "x": [0.0, 1.0, 2.0]})
-    runner = _sample_runner(tmp_path, full, full, "privatepgm:aim", synth_count=3)
+@pytest.mark.parametrize("model", ["privatepgm:aim", "sdv:GaussianCopulaSynthesizer", "dpart:independent"])
+async def test_restore_empty_columns(tmp_path: Path, mocker, model: str) -> None:
+    full = pd.DataFrame(
+        {
+            "x": [0.0, 1.0, 2.0, 3.0],
+            "lab": [5.0, None, None, None],
+            "label": list("abab"),
+            "note": ["p", None, None, None],
+        }
+    )
+    runner = _sample_runner(tmp_path, full, full.iloc[1:], model, synth_count=4)
+    rows = [0, 1, 2, 0]
+    worker = mocker.patch.object(
+        runner, "run_generator_process", side_effect=lambda data, **_: data.iloc[rows].reset_index(drop=True)
+    )
+
+    await runner.run()
+
+    assert [column.split("__")[1] for column in worker.call_args.args[0].columns] == ["x", "label"]
+    if model.startswith("dpart:"):
+        assert worker.call_args.kwargs["bounds"] == {
+            "kbin__x": {"categories": list(range(32))},
+            "nominal_as_ordinal_auto__label": {"categories": [0, 1]},
+        }
+    output = pd.read_csv(runner.output_path / "sample.synthetic.csv")
+    assert output.columns.tolist() == ["x", "lab", "label", "note"]
+    assert output[["lab", "note"]].isna().all().all()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", ["sdv:GaussianCopulaSynthesizer", "mostlyai:argn", "privatepgm:aim"])
+async def test_output_matches_population_precision(tmp_path: Path, mocker, model: str) -> None:
+    full = pd.DataFrame({"age": [20, 30, None, 50, 61], "lab": [1.5, 2.25, 3.0, 4.75, 5.5], "label": list("ababa")})
+    runner = _sample_runner(tmp_path, full, full.iloc[:3], model, synth_count=3)
+
+    def generate(data: pd.DataFrame, **_) -> pd.DataFrame:
+        data = data.reset_index(drop=True)
+        shifted = [column for column in data if column.startswith(("minmax__", "passthrough_extra__"))]
+        return data.assign(**{column: data[column] + 1e-3 for column in shifted})
+
+    mocker.patch.object(runner, "run_generator_process", side_effect=generate)
+
+    await runner.run()
+
+    output = pd.read_csv(runner.output_path / "sample.synthetic.csv", dtype={"age": str})
+    # Missing ages make pandas read the sample as floats, but the full dataset's ages are whole numbers.
+    assert output["age"].isna().tolist() == [False, False, True]
+    assert not output["age"].str.contains(".", regex=False).any()
+    np.testing.assert_allclose(output["lab"], output["lab"].round(2))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("labels", [["a", "a", "a"], ["a", None, None]])
+async def test_single_column_input(tmp_path: Path, mocker, labels: list[str | None]) -> None:
+    full = pd.DataFrame({"label": labels, "x": [0.0, 1.0, 2.0]})
+    sample = full.iloc[1:]
+    runner = _sample_runner(tmp_path, full, sample, "dpart:independent", synth_count=2)
     worker = mocker.patch.object(runner, "run_generator_process", side_effect=lambda data, **_: data)
 
     await runner.run()
 
-    assert list(worker.call_args.args[0].columns) == ["kbin__constant", "kbin__x"]
-    assert pd.read_csv(runner.output_path / "sample.synthetic.csv")["constant"].tolist() == [7, 7, 7]
+    assert list(worker.call_args.args[0].columns) == ["kbin__x"]
+    assert worker.call_args.kwargs["bounds"] == {"kbin__x": {"categories": list(range(32))}}
+    output = pd.read_csv(runner.output_path / "sample.synthetic.csv")
+    assert output.columns.tolist() == ["label", "x"]
+    assert output["label"].fillna("missing").tolist() == sample["label"].fillna("missing").tolist()
 
 
 @pytest.mark.asyncio

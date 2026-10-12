@@ -12,11 +12,13 @@ import pandas as pd
 import pytest
 
 from privacypark.datatypes import DomainConfig
+from privacypark.generators.columns import restore_dtypes
 from privacypark.generators.preprocessing import (
     domain_rows,
     domain_summary,
     get_domain_from_preprocessor,
     inverse_transform_data,
+    population_types,
     transform_data,
 )
 from privacypark.modules.generation.validation import validate_sample
@@ -24,7 +26,7 @@ from privacypark.modules.generation.validation import validate_sample
 from tests.generators.preprocessing.factories import DataFrameFactory, DomainConfigFactory, encode
 
 
-def test_domain_rows_include_ranges_and_categories() -> None:
+def test_domain_ranges_and_categories() -> None:
     full = pd.DataFrame(
         {"x": [3.0, np.nan, -1.0, 7.0], "size": ["s", "m", "s", "s"], "colour": ["red", "red", "blue", np.nan]}
     )
@@ -39,11 +41,66 @@ def test_domain_rows_include_ranges_and_categories() -> None:
     rows = domain_rows(summary)
 
     assert summary == {
-        "x": {"min": -1, "max": 7},
+        "x": {"min": -1, "max": 7, "integer": True, "decimals": 0},
         "size": {"categories": ["s", "m", "l"]},
         "colour": {"categories": ["red", "blue"]},
     }
     assert rows.to_dict("list") == {"x": [-1.0, 7.0, -1.0], "size": ["s", "m", "l"], "colour": ["red", "blue", "red"]}
+
+
+def test_summary_numeric_precision() -> None:
+    full = pd.DataFrame({"age": [20, None, 30], "lab": [1.5, 2.25, None], "ratio": [1 / 3, 0.5, 1.0]})
+    config = DomainConfigFactory.create(dict.fromkeys(full.columns, "continuous"))
+
+    summary = domain_summary(full, config)
+
+    assert [(summary[column]["integer"], summary[column]["decimals"]) for column in full] == [
+        (True, 0),
+        (False, 2),
+        (False, None),
+    ]
+
+
+@pytest.mark.parametrize(("value", "decimals"), [(1_000_000_000_000.25, 2), (np.nextafter(1.0, 2.0), None)])
+def test_fractional_precision(value: float, decimals: int | None) -> None:
+    data = pd.DataFrame({"x": [value]})
+    summary = domain_summary(data, DomainConfigFactory.create({"x": "continuous"}))
+
+    restored, dtypes = population_types(data, data.dtypes, summary)
+
+    assert summary["x"]["decimals"] == decimals
+    assert not summary["x"]["integer"]
+    assert dtypes["x"] == np.dtype("float64")
+    pd.testing.assert_frame_equal(restored, data)
+
+
+@pytest.mark.parametrize(
+    ("population", "bounds", "expected"),
+    [
+        ([1, 2], [0.5, 2.5], [1, 2]),
+        ([1, 2], [-1.5, 4.5], [-1, 4]),
+        ([0.1, 0.2], [0.05, 0.25], [0.1, 0.2]),
+        ([-0.2, -0.1], [-0.25, -0.05], [-0.2, -0.1]),
+        ([0.07, 0.14], [0.07, 0.14], [0.07, 0.14]),
+        ([0.2], [np.nextafter(0.1, 1), np.nextafter(0.3, 0)], [0.2, 0.2]),
+    ],
+)
+@pytest.mark.parametrize("missing", [False, True])
+def test_rounding_preserves_precision_and_bounds(population, bounds, expected, missing) -> None:
+    full = pd.DataFrame({"x": population + ([None] if missing else [])})
+    config = DomainConfig.from_dict({"features": {"x": "continuous"}, "features_bounds": {"x": bounds}})
+    summary = domain_summary(full, config)
+    decoded = pd.DataFrame({"x": bounds + ([np.nan] if missing else [])})
+
+    rounded, dtypes = population_types(decoded, full.dtypes, summary)
+    restored, failed = restore_dtypes(rounded, dtypes)
+
+    assert not failed
+    np.testing.assert_allclose(restored["x"].dropna().to_numpy(dtype=float), expected)
+    assert restored["x"].isna().sum() == int(missing)
+    assert restored["x"].dropna().between(*bounds).all()
+    decimals = summary["x"]["decimals"]
+    pd.testing.assert_series_equal(rounded["x"], rounded["x"].round(decimals))
 
 
 def test_numeric_text_bounds_preserve_labels() -> None:
@@ -93,7 +150,7 @@ def test_encoding_does_not_depend_on_sample_size(nominal_encoder, continuous_enc
         assert get_domain_from_preprocessor(small_encoder)["nominal_as_ordinal_auto__nominal"] == 4
 
 
-def test_json_preserves_types_and_column_order() -> None:
+def test_json_preserves_types_and_order() -> None:
     full = pd.DataFrame(
         {"x": [0.1, np.nextafter(1.0, 2.0)], "flag": [True, False], "code": [2, 1], "label": ["001", "é"]}
     )
@@ -104,7 +161,7 @@ def test_json_preserves_types_and_column_order() -> None:
 
     assert list(restored) == list(full.columns)
     assert restored == {
-        "x": {"min": 0.1, "max": np.nextafter(1.0, 2.0)},
+        "x": {"min": 0.1, "max": np.nextafter(1.0, 2.0), "integer": False, "decimals": None},
         "flag": {"categories": [True, False]},
         "code": {"categories": [2, 1]},
         "label": {"categories": ["001", "é"]},

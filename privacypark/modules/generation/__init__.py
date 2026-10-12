@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 from privacypark.core.exceptions import PrivacyParkError
-from privacypark.datatypes import DomainConfig, WorkflowConfig
+from privacypark.datatypes import DomainConfig, FeatureType, WorkflowConfig
 from privacypark.generators.flow import GeneratorFlow, domain_summary_path
 from privacypark.generators.preprocessing import domain_summary
 from privacypark.modules.base.module import AbstractModule
@@ -63,8 +63,10 @@ class GenerationModule(AbstractModule):
             sample_path.unlink(missing_ok=True)
             domain = DomainConfig.from_json_string(domain_path.read_text())
             # Validate the full dataset because its ranges and categories are used to fit the encoders.
-            # round_trip preserves numbers across CSV reads and writes.
-            dataset = pd.read_csv(dataset_path, float_precision="round_trip")
+            # round_trip preserves numeric precision when reading CSV files.
+            # Read labels as text so "01" keeps its leading zero and "1" stays "1" even with missing values.
+            labels = [column for column, feature in domain.features.items() if feature != FeatureType.continuous]
+            dataset = pd.read_csv(dataset_path, float_precision="round_trip", dtype=dict.fromkeys(labels, str))
             validate_sample(dataset, dataset_path, domain)
             domain.validate_bounds(dataset)
 
@@ -76,7 +78,7 @@ class GenerationModule(AbstractModule):
                     raise InsufficientRecordsError(dataset_path, len(dataset), self.sample_count)
                 rng = make_rng(derive_seed(repetition, dataset_path.stem))  # Local per-dataset RNG
                 sample = dataset.sample(n=self.sample_count, replace=False, random_state=rng)
-                validate_sample(sample, dataset_path, domain)
+                validate_sample(sample, dataset_path, domain, allow_empty_columns=True)
                 sample.to_csv(sample_path, index=False)
             log.info("Created %s", sample_path)
 

@@ -28,6 +28,7 @@ from privacypark.generators.preprocessing import (
     get_bounds_from_preprocessor,
     get_domain_from_preprocessor,
     inverse_transform_data,
+    population_types,
     transform_data,
 )
 from privacypark.generators.registry import GeneratorRegistry
@@ -62,11 +63,6 @@ log = logging.getLogger(__name__)
 def domain_summary_path(output_dir: Path, dataset_stem: str) -> Path:
     """Return the shared JSON summary path for an input dataset."""
     return output_dir / f"{dataset_stem}.domain.json"
-
-
-def _read_domain_rows(path: Path) -> pd.DataFrame:
-    """Read a dataset summary and construct its fitting rows."""
-    return domain_rows(json.loads(path.read_text(encoding="utf-8")))
 
 
 class MissingDomainError(PrivacyParkError, FileNotFoundError):
@@ -182,8 +178,7 @@ class SingleRunGenerator:
         data = encoded_data.drop(columns=constant_names)
         bounds = domain = None
         if self.provider_config.needs_bounds:
-            bounds = get_bounds_from_preprocessor(encoded_data, preprocessor)
-            bounds = {column: bounds[column] for column in data}
+            bounds = get_bounds_from_preprocessor(data, preprocessor)
             log.info("[%s] Using bounds from the preprocessor: %s", self.run_id, bounds)
         if self.provider_config.needs_domain:
             domain = get_domain_from_preprocessor(preprocessor)
@@ -194,12 +189,13 @@ class SingleRunGenerator:
 
     @checkpoint(relative_path="{self.sample_df_path.stem}.synthetic.csv", no_reload=True)
     async def run(self) -> pd.DataFrame:
-        """Run the complete synthetic data generation pipeline."""
+        """Prepare the sample, generate data, and restore column values and types."""
         domain = DomainConfig.from_json_string(self.domain_path.read_text())
-        # Off-thread so many queued runs don't block the event loop (and cancellation) at startup
+        # Read and prepare input in worker threads so startup remains responsive to cancellation.
         read_csv = functools.partial(pd.read_csv, float_precision="round_trip")
-        fit_rows = await asyncio.to_thread(_read_domain_rows, self.summary_path)
-        # Keep labels as text even when a sample contains only numeric-looking labels
+        summary = json.loads(await asyncio.to_thread(self.summary_path.read_text, encoding="utf-8"))
+        fit_rows = await asyncio.to_thread(domain_rows, summary)
+        # Keep text labels such as "01" unchanged when reading the sample.
         text_dtypes = dict.fromkeys(fit_rows.select_dtypes(exclude=["number", "bool"]).columns, str)
         sample_df = await asyncio.to_thread(read_csv, self.sample_df_path, dtype=text_dtypes)
 
@@ -212,32 +208,35 @@ class SingleRunGenerator:
             self.effective_seed,
             fit_on=fit_rows,
         )
-        constant_values = await asyncio.to_thread(constant_columns, encoded_data, preprocessor, fit_rows)
+        constant_values = await asyncio.to_thread(constant_columns, encoded_data, preprocessor, fit_rows, sample_df)
         encoded_columns = list(preprocessor.get_feature_names_out())
-        if len(encoded_columns) - len(constant_values) == 1:
-            # Keep two columns for generators that cannot fit a single column
-            constant_values = {}
         if self.synth_count == 0 or len(constant_values) == len(encoded_columns):
-            log.info("[%s] Skipping the generator: synth_count is 0 or all columns are constant", self.run_id)
+            log.info(
+                "[%s] Skipping generation: synth_count is 0 or every column is constant or entirely missing",
+                self.run_id,
+            )
             count = len(sample_df) if self.synth_count is None else self.synth_count
             generated_data = pd.DataFrame(constant_values, index=range(count), columns=encoded_columns)
         else:
             if constant_values:
-                log.info("[%s] Excluding constant columns from generation: %s", self.run_id, list(constant_values))
+                log.info(
+                    "[%s] Excluding constant or entirely missing columns from generation: %s",
+                    self.run_id,
+                    list(constant_values),
+                )
             generated_data = await self.generate_from_encoded_data(encoded_data, preprocessor, list(constant_values))
             if constant_values:
                 generated_data = generated_data.assign(**constant_values)[encoded_columns]
         metadata = {"constant_columns": list(constant_values)}
         decoded = inverse_transform_data(generated_data, preprocessor, metadata=metadata)
-        result, failed_columns = restore_dtypes(decoded, sample_df.dtypes)
+        result, failed_columns = restore_dtypes(*population_types(decoded, sample_df.dtypes, summary))
         if self.profile_path.exists():
             profile = json.loads(self.profile_path.read_text(encoding="utf-8"))
             profile.setdefault("metadata", {}).update(metadata)
             self.profile_path.write_text(json.dumps(profile, indent=2, sort_keys=True), encoding="utf-8")
         if failed_columns:
             log.warning(
-                "[%s] Could not restore the original data types for column(s) %s; "
-                "the synthetic CSV keeps them in their generated form (for example, whole numbers written as 2.0)",
+                "[%s] Could not restore data types for columns %s; keeping their generated values and types",
                 self.run_id,
                 ", ".join(failed_columns),
             )
