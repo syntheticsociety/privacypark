@@ -9,6 +9,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from privacypark.generators.actors.realtabformer import N_CRITIC, REaLTabFormerActor
+from privacypark.generators.columns import ensure_numpy_dtypes
 
 from .helpers import MockModel, model_instance
 
@@ -38,6 +39,30 @@ def fitted_model(trained_epoch: float, kept_epoch: float | None) -> Mock:
     model = Mock(trainer_state=trainer_state)
     model.fit.return_value = Mock(state=Mock(epoch=trained_epoch))
     return model
+
+
+@pytest.mark.parametrize("labels", [["01", "+1", "-01"], ["01", None, "-01"], ["a", "b", "c"], [None] * 3])
+def test_training_keeps_labels_and_numbers(labels: list[str | None]) -> None:
+    data = ensure_numpy_dtypes(
+        pd.DataFrame(
+            {
+                "passthrough__label": pd.Series(labels, dtype="string"),
+                "ordinal__level": [0, 1, 2],
+                "passthrough__integer": [1, 2, 3],
+                "passthrough__mixed": ["a", 1, None],
+                "passthrough_extra__value": [0.125, 1.5, 2.75],
+            }
+        )
+    )
+    actor = REaLTabFormerActor("tabular", fit_params={"n_critic": 0, "device": "cpu"})
+    model = fitted_model(trained_epoch=1, kept_epoch=None)
+    with patch.object(actor, "build_model", return_value=model):
+        actor.fit_model(data)
+
+    trained = model.fit.call_args.args[0]
+    expected = data.astype({"passthrough__label": "string"})
+    pd.testing.assert_frame_equal(trained, expected)
+    assert data["passthrough__label"].dtype == object
 
 
 @pytest.mark.parametrize(("rows", "batch"), [(1, 128), (3, 2), (5, 0)])

@@ -8,6 +8,7 @@ from typing import Any, Protocol
 import pandas as pd
 
 from privacypark.generators.actors.base import AbstractActor
+from privacypark.generators.columns import identify_column_types
 from privacypark.generators.devices import torch_device
 from privacypark.generators.registry import register_provider
 
@@ -72,7 +73,7 @@ class REaLTabFormerActor(AbstractActor[REaLTabFormerModelProtocol]):
     def _load_models() -> Mapping[str, type[Any]]:
         from realtabformer import REaLTabFormer, rtf_sampler
 
-        class REaLTabFormerWithZeroFix(REaLTabFormer):
+        class REaLTabFormerWithFixes(REaLTabFormer):
             def sample(self, *args: Any, **kwargs: Any) -> pd.DataFrame:
                 # PATCH: REaLTabFormer 0.2.4 removes the zero from "0.", leaving ".".
                 # Restore it so conversion to a number succeeds, including during training.
@@ -87,7 +88,14 @@ class REaLTabFormerActor(AbstractActor[REaLTabFormerModelProtocol]):
                 finally:
                     rtf_sampler.fix_multi_decimal = original_fix
 
-        return {TABULAR_MODEL: REaLTabFormerWithZeroFix}
+        return {TABULAR_MODEL: REaLTabFormerWithFixes}
+
+    def prepare_data(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Keep text labels such as "01" intact when sampling."""
+        _, categorical = identify_column_types(data)
+        return data.astype(
+            {column: "string" for column in categorical if pd.api.types.is_string_dtype(data[column].dropna())}
+        )
 
     def build_model(
         self,
