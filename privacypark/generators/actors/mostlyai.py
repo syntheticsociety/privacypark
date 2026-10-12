@@ -99,6 +99,10 @@ class MostlyAIActor(AbstractActor[ModelProtocol]):
             # The engine includes value protection in dp_eps and max_epsilon.
             self.run_metadata["value_protection_epsilon"] = config.value_protection_epsilon
             self.run_metadata["dp_eps_limit"] = config.max_epsilon
+            self.run_metadata["dp_accounting"] = "incomplete"
+            self._log_warning(
+                "MOSTLY AI's epsilon does not account for observed category support, raw metadata, or private validation."
+            )
 
         self._set_seed(model_params, "random_state")
         return super().build_model(data, max_training_time=max_training_time, verbose=verbose, **model_params)

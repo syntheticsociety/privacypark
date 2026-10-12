@@ -155,15 +155,17 @@ def test_invalid_budget(private_actor, name, value, error) -> None:
         private_actor.build_model(pd.DataFrame(), differential_privacy={name: value})
 
 
-@pytest.mark.parametrize("cap", [1.0, None])
-def test_private_settings_preserve_the_budget_and_delta(private_actor: MostlyAIActor, cap: float | None) -> None:
-    params = {"max_epsilon": cap, "value_protection_epsilon": 0.05, "delta": 2e-6}
-
+@pytest.mark.parametrize(("private", "cap"), [(True, 1.0), (True, None), (False, None)])
+def test_privacy_settings(private_actor, private, cap, caplog) -> None:
+    params = {"max_epsilon": cap, "value_protection_epsilon": 0.05, "delta": 2e-6} if private else None
     model = private_actor.build_model(pd.DataFrame(), differential_privacy=params)
 
-    assert vars(model.init_kwargs["differential_privacy"]).items() >= params.items()
-    assert private_actor.run_metadata["dp_eps_limit"] == cap
-    assert private_actor.run_metadata["value_protection_epsilon"] == 0.05
+    assert private_actor.run_metadata.get("dp_accounting") == ("incomplete" if private else None)
+    if private:
+        assert vars(model.init_kwargs["differential_privacy"]).items() >= params.items()
+        assert private_actor.run_metadata["dp_eps_limit"] == cap
+        assert private_actor.run_metadata["value_protection_epsilon"] == 0.05
+        assert "does not account for observed category support, raw metadata, or private validation" in caplog.text
 
 
 @pytest.mark.parametrize(("params", "minutes"), [({}, 360.0), ({"max_training_time": 5.0}, 5.0)])
