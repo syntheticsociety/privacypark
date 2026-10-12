@@ -144,15 +144,10 @@ class SingleRunGenerator:
     def profile_path(self) -> Path:
         return self.output_path / f"{self.sample_df_path.stem}.profile.json"
 
-    async def run_generator_process(
-        self,
-        data: pd.DataFrame,
-        *,
-        bounds: dict[str, dict[str, object]] | None = None,
-        domain: dict[str, int] | None = None,
-    ) -> pd.DataFrame:
-        """Delegate encoded data to a subprocess worker with this run's metadata."""
-        runner = WorkerRunner(
+    @functools.cached_property
+    def worker(self) -> WorkerRunner:
+        """Create a configured worker for this run."""
+        return WorkerRunner(
             run_id=self.run_id,
             generator_config=self.generator_config,
             provider_config=self.provider_config,
@@ -168,7 +163,16 @@ class SingleRunGenerator:
             attempts=self.attempts,
             shared_scratch=self.shared_scratch,
         )
-        return await runner.run_generator_process(data, bounds=bounds, domain=domain)
+
+    async def run_generator_process(
+        self,
+        data: pd.DataFrame,
+        *,
+        bounds: dict[str, dict[str, object]] | None = None,
+        domain: dict[str, int] | None = None,
+    ) -> pd.DataFrame:
+        """Delegate encoded data to a subprocess worker."""
+        return await self.worker.run_generator_process(data, bounds=bounds, domain=domain)
 
     @checkpoint(relative_path="{self.sample_df_path.stem}.encoded.parquet")
     async def generate_from_encoded_data(
@@ -190,6 +194,10 @@ class SingleRunGenerator:
     @checkpoint(relative_path="{self.sample_df_path.stem}.synthetic.csv", no_reload=True)
     async def run(self) -> pd.DataFrame:
         """Prepare the sample, generate data, and restore column values and types."""
+        async with self.worker.reserve():
+            return await self._run()
+
+    async def _run(self) -> pd.DataFrame:
         domain = DomainConfig.from_json_string(self.domain_path.read_text())
         # Read and prepare input in worker threads so startup remains responsive to cancellation.
         read_csv = functools.partial(pd.read_csv, float_precision="round_trip")

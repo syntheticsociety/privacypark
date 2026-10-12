@@ -16,7 +16,7 @@ from privacypark.datatypes import DomainConfig
 from privacypark.datatypes.workflow import Generator
 from privacypark.generators import worker_runner
 from privacypark.generators.flow import SingleRunGenerator, domain_summary_path
-from privacypark.generators.preprocessing import domain_summary
+from privacypark.generators.preprocessing import domain_summary, transform_data
 from privacypark.generators.profiling import RunProfile, WorkerTimings
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.generators.worker import WORKER_LOG_PREFIX, MarkedRecordFormatter, _cap_torch_gpu_memory
@@ -337,6 +337,64 @@ async def test_all_constant_data_skips_generator(tmp_path: Path, mocker) -> None
 
 
 @pytest.mark.asyncio
+async def test_a_queued_run_encodes_its_sample_only_once_resources_are_free(tmp_path: Path, mocker) -> None:
+    full = pd.DataFrame({"x": [0.0, 1.0, 2.0], "label": ["a", "b", "a"]})
+    runner = _sample_runner(tmp_path, full, full, "builtin:resample", synth_count=2)
+    mocker.patch.object(runner, "run_generator_process", side_effect=lambda data, **_: data)
+    encode = mocker.patch("privacypark.generators.flow.transform_data", wraps=transform_data)
+    monitor = runner.monitor = RuntimeMonitor()
+    registered = asyncio.Event()
+    register = monitor.register_process
+
+    def on_register(**kwargs):
+        register(**kwargs)
+        registered.set()
+
+    mocker.patch.object(monitor, "register_process", side_effect=on_register)
+    async with runner.resource_pool.acquire(run_id="blocker"):
+        task = asyncio.create_task(runner.run())
+        await asyncio.wait_for(registered.wait(), timeout=5)
+        assert [request.run_id for request in runner.resource_pool.snapshot().queue] == [runner.run_id]
+        encode.assert_not_called()
+    await task
+
+    encode.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("starts_worker", [False, True])
+@pytest.mark.parametrize("fails", [False, True])
+@pytest.mark.parametrize("attempts", [1, 2])
+async def test_reservation_records_pipeline_outcome(
+    tmp_path: Path, mocker, starts_worker: bool, fails: bool, attempts: int
+) -> None:
+    runner = _runner(tmp_path, attempts=attempts)
+    data = pd.DataFrame({"x": [1]})
+    results = [GeneratorProcessError("killed", -signal.SIGKILL)] * (attempts - 1) + [data]
+    mocker.patch.object(runner, "_run_attempt", side_effect=results)
+    mocker.patch.object(worker_runner, "RETRY_DELAY", 0)
+
+    async def run() -> None:
+        async with runner.reserve():
+            if starts_worker:
+                await runner.run_generator_process(data)
+            if fails:
+                raise ValueError("preparation or decoding failed")
+
+    if fails:
+        with pytest.raises(ValueError, match="preparation or decoding failed"):
+            await run()
+    else:
+        await run()
+
+    profile = json.loads(runner.profile_path.read_text())
+    assert profile["status"] == ("failed" if fails else "succeeded")
+    assert profile["attempt"] == (attempts if starts_worker else 1)
+    assert runner._held is None
+    assert not runner.resource_pool.snapshot().assigned
+
+
+@pytest.mark.asyncio
 async def test_a_successful_run_writes_its_timing_profile(tmp_path: Path) -> None:
     runner = _runner(tmp_path)
 
@@ -614,14 +672,23 @@ class TestTheWorkerEnvironment:
     @pytest.mark.parametrize("seed", [7, None])
     def test_every_run_pins_every_thread_variable(self, tmp_path: Path, monkeypatch, seed) -> None:
         monkeypatch.setenv("OMP_NUM_THREADS", "64")
+        monkeypatch.setenv("LOKY_MAX_CPU_COUNT", "64")
 
         environment = _environment(tmp_path, seed=seed)
 
-        for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        for variable in (
+            "OMP_NUM_THREADS",
+            "MKL_NUM_THREADS",
+            "OPENBLAS_NUM_THREADS",
+            "NUMEXPR_NUM_THREADS",
+            "LOKY_MAX_CPU_COUNT",
+        ):
             assert environment[variable] == "1", variable
 
     def test_it_follows_the_cpus_the_provider_reserves(self, tmp_path: Path) -> None:
-        assert _environment(tmp_path, seed=7, num_cpus=4.0)["OMP_NUM_THREADS"] == "4"
+        environment = _environment(tmp_path, seed=7, num_cpus=4.0)
+
+        assert (environment["OMP_NUM_THREADS"], environment["LOKY_MAX_CPU_COUNT"]) == ("4", "4")
 
     def test_without_a_seed_the_hash_seed_is_left_alone(self, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.setenv("PYTHONHASHSEED", "random")

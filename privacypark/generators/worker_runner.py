@@ -12,9 +12,11 @@ import shlex
 import signal
 import time
 
-from dataclasses import dataclass
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import TYPE_CHECKING
 
 import pandas as pd
 
@@ -29,6 +31,10 @@ from privacypark.ui.runtime import INACTIVE_MONITOR, InactiveMonitor, RuntimeMon
 from privacypark.utils.pixi import pixi_command
 from privacypark.utils.resources import ResourcePool
 from privacypark.utils.stream_pipe import OutputReader
+
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
 
 
 log = logging.getLogger(__name__)
@@ -62,6 +68,13 @@ RETRY_DELAY = 30.0
 
 
 _FRAMEWORK_ENV_PREFIXES = ("XLA_", "TF_", "OMP_", "MKL_", "CUDA_")
+_THREAD_VARIABLES = (
+    "OMP_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+    "LOKY_MAX_CPU_COUNT",
+)
 _logged_env_providers: set[str] = set()
 
 
@@ -133,6 +146,7 @@ class WorkerRunner:
     timeout: int | None = None
     attempts: int = 1
     shared_scratch: Path | None = None
+    _held: RunProfile | None = field(default=None, init=False, repr=False)
 
     def _build_worker_command(
         self,
@@ -209,9 +223,9 @@ class WorkerRunner:
             # Override any inherited value; CI runners often export PYTHONHASHSEED=random
             env["PYTHONHASHSEED"] = str(seed)
             env.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
-        # Pin BLAS threads to the reserved CPUs to avoid workers from spawning too many threads. Ignored by XLA-CPU.
+        # Limit CPU and threads for joblib and various numerical libraries.
         threads = str(max(1, int(self.provider_config.num_cpus)))
-        for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+        for variable in _THREAD_VARIABLES:
             env[variable] = threads
         return env
 
@@ -322,6 +336,51 @@ class WorkerRunner:
             record.msg = f"[{self.generator_config.name}] {record.msg}"
             log.handle(record)
 
+    @asynccontextmanager
+    async def reserve(self) -> AsyncIterator[None]:
+        """Reserve resources before preparing data and hold them while running/retrying."""
+        profile = RunProfile(
+            run_id=self.run_id,
+            generator=self.generator_config.name or self.generator_config.model,
+            model=self.generator_config.model,
+            repetition=self.rep,
+            sample=self.sample_name,
+            seed=self.seed,
+            pixi_env=self.provider_config.env_for(has_gpus=self.resource_pool.has_gpus),
+            num_gpus=float(self.provider_config.num_gpus),
+            num_cpus=float(self.provider_config.num_cpus),
+        )
+        self.monitor.register_process(
+            run_id=self.run_id, generator_name=profile.generator, repetition=self.rep, sample_name=self.sample_name
+        )
+        log.debug(
+            "[%s] Waiting for resources (gpus=%g, cpus=%g)", profile.generator, profile.num_gpus, profile.num_cpus
+        )
+        try:
+            queued = time.perf_counter()
+            async with self.resource_pool.acquire(
+                num_gpus=profile.num_gpus, num_cpus=profile.num_cpus, run_id=self.run_id
+            ) as gpu_id:
+                self.monitor.mark_resources_ready(run_id=self.run_id)
+                profile.phases["queue_wait"] = round(time.perf_counter() - queued, 3)
+                profile.gpu_id = gpu_id
+                self._held = profile
+                yield
+        except BaseException as exc:
+            profile = self._held or profile
+            failure = _classify_failure(exc)
+            assert failure.error is not None
+            if profile.status in {"running", "succeeded"}:
+                profile.finish(self.profile_path, None, None, failure)
+            self.monitor.mark_process_failed(run_id=self.run_id, error=failure.error, return_code=failure.return_code)
+            raise
+        else:
+            if profile.status == "running":
+                profile.finish(self.profile_path, None, None, RunOutcome("succeeded", "success", return_code=0))
+            self.monitor.mark_process_finished(run_id=self.run_id, return_code=0)
+        finally:
+            self._held = None
+
     async def run_generator_process(
         self,
         data: pd.DataFrame,
@@ -329,69 +388,35 @@ class WorkerRunner:
         bounds: dict[str, dict[str, object]] | None = None,
         domain: dict[str, int] | None = None,
     ) -> pd.DataFrame:
-        """Prepare a worker and hold its resources across all execution attempts."""
+        """Run the worker on encoded data, waiting for resources unless ``reserve`` already holds them."""
+        if self._held is None:
+            async with self.reserve():
+                return await self._run_worker(data, bounds=bounds, domain=domain)
+        return await self._run_worker(data, bounds=bounds, domain=domain)
+
+    async def _run_worker(
+        self,
+        data: pd.DataFrame,
+        *,
+        bounds: dict[str, dict[str, object]] | None,
+        domain: dict[str, int] | None,
+    ) -> pd.DataFrame:
+        """Write the worker's input and run it, keeping the held resources across all execution attempts."""
+        profile = self._held
+        assert profile is not None
         with TemporaryDirectory(prefix="privacypark-generator-") as temp_dir:
             scratch_dir = Path(temp_dir)
             params_path, output_path, seed = await self._write_input(data, scratch_dir, bounds=bounds, domain=domain)
             log.info("[%s] Effective seed: %s", self.run_id, seed)
             command = self._build_worker_command(params_path=params_path)
             env = self._worker_environment(seed, scratch=self.shared_scratch or scratch_dir)
-            gpu_count = float(self.provider_config.num_gpus)
-            cpu_count = float(self.provider_config.num_cpus)
-            profile = RunProfile(
-                run_id=self.run_id,
-                generator=self.generator_config.name or self.generator_config.model,
-                model=self.generator_config.model,
-                repetition=self.rep,
-                sample=self.sample_name,
-                seed=seed,
-                pixi_env=self.provider_config.env_for(has_gpus=self.resource_pool.has_gpus),
-                num_gpus=gpu_count,
-                num_cpus=cpu_count,
+            gpu_id = profile.gpu_id
+            env["CUDA_VISIBLE_DEVICES"] = self.resource_pool.cuda_visible_device(gpu_id) if gpu_id is not None else ""
+            profile.cuda_visible_devices = env["CUDA_VISIBLE_DEVICES"]
+            profile.threads = int(threads) if (threads := env.get("OMP_NUM_THREADS")) else None
+            return await self._run_with_retries(
+                profile, command=command, env=env, gpu_id=gpu_id, scratch_dir=scratch_dir, output_path=output_path
             )
-            self.monitor.register_process(
-                run_id=self.run_id,
-                generator_name=profile.generator,
-                repetition=self.rep,
-                sample_name=self.sample_name,
-            )
-            log.debug("[%s] Waiting for resources (gpus=%g, cpus=%g)", self.generator_config.name, gpu_count, cpu_count)
-            attempts_started = False
-            try:
-                queued = time.perf_counter()
-                async with self.resource_pool.acquire(
-                    num_gpus=gpu_count, num_cpus=cpu_count, run_id=self.run_id
-                ) as gpu_id:
-                    self.monitor.mark_resources_ready(run_id=self.run_id)
-                    env["CUDA_VISIBLE_DEVICES"] = (
-                        self.resource_pool.cuda_visible_device(gpu_id) if gpu_id is not None else ""
-                    )
-                    profile.phases["queue_wait"] = round(time.perf_counter() - queued, 3)
-                    profile.gpu_id = gpu_id
-                    profile.cuda_visible_devices = env["CUDA_VISIBLE_DEVICES"]
-                    profile.threads = int(threads) if (threads := env.get("OMP_NUM_THREADS")) else None
-                    attempts_started = True
-                    result = await self._run_with_retries(
-                        profile,
-                        command=command,
-                        env=env,
-                        gpu_id=gpu_id,
-                        scratch_dir=scratch_dir,
-                        output_path=output_path,
-                    )
-            except BaseException as exc:
-                failure = _classify_failure(exc)
-                assert failure.error is not None
-                if not attempts_started:
-                    # No attempt owns a profile yet (e.g. acquisition failed or was cancelled).
-                    profile.finish(self.profile_path, scratch_dir, None, failure)
-                self.monitor.mark_process_failed(
-                    run_id=self.run_id, error=failure.error, return_code=failure.return_code
-                )
-                raise
-
-            self.monitor.mark_process_finished(run_id=self.run_id, return_code=0)
-            return result
 
     async def _run_with_retries(
         self,
@@ -408,6 +433,7 @@ class WorkerRunner:
         for attempt in range(1, self.attempts + 1):
             if attempt > 1:
                 profile = profile.next_attempt(attempt)
+                self._held = profile
             spawned_at = None
             outcome = RunOutcome("succeeded", "success", return_code=0)
             try:

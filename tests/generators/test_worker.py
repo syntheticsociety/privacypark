@@ -26,7 +26,7 @@ def test_worker_loads_configuration_from_file(tmp_path: Path, monkeypatch, mocke
     }
     params_path = tmp_path / "params.json"
     params_path.write_text(json.dumps(params))
-    source = pd.DataFrame({"x": [1, 2]})
+    input_data = pd.DataFrame({"x": [1, 2]})
     generated = pd.DataFrame({"x": [3, 4]})
     calls = {}
 
@@ -52,15 +52,15 @@ def test_worker_loads_configuration_from_file(tmp_path: Path, monkeypatch, mocke
     )
     monkeypatch.setattr(worker.utils.random, "RANDOM_SEED", None)
     monkeypatch.setattr(worker.utils.random, "STRICT_DETERMINISM", False)
-    read_parquet = mocker.patch.object(worker.pd, "read_parquet", return_value=source)
-    ensure_numpy_dtypes = mocker.patch.object(worker, "ensure_numpy_dtypes", return_value=source)
+    read_parquet = mocker.patch.object(worker.pd, "read_parquet", return_value=input_data)
+    ensure_numpy_dtypes = mocker.patch.object(worker, "ensure_numpy_dtypes", return_value=input_data)
     to_parquet = mocker.patch.object(pd.DataFrame, "to_parquet")
     seed_random = mocker.patch.object(worker, "seed_random")
 
     worker.main(params_path)
 
     read_parquet.assert_called_once_with(params["input"])
-    ensure_numpy_dtypes.assert_called_once_with(source)
+    ensure_numpy_dtypes.assert_called_once_with(input_data)
     seed_random.assert_called_once_with(42, strict=True)
     assert worker.utils.random.RANDOM_SEED == 42
     assert worker.utils.random.STRICT_DETERMINISM is True
@@ -76,7 +76,7 @@ def test_worker_loads_configuration_from_file(tmp_path: Path, monkeypatch, mocke
     assert calls["bounds"] == params["bounds"]
     assert calls["load_models"], "the worker must trigger the model imports so they are timed apart from the fit"
     generated_data, generate_kwargs = calls["generate"]
-    pd.testing.assert_frame_equal(generated_data, source)
+    pd.testing.assert_frame_equal(generated_data, input_data)
     assert generate_kwargs == {"count": 2, "_random_seed": 42}
     to_parquet.assert_called_once_with(params["output"], index=False)
     timings = json.loads((tmp_path / "timings.json").read_text())

@@ -118,13 +118,13 @@ class RunProfile:
             metadata={},
         )
 
-    def finish(self, path: Path, scratch_dir: Path, spawned_at: float | None, outcome: RunOutcome) -> None:
+    def finish(self, path: Path, scratch_dir: Path | None, spawned_at: float | None, outcome: RunOutcome) -> None:
         """Finalize an attempt once, merging any timings its worker left behind."""
         self.status = outcome.status
         self.outcome = outcome.outcome
         self.return_code = outcome.return_code
         self.error = outcome.error
-        if spawned_at is not None:
+        if spawned_at is not None and scratch_dir is not None:
             # A killed worker cannot report running duration. Retain an approximation only.
             self.phases.setdefault("process", round(time.time() - spawned_at, 3))
             worker_timings = WorkerTimings.read(scratch_dir / WORKER_TIMINGS_NAME)
