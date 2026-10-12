@@ -65,6 +65,10 @@ class DPMMActor(BoundsMixin, AbstractActor[DPMMModelProtocol]):
     def _load_models() -> Mapping[str, type[Any]]:
         from dpmm.pipelines import AIMPipeline, MSTPipeline, PrivBayesPipeline
 
+        from privacypark.generators.actors._dpmm import repair_privbayes
+
+        repair_privbayes()
+
         return {"aim": AIMPipeline, "mst": MSTPipeline, "privbayes": PrivBayesPipeline}
 
     def prepare_data(self, data: pd.DataFrame) -> pd.DataFrame:
