@@ -66,6 +66,7 @@ class GenerationModule(AbstractModule):
             # round_trip preserves numbers across CSV reads and writes.
             dataset = pd.read_csv(dataset_path, float_precision="round_trip")
             validate_sample(dataset, dataset_path, domain)
+            domain.validate_bounds(dataset)
 
             if self.sample_count is None:
                 sample = dataset

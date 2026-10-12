@@ -24,10 +24,17 @@ DPartBound: TypeAlias = dict[str, float | list]
 
 
 class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
-    """A binning encoder (KBinsDiscretizer) that can restore constant and missing values.
+    """Encode values as bin numbers while preserving constant and missing values.
 
-    Decoding draws each value at random between min and max bin edges.
+    ``edges`` supplies bin boundaries for each column. Use None for evenly spaced bins between its minimum and maximum.
+    Decoding restores constant and missing values, and draws other values at random within their bins.
     """
+
+    def __init__(self, n_bins: int = 5, *, edges: list[list[float] | None] | None = None, random_state=None) -> None:
+        # Fit on all rows so random subsampling cannot change the bin edges.
+        # With subsampling disabled, random_state only controls decoding.
+        super().__init__(n_bins, encode="ordinal", strategy="uniform", subsample=None, random_state=random_state)
+        self.edges = edges
 
     @staticmethod
     def _fill_nan(X, mask, fill_values):
@@ -41,21 +48,24 @@ class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
         values = np.asarray(X, dtype=float)
         mask = np.isnan(values)
         if mask.any():
-            # These bin edges depend only on the smallest and largest values.
-            # Filling a gap with the smallest value therefore does not change them.
+            # Filling missing values with the column's minimum leaves the bin edges unchanged.
             X = self._fill_nan(X, mask, np.nanmin(values, axis=0))
-        fitted = super().fit(X, y, **fit_params)
-        # When a column's values are so close together for dividing them into evenly spaced bins,
-        # scikit-learn still returns 33 edges with repeats. In that case, we use only one single bin.
+        super().fit(X, y, **fit_params)
+        self.constant_values_ = {}
+        # Nearly equal values can produce repeated bin edges in scikit-learn.
         for index, edges in enumerate(self.bin_edges_):
             distinct = np.unique(edges)
             if distinct.size < edges.size:
                 self.bin_edges_[index] = distinct if distinct.size > 1 else np.array([-np.inf, np.inf])
                 self.n_bins_[index] = max(distinct.size - 1, 1)
-        self.constant_values_ = {
-            index: values[~mask[:, index], index][0] for index, bin_count in enumerate(self.n_bins_) if bin_count == 1
-        }
-        return fitted
+            if self.n_bins_[index] == 1:
+                self.constant_values_[index] = values[~mask[:, index], index][0]
+        for index, edges in enumerate(self.edges or []):
+            if edges is not None:
+                self.bin_edges_[index] = np.asarray(edges, dtype=float)
+                self.n_bins_[index] = len(edges) - 1
+                self.constant_values_.pop(index, None)
+        return self
 
     def transform(self, X):
         mask = np.isnan(np.asarray(X, dtype=float))
@@ -179,21 +189,11 @@ def make_preprocessor_from_domain_config(
         if continuous_encoder == "minmax":
             transformers.append((Prefixes.MINMAX.value, MinMaxScaler(), continuous_cols))
         elif continuous_encoder == "kbin":
-            transformers.append(
-                (
-                    Prefixes.KBIN.value,
-                    _ReversibleKBinsDiscretizer(
-                        n_bins=domain_conf.preprocessing.continuous_binning,
-                        encode="ordinal",
-                        strategy="uniform",
-                        # sklearn's default subsampling draws from the global numpy
-                        # RNG, making bin edges nondeterministic on large datasets
-                        subsample=None,
-                        random_state=seed,  # used only when decoding, as there is no subsampling
-                    ),
-                    continuous_cols,
-                )
+            edges = [domain_conf.features_bin_edges.get(col) for col in continuous_cols]
+            encoder = _ReversibleKBinsDiscretizer(
+                domain_conf.preprocessing.continuous_binning, edges=edges, random_state=seed
             )
+            transformers.append((Prefixes.KBIN.value, encoder, continuous_cols))
         elif continuous_encoder == "passthrough":
             transformers.append((Prefixes.PASSTHROUGH_EXTRA.value, _BoundedPassthrough(), continuous_cols))
 
@@ -211,13 +211,15 @@ def make_preprocessor_from_domain_config(
 
 
 def domain_summary(dataset: pd.DataFrame, domain_conf: DomainConfig) -> dict[str, dict[str, Any]]:
-    """Collect continuous ranges and declared or observed category labels."""
+    """Collect column ranges and categories, using the configuration where provided and the data otherwise."""
+    declared = domain_conf.declared_bounds()
     summary: dict[str, dict[str, Any]] = {}
     for column in dataset.columns:
         observed = dataset[column].dropna()
         if domain_conf.features.get(column) == FeatureType.continuous:
             observed = observed.astype(float)
-            summary[column] = {"min": float(observed.min()), "max": float(observed.max())}
+            lower, upper = declared.get(column, (observed.min(), observed.max()))
+            summary[column] = {"min": float(lower), "max": float(upper)}
         else:
             summary[column] = {
                 "categories": domain_conf.features_categories.get(column) or observed.drop_duplicates().tolist()
