@@ -79,6 +79,12 @@ class TableDiffusionActor(AbstractActor[TableDiffusionModelProtocol]):
         validate_privacy_budget(self._epsilon_target, model_params.get("delta"))
         if "cuda" in inspect.signature(model_cls).parameters:
             model_params.setdefault("cuda", cuda_available())
+        self.run_metadata["dp_accounting"] = "incomplete"
+        self._log_warning(
+            "The %s privacy accountant excludes categories and %s fitted on the private sample.",
+            self._model_name,
+            "ranges" if self._model_name in _RAW_ARRAY_MODELS else "quantiles",
+        )
         return super().build_model(data, epoch_target=epoch_target, mlflow_logging=mlflow_logging, **model_params)
 
     def _widen_rdp_alpha_grid(self) -> None:

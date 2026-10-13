@@ -60,3 +60,19 @@ def test_requires_a_privacy_budget(model_params, mocker):
 
     with pytest.raises(ValueError, match="Set a positive 'epsilon_target' in model_params"):
         actor.fit_model(pd.DataFrame({"minmax__value": [0.0, 1.0]}))
+
+    assert "dp_accounting" not in actor.run_metadata
+
+
+@pytest.mark.parametrize(
+    ("model_name", "excluded"),
+    [("tablediffusion", "quantiles"), ("wgan", "ranges"), ("pategan", "ranges")],
+)
+def test_privacy_status(model_name, excluded, mocker, caplog):
+    actor = TableDiffusionActor(model_name)
+    mocker.patch.object(actor, "_get_model_cls", return_value=MockModel)
+
+    actor.build_model(pd.DataFrame(), epsilon_target=1.0)
+
+    assert actor.run_metadata["dp_accounting"] == "incomplete"
+    assert f"{model_name} privacy accountant excludes categories and {excluded}" in caplog.text
