@@ -158,11 +158,10 @@ async def test_passthrough_clamping_reaches_the_csv_and_profile(tmp_path: Path, 
         output_path=tmp_path / "out",
         resource_pool=ResourcePool(num_gpus=0, num_cpus=1),
     )
+
     def run_attempt(_profile, *, scratch_dir, **_):
         WorkerTimings(phases={"fit": 1.5}, metadata={"epoch": 7}).write(scratch_dir / "timings.json")
-        return pd.DataFrame(
-            {"passthrough_extra__value": [0.0, 20.0, 40.0], "passthrough__label": ["a", "b", "c"]}
-        )
+        return pd.DataFrame({"passthrough_extra__value": [0.0, 20.0, 40.0], "passthrough__label": ["a", "b", "c"]})
 
     mocker.patch.object(runner.worker, "_run_attempt", side_effect=run_attempt)
 
@@ -224,25 +223,33 @@ def _sample_runner(
         rep=0,
         synth_count=synth_count,
         output_path=tmp_path / "out",
-        resource_pool=ResourcePool(num_gpus=0, num_cpus=1),
+        resource_pool=ResourcePool(num_gpus=0, num_cpus=GeneratorRegistry.resolve_provider(model)[0].num_cpus),
     )
 
 
 @pytest.mark.asyncio
-async def test_constants_are_restored_after_generation(tmp_path: Path, mocker) -> None:
-    full = pd.DataFrame({"constant": [7, 7, 7], "x": [0.0, 1.0, 2.0], "label": ["a", "b", "a"]})
+@pytest.mark.parametrize(("model", "continuous"), [("privatepgm:aim", "kbin"), ("dpmm:mst", "minmax")])
+async def test_constants_are_restored_after_generation(tmp_path: Path, mocker, model: str, continuous: str) -> None:
+    full = pd.DataFrame({"constant": [7, 7, 7], "x": [0.0, 1.0, 2.0], "label": ["a", "b", "a"], "note": "fixed"})
     # "label" varies in the full dataset, so the generator must still model it.
-    runner = _sample_runner(tmp_path, full, full.iloc[[0, 2]], "privatepgm:aim", synth_count=2)
+    runner = _sample_runner(tmp_path, full, full.iloc[[0, 2]], model, synth_count=2)
     worker = mocker.patch.object(runner, "run_generator_process", side_effect=lambda data, **_: data)
 
     await runner.run()
 
-    assert list(worker.call_args.args[0].columns) == ["kbin__x", "nominal_as_ordinal_auto__label"]
-    assert worker.call_args.kwargs["domain"] == {"kbin__x": 32, "nominal_as_ordinal_auto__label": 2}
+    assert list(worker.call_args.args[0].columns) == [f"{continuous}__x", "nominal_as_ordinal_auto__label"]
+    if continuous == "kbin":
+        assert worker.call_args.kwargs["domain"] == {"kbin__x": 32, "nominal_as_ordinal_auto__label": 2}
+    else:
+        assert worker.call_args.kwargs["bounds"] == {
+            "minmax__x": {"min": 0.0, "max": 1.0},
+            "nominal_as_ordinal_auto__label": {"categories": [0, 1]},
+        }
     output = pd.read_csv(runner.output_path / "sample.synthetic.csv")
-    assert output.columns.tolist() == ["constant", "x", "label"]
+    assert output.columns.tolist() == ["constant", "x", "label", "note"]
     assert output["constant"].tolist() == [7, 7]
     assert output["label"].tolist() == ["a", "a"]
+    assert output["note"].tolist() == ["fixed", "fixed"]
 
 
 @pytest.mark.asyncio
@@ -331,9 +338,10 @@ async def test_summary_preserves_text_labels(tmp_path: Path, mocker, labels: lis
 
 
 @pytest.mark.asyncio
-async def test_all_constant_data_skips_generator(tmp_path: Path, mocker) -> None:
+@pytest.mark.parametrize("model", ["builtin:resample", "dpmm:mst"])
+async def test_all_constant_data_skips_generator(tmp_path: Path, mocker, model: str) -> None:
     full = pd.DataFrame({"constant": [7, 7], "label": ["a", "a"]})
-    runner = _sample_runner(tmp_path, full, full, "builtin:resample", synth_count=3)
+    runner = _sample_runner(tmp_path, full, full, model, synth_count=3)
     worker = mocker.patch.object(runner, "run_generator_process")
 
     await runner.run()

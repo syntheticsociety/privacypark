@@ -439,8 +439,17 @@ replace-imports-with-any = [
 ]
 
 [[tool.pyrefly.sub-config]]
-matches = "privacypark/generators/actors/dpmm.py"
-replace-imports-with-any = ["dpmm", "dpmm.pipelines"]
+matches = "privacypark/generators/actors/*dpmm.py"
+replace-imports-with-any = [
+    "dpmm",
+    "dpmm.models",
+    "dpmm.models.base.mbi",
+    "dpmm.models.priv_bayes",
+    "dpmm.pipelines",
+    "dpmm.processing",
+    "dpmm.processing.binners",
+    "dpmm.processing.table_binner",
+]
 
 [[tool.pyrefly.sub-config]]
 matches = "privacypark/generators/actors/synthyverse.py"

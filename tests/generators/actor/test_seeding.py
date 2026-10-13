@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import pandas as pd
 import pytest
 
@@ -67,30 +65,3 @@ def test_the_seed_a_constructor_seeded_provider_receives(provider: str, model: s
     assert _model_instance(provider, model, mocker, seed=4242).init_kwargs[kwarg] == 4242
     assert _model_instance(provider, model, mocker, {kwarg: 99}, seed=4242).init_kwargs[kwarg] == 99
     assert kwarg not in _model_instance(provider, model, mocker, seed=None).init_kwargs
-
-
-class _StubPipeline:
-    def __init__(self) -> None:
-        self.fit_kwargs: dict[str, Any] = {}
-        self.generate_kwargs: dict[str, Any] = {}
-
-    def fit(self, data: pd.DataFrame, **kwargs: Any) -> _StubPipeline:
-        self.fit_kwargs = kwargs
-        return self
-
-    def generate(self, n_records: int, **kwargs: Any) -> pd.DataFrame:
-        self.generate_kwargs = kwargs
-        return pd.DataFrame({"a": range(n_records)})
-
-
-def test_dpmm_seeds_both_fit_and_generate() -> None:
-    from privacypark.generators.actors.dpmm import DPMMActor
-
-    actor = DPMMActor("mst", seed=4242)
-    model = _StubPipeline()
-
-    actor.fit(model, pd.DataFrame({"a": [1.0]}))
-    actor.generate(model, 3)
-
-    assert model.fit_kwargs["random_state"] == 4242
-    assert model.generate_kwargs["random_state"] == 4242

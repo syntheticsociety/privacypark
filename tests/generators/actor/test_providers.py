@@ -339,7 +339,7 @@ BUILD_DEFAULTS = {
 MODEL_PARAMS = {"privatepgm": {"epsilon": 1.0, "delta": 1e-9}, "tablediffusion": {"epsilon_target": 1.0}}
 
 
-# dpmm reads its mechanism's rho while building: tests/generators/actor/test_dpmm_domain.py
+# dpmm reads its mechanism's rho while building: tests/vendors/test_dpmm.py
 @pytest.mark.parametrize("provider", [provider for provider in PROVIDERS if provider != "dpmm"])
 def test_providers_build_model_from_model_params(provider: str, mocker: Mock) -> None:
     model_params = MODEL_PARAMS.get(provider, {"extra_model": "val"})
