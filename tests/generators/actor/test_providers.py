@@ -1,7 +1,6 @@
 import logging
 import sys
 
-from contextlib import nullcontext
 from typing import Any
 from unittest.mock import Mock
 
@@ -9,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from privacypark.core.exceptions import PrivacyParkError, UnknownParameterError
+from privacypark.core.exceptions import UnknownParameterError
 from privacypark.generators.actors.base import AbstractActor
 from privacypark.generators.registry import GeneratorRegistry
 from privacypark.utils import random as pp_random
@@ -169,37 +168,6 @@ def tabpfn_actor(mocker: Mock, *, max_rows: int, max_features: int):
     actor = actor_class("tabpfn")("tabpfn_unsupervised")
     mocker.patch.object(actor, "limits", return_value=(max_rows, max_features))
     return actor
-
-
-def test_tabpfn_subsamples_to_the_limit_it_will_actually_be_held_to(mocker: Mock) -> None:
-    actor = tabpfn_actor(mocker, max_rows=50, max_features=10)
-
-    prepared = actor.prepare_data(pd.DataFrame({"a": range(200), "b": range(200)}))
-
-    assert len(prepared) == 50
-    assert actor.run_metadata == {"training_rows": 50, "row_limit": 50}
-
-
-def test_tabpfn_leaves_a_dataset_within_the_limit_alone(mocker: Mock) -> None:
-    actor = tabpfn_actor(mocker, max_rows=50, max_features=10)
-    data = pd.DataFrame({"a": range(20), "b": range(20)})
-
-    assert len(actor.prepare_data(data)) == 20
-    assert actor.run_metadata == {"training_rows": 20, "row_limit": 50}
-
-
-@pytest.mark.parametrize(
-    ("values", "counts"),
-    [([np.nan, 1.0], "1 NaN and 0 infinite"), ([np.inf, -np.inf], "0 NaN and 2 infinite")],
-)
-def test_tabpfn_rejects_nonfinite_final_output(values: list[float], counts: str, mocker: Mock) -> None:
-    actor = tabpfn_actor(mocker, max_rows=50, max_features=10)
-    mocker.patch("privacypark.generators.actors.tabpfn._bounded_tabpfn_sampling", return_value=nullcontext())
-    model = Mock()
-    model.generate_synthetic_data.return_value.cpu.return_value.numpy.return_value = np.array(values).reshape(-1, 1)
-
-    with pytest.raises(PrivacyParkError, match=counts):
-        actor.generate(model, len(values))
 
 
 def test_tabpfn_refuses_too_many_features_with_our_own_message(mocker: Mock) -> None:

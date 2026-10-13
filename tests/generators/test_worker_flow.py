@@ -92,6 +92,16 @@ async def test_worker_parameters_are_written_to_file(tmp_path: Path, mocker) -> 
 
 
 @pytest.mark.asyncio
+async def test_worker_input_has_a_positional_index(tmp_path: Path) -> None:
+    data = pd.DataFrame({"x": [20, 10]}, index=pd.Index(["same", "same"], name="source"))
+
+    params_path, _, _ = await _runner(tmp_path)._write_input(data, tmp_path)
+    received = pd.read_parquet(json.loads(params_path.read_text())["input"])
+
+    pd.testing.assert_frame_equal(received, data.reset_index(drop=True))
+
+
+@pytest.mark.asyncio
 async def test_worker_starts_in_scratch_directory(tmp_path: Path, mocker) -> None:
     runner = _runner(tmp_path)
     start_process = mocker.patch.object(runner, "_start_process", side_effect=RuntimeError("stop"))
