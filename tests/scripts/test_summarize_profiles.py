@@ -6,11 +6,13 @@ import sys
 
 from pathlib import Path
 
+import pytest
+
 
 SCRIPT = Path(__file__).parents[2] / "scripts" / "summarize_profiles.py"
 
 
-def _profile(generator: str, device: str, rep: int, fit: float, generate: float, status: str = "succeeded") -> dict:
+def _profile(generator: str, device: str, rep: int, fit: float, generate: float, *, status: str = "succeeded") -> dict:
     gpu = device == "gpu"
     return {
         "run_id": f"modules.generation:{generator}:rep={rep}:sample",
@@ -52,8 +54,8 @@ def _summarize(*paths: Path) -> subprocess.CompletedProcess:
     return subprocess.run(command, capture_output=True, text=True, check=False)  # noqa: S603
 
 
-def test_two_arms_get_a_verdict_per_phase_and_failures_are_reported(tmp_path: Path) -> None:
-    # fit is clearly faster on GPU; generate is a wash (overlapping IQRs)
+def test_device_timings_and_failures(tmp_path: Path) -> None:
+    # GPU fitting has a lower median; generation IQRs overlap.
     for rep, (cpu_fit, gpu_fit, cpu_gen, gpu_gen) in enumerate(
         [(12, 4, 1.0, 0.9), (13, 4.5, 1.1, 1.05), (14, 5, 1.2, 1.3)]
     ):
@@ -66,15 +68,46 @@ def test_two_arms_get_a_verdict_per_phase_and_failures_are_reported(tmp_path: Pa
     result = _summarize(tmp_path / "out")
 
     assert result.returncode == 0, result.stderr
-    assert "GPU x2.9 faster" in result.stdout  # fit: medians 13s vs 4.5s
-    assert "no measurable difference" in result.stdout  # generate: the IQRs overlap
+    assert "CPU/GPU median time ratio: 2.89" in result.stdout  # fit: medians 13s vs 4.5s
+    assert "IQRs overlap" in result.stdout
     assert "ctgan-cpu (cpu): 1 failed" in result.stdout  # a profile without an outcome falls back to its status
     assert "ctgan-cpu (cpu): 1 timeout" in result.stdout
     assert "3 CPU / 3 GPU" in result.stdout
+    assert "CPU rows: requested=unknown, returned=unknown" in result.stdout
 
 
-def test_a_directory_without_profiles_fails_loudly(tmp_path: Path) -> None:
+def test_no_profiles(tmp_path: Path) -> None:
     result = _summarize(tmp_path)
 
     assert result.returncode == 1
     assert "No *.profile.json" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("metadata", "counts"),
+    [
+        ({"rows_requested": 100000, "rows_returned": 100000}, "requested=100000, returned=100000"),
+        ({"rows_requested": 100000, "rows_returned": 2}, "requested=100000, returned=2-100000"),
+        ({"rows_returned": 2}, "requested=100000 (+unknown), returned=2-100000"),
+        ({"rows_requested": 100000}, "requested=100000, returned=100000 (+unknown)"),
+        ({}, "requested=100000 (+unknown), returned=100000 (+unknown)"),
+    ],
+)
+def test_timings_include_all_completed_runs(tmp_path: Path, metadata: dict, counts: str) -> None:
+    for device, fit in [("cpu", 12), ("gpu", 4)]:
+        profile = _profile(f"ctgan-{device}", device, 0, fit, 1)
+        profile["metadata"] = {"rows_requested": 100000, "rows_returned": 100000}
+        _write(tmp_path, profile)
+    profile = _profile("ctgan-cpu", "cpu", 1, 12, 1)
+    profile["metadata"] = metadata
+    _write(tmp_path, profile)
+
+    result = _summarize(tmp_path / "out")
+
+    assert result.returncode == 0, result.stderr
+    assert "2 CPU / 1 GPU" in result.stdout
+    assert "CPU/GPU median time ratio: 3.00" in result.stdout
+    assert f"CPU rows: {counts}" in result.stdout
+    assert "GPU rows: requested=100000, returned=100000" in result.stdout
+    assert "rows_requested" in result.stdout
+    assert "rows_returned" in result.stdout

@@ -40,6 +40,23 @@ def fitted_model(trained_epoch: float, kept_epoch: float | None) -> Mock:
     return model
 
 
+@pytest.mark.parametrize(("rows", "batch"), [(1, 128), (3, 2), (5, 0)])
+def test_output_keeps_available_rows(rows: int, batch: int) -> None:
+    data = pd.DataFrame({"passthrough_extra__value": [1, 2, 3]})
+    actor = REaLTabFormerActor(
+        "tabular",
+        fit_params={"n_critic": 0, "device": "cpu"},
+        gen_params={"gen_batch": batch, "device": "cpu"},
+    )
+    model = fitted_model(trained_epoch=1, kept_epoch=None)
+    model.sample.return_value = pd.DataFrame({"passthrough_extra__value": range(rows)}, index=range(10, 10 + rows))
+    with patch.object(actor, "build_model", return_value=model):
+        generated = actor.fit_and_generate(data, 3)
+
+    pd.testing.assert_frame_equal(generated, pd.DataFrame({"passthrough_extra__value": range(min(rows, 3))}))
+    model.sample.assert_called_once_with(n_samples=3, gen_batch=max(1, min(batch, 3)), device="cpu")
+
+
 def test_fit_runs_the_critic_by_default_and_records_the_kept_epoch() -> None:
     actor = REaLTabFormerActor("tabular")
     model = fitted_model(trained_epoch=50.0, kept_epoch=40.0)

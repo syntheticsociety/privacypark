@@ -218,12 +218,12 @@ class SingleRunGenerator:
         )
         constant_values = await asyncio.to_thread(constant_columns, encoded_data, preprocessor, fit_rows, sample_df)
         encoded_columns = list(preprocessor.get_feature_names_out())
+        count = len(sample_df) if self.synth_count is None else self.synth_count
         if self.synth_count == 0 or len(constant_values) == len(encoded_columns):
             log.info(
                 "[%s] Skipping generation: synth_count is 0 or every column is constant or entirely missing",
                 self.run_id,
             )
-            count = len(sample_df) if self.synth_count is None else self.synth_count
             generated_data = pd.DataFrame(constant_values, index=range(count), columns=encoded_columns)
         else:
             if constant_values:
@@ -235,13 +235,23 @@ class SingleRunGenerator:
             generated_data = await self.generate_from_encoded_data(encoded_data, preprocessor, list(constant_values))
             if constant_values:
                 generated_data = generated_data.assign(**constant_values)[encoded_columns]
-        metadata = {"constant_columns": list(constant_values)}
+        profile = self.worker.active_profile
+        if profile.status == "running" and self.profile_path.exists():
+            cached_profile = json.loads(self.profile_path.read_text(encoding="utf-8"))
+            profile.phases = cached_profile.get("phases", {}) | profile.phases
+            profile.metadata.update(cached_profile.get("metadata", {}))
+        metadata = profile.metadata
+        metadata.update(
+            {
+                "constant_columns": list(constant_values),
+                "rows_requested": count,
+                "rows_returned": len(generated_data),
+            }
+        )
         decoded = inverse_transform_data(generated_data, preprocessor, metadata=metadata)
         result, failed_columns = restore_dtypes(*population_types(decoded, sample_df.dtypes, summary))
-        if self.profile_path.exists():
-            profile = json.loads(self.profile_path.read_text(encoding="utf-8"))
-            profile.setdefault("metadata", {}).update(metadata)
-            self.profile_path.write_text(json.dumps(profile, indent=2, sort_keys=True), encoding="utf-8")
+        if profile.status == "succeeded":
+            profile.write(self.profile_path)
         if failed_columns:
             log.warning(
                 "[%s] Could not restore data types for columns %s; keeping their generated values and types",

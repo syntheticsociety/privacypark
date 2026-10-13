@@ -56,7 +56,6 @@ class GenerationModule(AbstractModule):
         output_dir = self.output_path / f"rep={repetition}"
         output_dir.mkdir(parents=True, exist_ok=True)
 
-        # Use the dataset stem to keep each sample paired with its domain.
         # Remove stale links before retrying a partially completed step.
         for dataset_path, domain_path in zip(self.dataset_paths, self.domain_paths, strict=True):
             sample_path = output_dir / (dataset_path.stem + ".sample.csv")
@@ -76,7 +75,7 @@ class GenerationModule(AbstractModule):
             else:
                 if self.sample_count > len(dataset):
                     raise InsufficientRecordsError(dataset_path, len(dataset), self.sample_count)
-                rng = make_rng(derive_seed(repetition, dataset_path.stem))  # Local per-dataset RNG
+                rng = make_rng(derive_seed(repetition, dataset_path.stem))
                 sample = dataset.sample(n=self.sample_count, replace=False, random_state=rng)
                 validate_sample(sample, dataset_path, domain, allow_empty_columns=True)
                 sample.to_csv(sample_path, index=False)

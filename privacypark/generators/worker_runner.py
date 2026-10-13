@@ -336,6 +336,12 @@ class WorkerRunner:
             record.msg = f"[{self.generator_config.name}] {record.msg}"
             log.handle(record)
 
+    @property
+    def active_profile(self) -> RunProfile:
+        """Current profile, including its latest retry attempt."""
+        assert self._held is not None
+        return self._held
+
     @asynccontextmanager
     async def reserve(self) -> AsyncIterator[None]:
         """Reserve resources before preparing data and hold them while running/retrying."""
@@ -375,6 +381,7 @@ class WorkerRunner:
             self.monitor.mark_process_failed(run_id=self.run_id, error=failure.error, return_code=failure.return_code)
             raise
         else:
+            profile = self._held or profile
             if profile.status == "running":
                 profile.finish(self.profile_path, None, None, RunOutcome("succeeded", "success", return_code=0))
             self.monitor.mark_process_finished(run_id=self.run_id, return_code=0)

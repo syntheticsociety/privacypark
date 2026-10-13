@@ -355,36 +355,20 @@ def test_providers_build_model_from_model_params(provider: str, mocker: Mock) ->
     assert {key: model.init_kwargs[key] for key in expected} == expected
 
 
-class TestSmallSyntheticFileByMistake:
-    class _ShortActor(AbstractActor):
-        @classmethod
-        def _load_models(cls):
-            return {"short": object}
+@pytest.mark.parametrize(("requested", "returned"), [(10, 0), (10, 8), (10, 10), (10, 12), (0, 0)])
+def test_generated_row_counts(requested: int, returned: int, caplog: pytest.LogCaptureFixture) -> None:
+    actor = AbstractActor("sample")
+    model = Mock(sample=Mock(return_value=pd.DataFrame({"a": range(returned)}, index=range(5, returned + 5))))
 
-        def build_model(self, data, **model_params):
-            return object()
+    with caplog.at_level(logging.WARNING):
+        if requested and not returned:
+            with pytest.raises(RuntimeError, match="sample generated an empty dataset, but 10 rows were requested"):
+                actor.generate_data(model, requested)
+            assert not caplog.records
+            return
+        generated = actor.generate_data(model, requested)
 
-        def fit(self, model, data, **fit_params) -> None:
-            return None
-
-        def generate(self, model, count: int, **gen_params) -> pd.DataFrame:
-            return pd.DataFrame({"a": range(count - 2)})
-
-    def test_warns_and_still_returns(self, caplog: pytest.LogCaptureFixture) -> None:
-        actor = self._ShortActor("short")
-
-        with caplog.at_level(logging.WARNING):
-            generated = actor.generate_data(object(), 10)
-
-        assert len(generated) == 8
-        assert "returned 8 row(s), instead of 10 requested" in caplog.text
-
-    def test_does_nothing_when_count_matches(self, caplog: pytest.LogCaptureFixture) -> None:
-        class Exact(self._ShortActor):
-            def generate(self, model, count: int, **gen_params) -> pd.DataFrame:
-                return pd.DataFrame({"a": range(count)})
-
-        with caplog.at_level(logging.WARNING):
-            Exact("short").generate_data(object(), 10)
-
-        assert "requested" not in caplog.text
+    pd.testing.assert_frame_equal(generated, pd.DataFrame({"a": range(min(requested, returned))}))
+    assert len(caplog.records) == int(requested != returned)
+    if requested != returned:
+        assert f"returned {returned} rows, but {requested} were requested" in caplog.text

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Summarize timing profiles from the generation module.
 
-From every `*.profile.json` file in a given directory, this script prints median timings and IQRs
-for generation timings, across CPU vs GPU, and arms.
+Read `*.profile.json` files and compare CPU and GPU timings using medians and quartiles.
 
 Usage:
     pixi run python scripts/summarize_profiles.py <output_path> [<output_path> ...]
@@ -52,6 +51,21 @@ def _spread(series: pd.Series) -> str:
     return f"{median:.2f}s [{q25:.2f}-{q75:.2f}]"
 
 
+def _row_counts(group: pd.DataFrame) -> dict[str, str]:
+    counts = {}
+    for name in ("rows_requested", "rows_returned"):
+        series = group.get(f"metadata.{name}", pd.Series(dtype=float))
+        values = series.dropna()
+        if values.empty:
+            counts[name] = "unknown"
+        else:
+            low, high = int(values.min()), int(values.max())
+            counts[name] = str(low) if low == high else f"{low}-{high}"
+            if values.size < len(group):
+                counts[name] += " (+unknown)"
+    return counts
+
+
 def print_summary(succeeded: pd.DataFrame) -> None:
     rows = []
     for (generator, device), group in succeeded.groupby(["generator", "device"]):
@@ -60,6 +74,7 @@ def print_summary(succeeded: pd.DataFrame) -> None:
                 "generator": generator,
                 "device": device,
                 "runs": len(group),
+                **_row_counts(group),
                 **{phase: _spread(group[phase]) for phase in PHASES},
                 "max_rss": f"{group['max_rss_mb'].median():.0f}MB" if group["max_rss_mb"].notna().any() else "-",
             }
@@ -83,28 +98,26 @@ def _overlaps(one: pd.Series, other: pd.Series) -> bool:
     return one.quantile(0.25) <= other.quantile(0.75) and other.quantile(0.25) <= one.quantile(0.75)
 
 
-def print_arm_comparisons(succeeded: pd.DataFrame) -> None:
+def print_device_comparisons(succeeded: pd.DataFrame) -> None:
     for model, group in succeeded.groupby("model"):
-        arms = {device: arm for device, arm in group.groupby("device")}  # noqa: C416 -- GroupBy is not dict()-able
-        if set(arms) != {"cpu", "gpu"}:
+        by_device = {device: rows for device, rows in group.groupby("device")}  # noqa: C416 -- GroupBy is not dict()-able
+        if set(by_device) != {"cpu", "gpu"}:
             continue
         names = " vs ".join(sorted(group["generator"].unique()))
-        print(f"\n{model} ({names}, {len(arms['cpu'])} CPU / {len(arms['gpu'])} GPU run(s)):")
-        threads = {device: sorted(arm["threads"].dropna().unique()) for device, arm in arms.items()}
+        print(f"\n{model} ({names}, {len(by_device['cpu'])} CPU / {len(by_device['gpu'])} GPU run(s)):")
+        for device, rows in by_device.items():
+            counts = _row_counts(rows)
+            print(f"  {device.upper()} rows: requested={counts['rows_requested']}, returned={counts['rows_returned']}")
+        threads = {device: sorted(rows["threads"].dropna().unique()) for device, rows in by_device.items()}
         if threads["cpu"] != threads["gpu"]:
-            print(f"  note: the arms ran with different thread pins ({threads['cpu']} vs {threads['gpu']}),")
-            print("  so part of any difference below is cores, not the device.")
+            print(f"  Different thread counts may affect timings (CPU {threads['cpu']}, GPU {threads['gpu']}).")
         for phase in COMPARED_PHASES:
-            cpu, gpu = arms["cpu"][phase].dropna(), arms["gpu"][phase].dropna()
+            cpu, gpu = by_device["cpu"][phase].dropna(), by_device["gpu"][phase].dropna()
             if cpu.empty or gpu.empty or not gpu.median():
                 continue
             detail = f"CPU {_spread(cpu)} vs GPU {_spread(gpu)}"
-            if _overlaps(cpu, gpu):
-                print(f"  {phase:>8}: no measurable difference (the IQRs overlap; {detail})")
-            elif (ratio := cpu.median() / gpu.median()) >= 1:
-                print(f"  {phase:>8}: GPU x{ratio:.1f} faster ({detail})")
-            else:
-                print(f"  {phase:>8}: CPU x{1 / ratio:.1f} faster ({detail})")
+            overlap = "; IQRs overlap" if _overlaps(cpu, gpu) else ""
+            print(f"  {phase:>8}: CPU/GPU median time ratio: {cpu.median() / gpu.median():.2f} ({detail}{overlap})")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -121,8 +134,9 @@ def main(argv: list[str] | None = None) -> int:
     if succeeded.empty:
         print("No successful runs to summarize.", file=sys.stderr)
     else:
+        print("Timings: median [Q1-Q3], in seconds.")
         print_summary(succeeded)
-        print_arm_comparisons(succeeded)
+        print_device_comparisons(succeeded)
     print_failures(profiles)
     return 0
 

@@ -43,6 +43,7 @@ def test_passthrough_clamps_each_column_and_records_the_share() -> None:
     assert metadata == {
         "epoch": 7,
         "passthrough_clamped_share": {"other": 2 / 6, "value": 2 / 5},
+        "minmax_clamped_share": {},
         "passthrough_unknown_label_share": {"label": 2 / 6},
     }
 

@@ -332,10 +332,7 @@ def constant_columns(
 def inverse_transform_data(
     data: pd.DataFrame, processor: ColumnTransformer, *, metadata: dict[str, Any] | None = None
 ) -> pd.DataFrame:
-    """Restore the original columns.
-
-    For passthrough columns, record the shares of clamped values and unknown labels in ``metadata``.
-    """
+    """Restore the original columns and optionally record clamped values and unknown labels."""
     expected_columns = list(processor.get_feature_names_out())
     if list(data.columns) != expected_columns:
         msg = (
@@ -345,9 +342,11 @@ def inverse_transform_data(
         raise ValueError(msg)
 
     clamped_shares: dict[str, float] = {}
+    minmax_clamped_shares: dict[str, float] = {}
     unknown_shares: dict[str, float] = {}
     if metadata is not None:
         metadata["passthrough_clamped_share"] = clamped_shares
+        metadata["minmax_clamped_share"] = minmax_clamped_shares
         metadata["passthrough_unknown_label_share"] = unknown_shares
 
     if data.empty:
@@ -362,10 +361,18 @@ def inverse_transform_data(
         is_text = name == Prefixes.PASSTHROUGH.value
         encoded_values = encoded_frame.to_numpy().copy() if is_text else _as_numeric_array(encoded_frame, name)
         decoded_parts.append(_inverse_transform_columns(data, transformer, columns, encoded_values))
+        if metadata is None:
+            continue
         if isinstance(transformer, _BoundedPassthrough):
-            clamped_counts = ((encoded_values < transformer.lower_) | (encoded_values > transformer.upper_)).sum(axis=0)
-            observed_counts = (~np.isnan(encoded_values)).sum(axis=0)
-            clamped_shares.update(zip(columns, (clamped_counts / np.maximum(observed_counts, 1)).tolist(), strict=True))
+            clamped_shares.update(_clamped_shares(columns, encoded_values, transformer.lower_, transformer.upper_))
+        elif isinstance(transformer, MinMaxScaler):
+            # Constant and nearly constant columns can also be clamped after inverse scaling.
+            scaled = np.clip(encoded_values, *transformer.feature_range)
+            unbounded = transformer.inverse_transform(scaled)
+            changed = (encoded_values != scaled) | (unbounded != decoded_parts[-1].to_numpy())
+            observed = ~np.isnan(encoded_values)
+            shares = (changed & observed).sum(axis=0) / np.maximum(observed.sum(axis=0), 1)
+            minmax_clamped_shares.update(zip(columns, shares.tolist(), strict=True))
         elif isinstance(transformer, _TextPassthrough):
             has_label = pd.notna(encoded_values)
             unknown_counts = (has_label & decoded_parts[-1].isna().to_numpy()).sum(axis=0)
@@ -374,6 +381,15 @@ def inverse_transform_data(
             )
 
     return pd.concat(decoded_parts, axis=1)[processor.feature_names_in_]
+
+
+def _clamped_shares(
+    columns: list[str], values: np.ndarray, lower: float | np.ndarray, upper: float | np.ndarray
+) -> dict[str, float]:
+    """Return each column's share of nonmissing values outside the bounds."""
+    clamped_counts = ((values < lower) | (values > upper)).sum(axis=0)
+    shares = clamped_counts / np.maximum((~np.isnan(values)).sum(axis=0), 1)
+    return dict(zip(columns, shares.tolist(), strict=True))
 
 
 def _as_numeric_array(frame: pd.DataFrame, step: str) -> np.ndarray:

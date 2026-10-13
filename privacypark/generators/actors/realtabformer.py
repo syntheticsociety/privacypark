@@ -142,12 +142,7 @@ class REaLTabFormerActor(AbstractActor[REaLTabFormerModelProtocol]):
         self._log_info("Trained %s epochs, kept the model from epoch %s", trained, kept)
 
     def generate(self, model: REaLTabFormerModelProtocol, count: int, **gen_params: Any) -> pd.DataFrame:
-        """Sample exactly ``count`` rows."""
+        """Sample up to ``count`` rows."""
         gen_params.setdefault("device", torch_device())
         gen_params["gen_batch"] = max(1, min(int(gen_params.get("gen_batch", MAX_GEN_BATCH)), count))
-        data = model.sample(n_samples=count, **gen_params)
-        if len(data) < count:
-            msg = f"realtabformer returned {len(data)} of {count} requested rows"
-            raise RuntimeError(msg)
-
-        return data
+        return model.sample(n_samples=count, **gen_params)

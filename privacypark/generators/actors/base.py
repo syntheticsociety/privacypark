@@ -59,12 +59,12 @@ def reject_missing_values(data: pd.DataFrame, library: str) -> None:
     )
 
 
-# Use the same default delta across approximate-DP providers
+# Default delta for Private-PGM, dpmm, RAPSoftmax, and RAP++
 DEFAULT_DELTA = 1e-9
 
 
 def validate_privacy_budget(epsilon: float, delta: float | None = None) -> None:
-    """Reject budgets that the accountants would turn into a crash or into pure noise."""
+    """Require positive epsilon and, when supplied, delta strictly between zero and one."""
     if epsilon is None or epsilon <= 0:
         raise ValueError(f"epsilon must be greater than 0, got {epsilon!r}.")
     if delta is not None and not 0 < delta < 1:
@@ -180,13 +180,16 @@ class AbstractActor(Generic[ModelT]):
         return model
 
     def generate_data(self, model: ModelT, count: int) -> pd.DataFrame:
-        self._log_debug("Generating %d samples with parameters %s", count, self._gen_params)
+        self._log_debug("Generating %d rows with parameters %s", count, self._gen_params)
         generated = self.generate(model, count, **self._gen_params)
+
+        if count > 0 and len(generated) == 0:
+            raise RuntimeError(f"{self._model_name} generated an empty dataset, but {count} rows were requested.")
 
         # Several models return fewer rows than asked.
         if len(generated) != count:
             self._log_warning(
-                "%s returned %d row(s), instead of %d requested.",
+                "%s returned %d rows, but %d were requested.",
                 self._model_name,
                 len(generated),
                 count,

@@ -364,6 +364,20 @@ class TestDataTransformation:
 
         np.testing.assert_array_equal(recovered["constant"], [4.0, 4.0, 4.0, np.nan])
 
+    def test_minmax_records_share_clamped_values(self) -> None:
+        data = pd.DataFrame({"x": [0.0, 10.0], "y": [5.0, 5.0]})
+        _, processor = encode(
+            data, DomainConfigFactory.create({"x": "continuous", "y": "continuous"}), "OrdinalEncoder", "minmax"
+        )
+        generated = pd.DataFrame({"minmax__x": [-0.5, 0.5, 1.5, np.nan], "minmax__y": [0.0, 0.2, 1.0, 0.3]})
+        metadata: dict[str, Any] = {}
+
+        recovered = inverse_transform_data(generated, processor, metadata=metadata)
+
+        np.testing.assert_array_equal(recovered["x"], [0.0, 5.0, 10.0, np.nan])
+        np.testing.assert_array_equal(recovered["y"], [5.0, 5.0, 5.0, 5.0])
+        assert metadata["minmax_clamped_share"] == {"x": 2 / 3, "y": 3 / 4}
+
     @pytest.mark.parametrize(
         ("label", "values"),
         [

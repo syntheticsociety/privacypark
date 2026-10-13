@@ -158,24 +158,13 @@ async def test_passthrough_clamping_reaches_the_csv_and_profile(tmp_path: Path, 
         output_path=tmp_path / "out",
         resource_pool=ResourcePool(num_gpus=0, num_cpus=1),
     )
-    RunProfile(
-        run_id=runner.run_id,
-        generator="test",
-        model=model,
-        repetition=0,
-        sample="sample",
-        status="succeeded",
-        outcome="success",
-        phases={"fit": 1.5},
-        metadata={"epoch": 7},
-    ).write(runner.profile_path)
-    mocker.patch.object(
-        runner,
-        "generate_from_encoded_data",
-        return_value=pd.DataFrame(
+    def run_attempt(_profile, *, scratch_dir, **_):
+        WorkerTimings(phases={"fit": 1.5}, metadata={"epoch": 7}).write(scratch_dir / "timings.json")
+        return pd.DataFrame(
             {"passthrough_extra__value": [0.0, 20.0, 40.0], "passthrough__label": ["a", "b", "c"]}
-        ),
-    )
+        )
+
+    mocker.patch.object(runner.worker, "_run_attempt", side_effect=run_attempt)
 
     await runner.run()
 
@@ -185,13 +174,33 @@ async def test_passthrough_clamping_reaches_the_csv_and_profile(tmp_path: Path, 
     )
     profile = json.loads(runner.profile_path.read_text())
     assert profile["status"] == "succeeded"
-    assert profile["phases"] == {"fit": 1.5}
+    assert profile["phases"]["fit"] == 1.5
     assert profile["metadata"] == {
         "epoch": 7,
         "constant_columns": [],
+        "rows_requested": 3,
+        "rows_returned": 3,
         "passthrough_clamped_share": {"value": 2 / 3},
+        "minmax_clamped_share": {},
         "passthrough_unknown_label_share": {"label": 0.0},
     }
+
+
+@pytest.mark.asyncio
+async def test_the_profile_records_rows_requested_and_returned(tmp_path: Path, mocker) -> None:
+    full = pd.DataFrame({"x": [0.0, 1.0, 2.0], "label": ["a", "b", "a"]})
+    runner = _sample_runner(tmp_path, full, full, "sdv:GaussianCopulaSynthesizer", synth_count=5)
+    mocker.patch.object(
+        runner.worker,
+        "_run_attempt",
+        side_effect=lambda _profile, *, scratch_dir, **_: pd.read_parquet(scratch_dir / "input.parquet").iloc[:2],
+    )
+
+    await runner.run()
+
+    metadata = json.loads(runner.profile_path.read_text())["metadata"]
+    assert (metadata["rows_requested"], metadata["rows_returned"]) == (5, 2)
+    assert len(pd.read_csv(runner.output_path / "sample.synthetic.csv")) == 2
 
 
 def _sample_runner(
@@ -334,6 +343,78 @@ async def test_all_constant_data_skips_generator(tmp_path: Path, mocker) -> None
         pd.read_csv(runner.output_path / "sample.synthetic.csv"),
         pd.DataFrame({"constant": [7, 7, 7], "label": ["a", "a", "a"]}),
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("count", "constant"), [(0, False), (3, True)])
+async def test_skipped_generation_retains_profile_metadata(tmp_path: Path, mocker, count, constant) -> None:
+    full = pd.DataFrame({"constant": [7, 7], "label": ["a", "a" if constant else "b"]})
+    runner = _sample_runner(tmp_path, full, full, "builtin:resample", synth_count=count)
+    worker = mocker.patch.object(runner, "run_generator_process")
+
+    await runner.run()
+
+    worker.assert_not_called()
+    profile = json.loads(runner.profile_path.read_text())
+    assert profile["status"] == "succeeded"
+    assert profile["metadata"]["rows_requested"] == count
+    assert profile["metadata"]["rows_returned"] == count
+    excluded = {column.split("__")[1] for column in profile["metadata"]["constant_columns"]}
+    assert excluded == ({"constant", "label"} if constant else {"constant"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_decode", [False, True])
+async def test_cached_encoded_result_retains_profile_metadata(tmp_path: Path, mocker, fail_decode) -> None:
+    full = pd.DataFrame({"x": [1.0, 2.0], "label": ["a", "b"]})
+    runner = _sample_runner(tmp_path, full, full, "builtin:resample", synth_count=2)
+    encoded, _ = transform_data(
+        full,
+        DomainConfig.from_json_string(runner.domain_path.read_text()),
+        runner.provider_config.nominal_encoder,
+        runner.provider_config.continuous_encoder,
+        runner.effective_seed,
+        fit_on=full,
+    )
+    runner.output_path.mkdir(parents=True, exist_ok=True)
+    encoded.to_parquet(runner.output_path / "sample.encoded.parquet")
+    RunProfile(
+        run_id=runner.run_id,
+        generator="test",
+        model="builtin:resample",
+        repetition=0,
+        sample="sample",
+        status="succeeded",
+        outcome="success",
+        phases={"fit": 1.5},
+        metadata={"epoch": 7},
+    ).write(runner.profile_path)
+    worker = mocker.patch.object(runner, "run_generator_process")
+    if fail_decode:
+        decode = mocker.patch(
+            "privacypark.generators.flow.inverse_transform_data", side_effect=ValueError("decode failed")
+        )
+        with pytest.raises(ValueError, match="decode failed"):
+            await runner.run()
+    else:
+        await runner.run()
+
+    worker.assert_not_called()
+    profile = json.loads(runner.profile_path.read_text())
+    assert profile["status"] == ("failed" if fail_decode else "succeeded")
+    assert profile["phases"]["fit"] == 1.5
+    assert profile["metadata"]["epoch"] == 7
+    assert profile["metadata"]["rows_requested"] == 2
+    assert profile["metadata"]["rows_returned"] == 2
+    if fail_decode:
+        mocker.stop(decode)
+        await runner.run()
+        recovered = json.loads(runner.profile_path.read_text())
+        assert recovered["status"] == "succeeded"
+        assert recovered["outcome"] == "success"
+        assert recovered["error"] is None
+        assert recovered["phases"]["fit"] == 1.5
+        assert recovered["metadata"]["epoch"] == 7
 
 
 @pytest.mark.asyncio
