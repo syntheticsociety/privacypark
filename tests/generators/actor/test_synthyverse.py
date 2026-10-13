@@ -51,10 +51,10 @@ def test_configured_columns_follow_safe_names(name: str, mocker: Mock) -> None:
 
     actor.build_model(prepared, target_column="target name")
 
-    model_cls.assert_called_once_with(name, target_column="passthrough__target_name", random_state=7)
+    assert model_cls.call_args.kwargs["target_column"] == "passthrough__target_name"
 
 
-@pytest.mark.parametrize("name", sorted(GENERATOR_NAMES - {"tabddpm", "tabsyn"}))
+@pytest.mark.parametrize("name", sorted(GENERATOR_NAMES - {"smote", "tabddpm", "tabsyn"}))
 def test_other_target_defaults(name: str, mocker: Mock) -> None:
     actor = SynthyverseActor(name, seed=7)
     data = actor.prepare_data(pd.DataFrame({"value": [1.0, 2.0]}))
@@ -86,7 +86,11 @@ def test_identical_rows_are_repeated(name, rows, count) -> None:
     actor = SynthyverseActor(name)
     model = Mock()
     data = pd.DataFrame(
-        {"passthrough__a b": ["only"] * rows, "passthrough_extra__a_b": [3] * rows, "missing": [float("nan")] * rows},
+        {
+            "passthrough__a b": ["only"] * rows,
+            "passthrough_extra__a_b": [3] * rows,
+            "passthrough__missing": [float("nan")] * rows,
+        },
         index=range(10, 10 + rows),
     )
 
@@ -107,7 +111,7 @@ def test_refit_clears_saved_row() -> None:
     model.sample.return_value = data
 
     pd.testing.assert_frame_equal(actor.generate(model, 2), data)
-    model.sample.assert_called_once_with(2)
+    model.sample.assert_called_once_with(2, random_state=model.random_state)
 
 
 def test_column_types_follow_prefixes() -> None:
@@ -126,40 +130,6 @@ def test_column_types_follow_prefixes() -> None:
     actor.fit(model, data)
 
     model.fit.assert_called_once_with(data, discrete_features=["ordinal__level", "passthrough__code"])
-
-
-@pytest.mark.parametrize("name", ["cdtd", "tabsyn", "tabdiff", "smote"])
-def test_constant_categories_are_rejected(name) -> None:
-    actor = SynthyverseActor(name)
-    model = Mock()
-    data = actor.prepare_data(pd.DataFrame({"passthrough__label": ["a", "a"], "passthrough_extra__x": [1, 2]}))
-
-    with pytest.raises(ValueError, match=f"{name} requires at least one varying categorical column"):
-        actor.fit(model, data)
-
-    model.fit.assert_not_called()
-
-
-@pytest.mark.parametrize("name", ["cdtd", "tabcascade", "tabsyn"])
-def test_constant_continuous_columns_are_rejected(name) -> None:
-    actor = SynthyverseActor(name)
-    model = Mock()
-    data = actor.prepare_data(pd.DataFrame({"ordinal__level": [1.0, 2.0], "passthrough_extra__x": [1, 1]}))
-
-    with pytest.raises(ValueError, match=f"{name} requires at least one varying continuous column"):
-        actor.fit(model, data)
-
-    model.fit.assert_not_called()
-
-
-def test_missing_value_counts_as_a_value() -> None:
-    actor = SynthyverseActor("univariate")
-    model = Mock()
-    data = actor.prepare_data(pd.DataFrame({"passthrough_extra__x": [1.0, float("nan")]}))
-
-    actor.fit(model, data)
-
-    model.fit.assert_called_once_with(data, discrete_features=[])
 
 
 def test_smote_needs_no_category_besides_target(mocker) -> None:
@@ -206,22 +176,71 @@ def test_constant_target_accepted_when_every_column_constant(name, mocker) -> No
     pd.testing.assert_frame_equal(actor.generate(model, 2), data.iloc[[0, 0]].reset_index(drop=True))
 
 
-@pytest.mark.parametrize("rows", [2, 10, 24, 25])
-@pytest.mark.parametrize("honest_trees", [None, True, False])
-def test_synthpop_honest_trees_default(rows, honest_trees, mocker, caplog) -> None:
+@pytest.mark.parametrize(("rows", "honest_trees"), [(2, None), (100, None), (2, False)])
+def test_synthpop_honest_trees_default(rows, honest_trees, mocker) -> None:
     actor = SynthyverseActor("synthpop")
     data = actor.prepare_data(pd.DataFrame({"passthrough_extra__x": range(rows)}))
     model_cls = mocker.patch.object(actor, "_get_model_cls", return_value=Mock()).return_value
     params = {} if honest_trees is None else {"honest_trees": honest_trees}
 
-    with caplog.at_level("INFO"):
-        actor.build_model(data, **params)
+    actor.build_model(data, **params)
 
     passed_params = model_cls.call_args.kwargs
     if honest_trees is not None:
         assert passed_params["honest_trees"] is honest_trees
-    elif rows < 25:
-        assert passed_params["honest_trees"] is False
-        assert "honest_trees=False" in caplog.text
     else:
         assert "honest_trees" not in passed_params
+
+
+@pytest.mark.parametrize("name", ["smote", "synthpop", "xgbddpm", "xgbdiffusion"])
+@pytest.mark.parametrize(("params", "expected"), [({}, 1), ({"n_jobs": 4}, 4)])
+def test_thread_count(name, params, expected, mocker) -> None:
+    actor = SynthyverseActor(name)
+    model_cls = mocker.patch.object(actor, "_get_model_cls").return_value
+    data = actor.prepare_data(pd.DataFrame({"passthrough__x": [0, 1]}))
+
+    actor.build_model(data, **({"target_column": "x"} if name == "smote" else {}), **params)
+
+    assert model_cls.call_args.kwargs["n_jobs"] == expected
+
+
+@pytest.mark.parametrize("params", [{}, {"target_column": None}, {"target_column": ""}])
+def test_smote_requires_explicit_target(params) -> None:
+    with pytest.raises(ValueError, match=r"requires an explicit model_params\.target_column"):
+        SynthyverseActor("smote", model_params=params).fit_model(pd.DataFrame({"value": [1.0, 2.0]}))
+
+
+@pytest.mark.parametrize("name", ["tabddpm", "univariate"])
+def test_only_tabddpm_fits_integer_continuous_columns_as_floats(name) -> None:
+    actor = SynthyverseActor(name)
+    model = Mock()
+    data = actor.prepare_data(pd.DataFrame({"passthrough_extra__age": [40, 55, 18], "ordinal__level": [0, 1, 2]}))
+
+    actor.fit(model, data)
+
+    training_data = model.fit.call_args.args[0]
+    assert training_data.dtypes.astype(str).to_dict() == {
+        "passthrough_extra__age": "float64" if name == "tabddpm" else "int64",
+        "ordinal__level": "int64",
+    }
+
+
+@pytest.mark.parametrize("params", [{}, {"missing_imputation_method": "median"}, {"missing_imputation_method": "keep"}])
+def test_missing_numbers_require_preprocessing(params) -> None:
+    actor = SynthyverseActor("univariate", model_params=params)
+    data = pd.DataFrame({"passthrough_extra__x": [1.0, float("nan")], "passthrough__label": ["a", None]})
+
+    with pytest.raises(ValueError, match=r"synthyverse cannot fit data with missing values.*passthrough_extra__x"):
+        actor.fit_and_generate(data, 10)
+
+
+def test_declared_categories_allow_missing_values(mocker) -> None:
+    actor = SynthyverseActor("univariate", fit_params={"discrete_features": ["x"]})
+    data = pd.DataFrame({"passthrough_extra__x": [1.0, float("nan")]})
+    model = Mock()
+    mocker.patch.object(actor, "_get_model_cls", return_value=Mock(return_value=model))
+
+    actor.fit_model(data)
+
+    pd.testing.assert_frame_equal(model.fit.call_args.args[0], data)
+    assert model.fit.call_args.kwargs["discrete_features"] == ["passthrough_extra__x"]

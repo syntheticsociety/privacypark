@@ -322,7 +322,7 @@ transformers = {version = ">=4.46,<5", extras = ["sentencepiece", "torch"]}
 pandas = ">=2,<3"  # we add <3 as synthyverse doesn't pin an upper bound
 fastparquet = "*"
 [tool.pixi.feature.synthyverse.pypi-dependencies]
-synthyverse = {version = ">=0.2.5,<0.3", extras = ["ctgan"]}
+synthyverse = {version = "==0.2.7", extras = ["ctgan"]}
 
 [tool.pixi.feature.dpmm.dependencies]
 joblib = "*"  # multiprocessing

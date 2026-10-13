@@ -7,7 +7,8 @@ from typing import Any
 
 import pandas as pd
 
-from privacypark.generators.actors.base import AbstractActor, ModelProtocol
+from privacypark.generators.actors._synthyverse_compat import fix_tabdiff
+from privacypark.generators.actors.base import AbstractActor, reject_missing_values
 from privacypark.generators.columns import identify_column_types
 from privacypark.generators.registry import register_provider
 
@@ -32,28 +33,8 @@ GENERATOR_NAMES = frozenset(
 
 DEEP_MODELS = frozenset({"cdtd", "ctgan", "tabcascade", "tabddpm", "tabdiff", "tabsyn", "tvae"})
 UNCONDITIONAL_MODELS = frozenset({"tabddpm", "tabsyn"})
-
-
-def _check_tabsyn_validation(tabsyn: Any, data: pd.DataFrame, discrete: list[str]) -> None:
-    """Fail when TabSyn would select its VAE on an empty validation split.
-
-    TabSyn drops the validation rows that hold a category its training rows lack (tabsyn_generator/tabsyn.py,
-    _fit). With none left its validation loss is NaN, and it keeps the VAE's initial weights.
-    """
-    from sklearn.model_selection import train_test_split
-
-    target = tabsyn.target_column
-    train, valid = train_test_split(
-        data[discrete],
-        test_size=tabsyn.val_size,
-        random_state=tabsyn.random_state,
-        stratify=data[target] if target in discrete else None,
-    )
-    if not valid.apply(lambda column: column.isin(train[column.name])).all(axis=1).any():
-        raise ValueError(
-            "synthyverse:tabsyn cannot validate its VAE: its validation split contains only category data "
-            "missing from its training data. Try merging rare categories or using a larger sample."
-        )
+# These models default to n_jobs=-1 within Synthyverse
+JOBLIB_MODELS = frozenset({"smote", "synthpop", "xgbddpm", "xgbdiffusion"})
 
 
 @register_provider(
@@ -64,7 +45,7 @@ def _check_tabsyn_validation(tabsyn: Any, data: pd.DataFrame, discrete: list[str
     continuous_encoder="passthrough",
     num_gpus=lambda model: 1.0 if model in DEEP_MODELS else 0.05,
 )
-class SynthyverseActor(AbstractActor[ModelProtocol]):
+class SynthyverseActor(AbstractActor[Any]):
     """Run a Synthyverse generator."""
 
     _renames: dict[Any, str]
@@ -112,13 +93,28 @@ class SynthyverseActor(AbstractActor[ModelProtocol]):
         self._renames = self._safe_names(self._columns)
         return data.rename(columns=self._renames)
 
-    def build_model(self, data: pd.DataFrame, **model_params: Any) -> ModelProtocol:
+    def _column_types(self, data: pd.DataFrame, discrete_features: list[str] | None) -> tuple[list[str], list[str]]:
+        """Use configured categorical columns, or infer types from encoder prefixes and pandas dtypes.
+
+        Return continuous and categorical column names, in that order.
+        """
+        if discrete_features is None:
+            return identify_column_types(data)
+        categorical = [self._resolve_column(data, column) for column in discrete_features]
+        return [column for column in data.columns if column not in categorical], categorical
+
+    def build_model(self, data: pd.DataFrame, **model_params: Any) -> Any:
         """Build the selected generator."""
+        if self._model_name == "smote" and not model_params.get("target_column"):
+            raise ValueError("synthyverse:SMOTE requires an explicit model_params.target_column.")
+        self._missing_imputation_method = model_params.get("missing_imputation_method", "drop")
+        continuous, _ = self._column_types(data, self._fit_params.get("discrete_features"))
+        reject_missing_values(data.loc[:, continuous], "synthyverse")
+        varies = data.nunique(dropna=False) > 1  # noqa: PD101 - missing labels are distinct
         if self._model_name in UNCONDITIONAL_MODELS:
             model_params.setdefault("target_column", None)
         if target := model_params.get("target_column"):
             target = self._resolve_column(data, target)
-            varies = data.nunique(dropna=False) > 1  # noqa: PD101 (synthyverse counts missing values too)
             # When all columns constant, fit() repeats the row and the target is never used
             if not varies[target] and varies.any():
                 raise ValueError(
@@ -126,21 +122,24 @@ class SynthyverseActor(AbstractActor[ModelProtocol]):
                 )
             model_params["target_column"] = target
         elif self._model_name == "xgbddpm":
-            # XGBDDPM still reads a target column when it learns all columns together.
-            # Give it a column that will survive removal of constant columns.
-            varying_columns = data.columns[data.nunique(dropna=False) > 1]  # noqa: PD101 - use the same check as synthyverse
-            model_params["target_column"] = next(iter(varying_columns), None)
+            # Upstream workaround (0.2.7): XGBDDPM reads a target even with model_per_label=False.
+            # Choose a nonconstant column so preprocessing keeps it.
+            model_params["target_column"] = next(iter(data.columns[varies]), None)
             model_params["model_per_label"] = False
-        if self._model_name == "synthpop" and len(data) < 25 and "honest_trees" not in model_params:
-            model_params["honest_trees"] = False
-            self._log_info("Setting synthpop honest_trees=False: the sample has %d rows, fewer than 25.", len(data))
+        if self._model_name in JOBLIB_MODELS:
+            # Use one job to match our CPU allocation and for reproducibility
+            # (XGBDDPM's threads share a random number generator).
+            model_params.setdefault("n_jobs", 1)
         self._set_seed(model_params, "random_state")
         model_cls = self._get_model_cls(self._model_name)
-        return model_cls(self._model_name, **model_params)
+        model = model_cls(self._model_name, **model_params)
+        if self._model_name == "tabdiff":
+            fix_tabdiff(model.generator)
+        return model
 
     def fit(
         self,
-        model: ModelProtocol,
+        model: Any,
         data: pd.DataFrame,
         *,
         discrete_features: list[str] | None = None,
@@ -149,30 +148,24 @@ class SynthyverseActor(AbstractActor[ModelProtocol]):
         self._constant_row = None
         if data.empty:
             raise ValueError("synthyverse requires a non-empty sample.")
-        varying_columns = set(data.columns[data.nunique(dropna=False) > 1])  # noqa: PD101 - use the same check as synthyverse
-        if not varying_columns:
+        continuous, categorical = self._column_types(data, discrete_features)
+        varies = data.nunique(dropna=False) > 1  # noqa: PD101 (missing labels are distinct)
+        if not varies.any():
             self._constant_row = data.iloc[:1].copy()
             return
 
-        continuous, discrete = identify_column_types(data)
-        if discrete_features is not None:
-            discrete = [self._resolve_column(data, column) for column in discrete_features]
-            continuous = [column for column in data.columns if column not in discrete]
-        label = "synthyverse:tabsyn" if self._model_name == "tabsyn" else f"synthyverse {self._model_name}"
-        categorical_columns = varying_columns.intersection(discrete)
-        if self._model_name in {"cdtd", "tabdiff", "tabsyn", "smote"} and not categorical_columns:
-            raise ValueError(f"{label} requires at least one varying categorical column.")
-        if self._model_name in {"cdtd", "tabcascade", "tabsyn"} and not varying_columns.intersection(continuous):
-            raise ValueError(f"{label} requires at least one varying continuous column.")
-        if self._model_name == "tabsyn":
-            _check_tabsyn_validation(model.generator, data, discrete)
-        model.fit(data, discrete_features=discrete)
+        if self._model_name == "tabddpm":
+            # Upstream workaround (0.2.7): TabDDPM's _inverse_transform truncates integer columns.
+            # Train them as floats so schema restoration rounds generated values.
+            integer_columns = [column for column in continuous if pd.api.types.is_integer_dtype(data[column])]
+            data = data.astype(dict.fromkeys(integer_columns, "float64"))
+        model.fit(data, discrete_features=categorical)
 
-    def generate(self, model: ModelProtocol, count: int) -> pd.DataFrame:
-        """Generate rows and restore renamed columns."""
+    def generate(self, model: Any, count: int) -> pd.DataFrame:
+        """Sample with the configured model seed (upstream defaults to zero) and restore column names."""
         generated = (
             self._constant_row.iloc[[0] * count].reset_index(drop=True)
             if self._constant_row is not None
-            else model.sample(count)
+            else model.sample(count, random_state=model.random_state)
         )
         return generated.rename(columns={new: old for old, new in self._renames.items()})
