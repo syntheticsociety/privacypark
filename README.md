@@ -140,9 +140,9 @@ generators:
   sdv-copula:
     model: sdv:GaussianCopulaSynthesizer
 
-  # Models from SynthCity
-  synthcity-privbayes:
-    model: synthcity:privbayes
+  # Differentially private PrivBayes
+  dpart-privbayes:
+    model: dpart:privbayes
     model_params:
       epsilon: 0.1
 
@@ -155,8 +155,8 @@ generators:
 
   # num_gpus can also override the provider's default GPU requirements: 0 switches to
   # a CPU environment, and 1 reserves a whole GPU
-  synthcity-privbayes-cpu:
-    model: synthcity:privbayes
+  synthcity-ctgan-cpu:
+    model: synthcity:ctgan
     num_gpus: 0
 
   # timeout (in seconds) overrides settings.timeout for one generator
@@ -166,6 +166,8 @@ generators:
 ```
 
 ### Supported Generators
+
+See [MODELS.md](MODELS.md) for further details on all supported model and privacy parameters.
 
 | Provider | Generator | Naming | Privacy Parameters |
 |----------|-----------|--------|-------------------|
@@ -179,19 +181,16 @@ generators:
 | SDV | TVAE | sdv:TVAESynthesizer | - |
 | SDV | CopulaGAN | sdv:CopulaGANSynthesizer | - |
 | SDV | (any other model) | sdv:<model> | - |
-| synthcity | PrivBayes | synthcity:privbayes | epsilon (model_params) |
-| synthcity | PATEGAN | synthcity:pategan | - |
 | synthcity | CTGAN | synthcity:ctgan | - |
 | synthcity | RTVAE | synthcity:rtvae | - |
-| synthcity | GReaT | synthcity:great | - |
-| synthcity | (any other model) | synthcity:<model> | - |
+| synthcity | (other enabled plugins) | synthcity:<model> | Plugin specific |
 | PrivatePGM | AIM | privatepgm:aim | epsilon, delta (model_params) |
 | PrivatePGM | MST | privatepgm:mst | epsilon, delta (model_params) |
 | dpart | Independent | dpart:independent | epsilon (model_params) |
 | dpart | PrivBayes | dpart:privbayes | epsilon (model_params) |
 | dpart | DPSynthpop | dpart:dpsynthpop | epsilon (model_params) |
 | CTAB-GAN | CTAB-GAN+ | ctabgan:ctabganplus | - |
-| TableDiffusion | TableDiffusion | tablediffusion:tablediffusion | epsilon_target, delta (model_params) |
+| TableDiffusion | TableDiffusion, WGAN, PATEGAN | tablediffusion:tablediffusion, tablediffusion:wgan, tablediffusion:pategan | epsilon_target, delta (model_params) |
 | TabPFN | TabPFN | tabpfn:tabpfn_unsupervised | - |
 | dpmm | AIM | dpmm:aim | epsilon, delta (model_params) |
 | dpmm | MST | dpmm:mst | epsilon, delta (model_params) |
@@ -238,19 +237,16 @@ A small manifest file will be created in the output directory to record the conf
 
 ## Reproducibility
 
-Setting `settings.seed` gives every run a seed derived from the workflow seed, the repetition, the generator name, and the sample file, so two runs of the same workflow output the same synthetic files while repetitions stay independent.
+Setting `settings.seed` derives each run's seed from the workflow seed, repetition, generator name, and sample file so that two runs of the same workflow output the same synthetic files while repetitions stay independent.
 
 Some providers need more:
 
-- `numpy.random.seed` only seeds numpy's *legacy* global; a library calling
-  `numpy.random.default_rng()` (synthcity in
-  `plugins/core/distribution.py`, diffprivlib in several mechanisms).
-- synthcity's `Plugin.fit` re-seeds `random`, numpy and pytorch from the plugin's own `random_state`
-  (default `0`), so we also pass the run seed in as `random_state`.
-- diffprivlib, which is used by dpart's `dpsynthpop`, draws its DP noise from `secrets` (a better source of randomness for production use), which cannot be seeded. Because privacypark is a benchmark, our dpart actor replaces that noise with a PRNG derived from our seed.
-- SDV seeds its sampling from a hard-coded constant (`FIXED_RNG_SEED`) unless a random state is
-set. Every repetition would return the same rows and for GaussianCopula, whose fit is
-  deterministic, the entire run.
+- `numpy.random.seed` does not seed generators created by `numpy.random.default_rng()` without an explicit seed.
+  PrivacyPark makes these calls use the run seed during seeded fitting and generation.
+- SynthCity receives our seed as `random_state`, but some PyTorch plugins reset the seed to zero.
+- diffprivlib, used by dpart's `dpsynthpop`, draws DP noise from `secrets`, which uses operating-system randomness and
+  cannot be seeded.
+- SDV uses a fixed sampling seed (`FIXED_RNG_SEED`) by default. Our adapter replaces it with the run seed.
 
 The host machine is another source of nondeterminism, so a seeded run pins the worker's
 environment: `PYTHONHASHSEED` is set from the run seed (overriding CI runners that export
@@ -263,9 +259,9 @@ different order on every run. `settings.deterministic: true` selects determinist
 kernels and, for private-PGM, excludes nondeterministic XLA ops and disables XLA autotuning. This
 is slower, but two runs of the same workflow then produce the same synthetic files.
 
-`dpmm` draws DP noise samples through [opendp](https://github.com/opendp/opendp), which reads
-the operating system's entropy source. The model pipeline itself accepts ``random_state``, but
-the DP noise samples cannot be seeded, so two runs of dpmm will always differ.
+`dpmm` draws DP noise through [OpenDP](https://github.com/opendp/opendp), which uses operating-system randomness.
+The model pipeline accepts `random_state`, but its DP noise cannot be seeded. Setting the same seed does not guarantee
+identical outputs.
 
 
 ## Architecture

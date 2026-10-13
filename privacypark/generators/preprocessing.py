@@ -97,7 +97,7 @@ class _ReversibleKBinsDiscretizer(KBinsDiscretizer):
 
 
 class _BoundedPassthrough(FunctionTransformer):
-    """Pass continuous columns through unchanged and clamp decoded values to the fitted range."""
+    """Pass continuous columns through unchanged and clip decoded values to the fitted range."""
 
     def __init__(self) -> None:
         super().__init__(feature_names_out="one-to-one")
@@ -105,7 +105,7 @@ class _BoundedPassthrough(FunctionTransformer):
     def fit(self, X, y=None):
         super().fit(X, y)
         values = pd.DataFrame(np.asarray(X, dtype=float))
-        # A column with only missing values is not clamped
+        # A column with only missing values is not clipped
         self.lower_ = values.min().fillna(-np.inf).to_numpy()
         self.upper_ = values.max().fillna(np.inf).to_numpy()
         return self
@@ -332,7 +332,7 @@ def constant_columns(
 def inverse_transform_data(
     data: pd.DataFrame, processor: ColumnTransformer, *, metadata: dict[str, Any] | None = None
 ) -> pd.DataFrame:
-    """Restore the original columns and optionally record clamped values and unknown labels."""
+    """Restore the original columns and optionally record clipped values and unknown labels."""
     expected_columns = list(processor.get_feature_names_out())
     if list(data.columns) != expected_columns:
         msg = (
@@ -366,7 +366,7 @@ def inverse_transform_data(
         if isinstance(transformer, _BoundedPassthrough):
             clamped_shares.update(_clamped_shares(columns, encoded_values, transformer.lower_, transformer.upper_))
         elif isinstance(transformer, MinMaxScaler):
-            # Constant and nearly constant columns can also be clamped after inverse scaling.
+            # Constant and nearly constant columns can also be clipped after inverse scaling.
             scaled = np.clip(encoded_values, *transformer.feature_range)
             unbounded = transformer.inverse_transform(scaled)
             changed = (encoded_values != scaled) | (unbounded != decoded_parts[-1].to_numpy())
@@ -439,7 +439,7 @@ def _inverse_transform_columns(
         # Keep bin numbers as floats so missing values remain representable.
         values = transformer.inverse_transform(np.clip(np.round(encoded_values), 0, transformer.n_bins_ - 1))
     elif isinstance(transformer, MinMaxScaler):
-        # MinMaxScaler can decode a constant column to other values unless we clamp the result.
+        # MinMaxScaler can decode a constant column to other values unless we clip the result.
         values = np.clip(
             transformer.inverse_transform(np.clip(encoded_values, *transformer.feature_range)),
             transformer.data_min_,

@@ -55,11 +55,7 @@ class SynthCityActor(AbstractActor[SynthCityModelProtocol]):
         for section, params in (("fit_params", self._fit_params), ("gen_params", self._gen_params)):
             if misplaced := sorted(set(params) & set(PRIVACY_PARAMS)):
                 names = ", ".join(repr(name) for name in misplaced)
-                raise ValueError(
-                    f"SynthCity ignores {names} passed in {section}: its plugins take the privacy "
-                    "budget in the model constructor. Move it to model_params (other providers, "
-                    "such as rap and ctabgan, do take theirs in fit_params)."
-                )
+                raise ValueError(f"SynthCity privacy parameters {names} belong in model_params, not {section}.")
 
     def _get_model_cls(self, model_name: str) -> type[SynthCityModelProtocol]:
         from synthcity.plugins import Plugins
@@ -79,9 +75,8 @@ class SynthCityActor(AbstractActor[SynthCityModelProtocol]):
         if not accepted or set(plugin_params) & set(accepted):
             return
         self._log_warning(
-            "synthcity's %r plugin takes a privacy budget and none is configured, so it will use "
-            "its own default (%s). That budget is not recorded anywhere in the workflow: set it "
-            "in model_params so the run says what it spent.",
+            "SynthCity's %r plugin uses its default privacy budget (%s). "
+            "Set the budget in model_params to record it in the run configuration.",
             self._model_name,
             ", ".join(f"{name}={default!r}" for name, default in sorted(accepted.items())),
         )
