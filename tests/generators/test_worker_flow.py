@@ -478,6 +478,7 @@ async def test_reservation_records_pipeline_outcome(
 
     profile = json.loads(runner.profile_path.read_text())
     assert profile["status"] == ("failed" if fails else "succeeded")
+    assert profile["error"] == ("ValueError: preparation or decoding failed" if fails else None)
     assert profile["attempt"] == (attempts if starts_worker else 1)
     assert runner._held is None
     assert not runner.resource_pool.snapshot().assigned
@@ -494,6 +495,8 @@ async def test_a_successful_run_writes_its_timing_profile(tmp_path: Path) -> Non
     assert profile["outcome"] == "success"
     assert profile["return_code"] == 0
     assert profile["attempt"] == 1
+    assert profile["error"] is None
+    assert profile["worker_log"] == str(runner.worker_log_path)
     assert profile["generator"] == "head"
     assert profile["model"] == "builtin:head"
     assert profile["max_rss_mb"] > 0
@@ -504,7 +507,8 @@ async def test_a_successful_run_writes_its_timing_profile(tmp_path: Path) -> Non
 
 @pytest.mark.asyncio
 async def test_a_failed_run_still_writes_its_timing_profile(tmp_path: Path, mocker) -> None:
-    runner = _runner(tmp_path, generator=Generator(model="builtin:missing", name="missing"))
+    model_name = "missing_" + "x" * 600 + "\nsecond line with unicode café"
+    runner = _runner(tmp_path, generator=Generator(model=f"builtin:{model_name}", name="missing"))
     write_profile = mocker.spy(RunProfile, "write")
 
     with pytest.raises(GeneratorProcessError):
@@ -514,7 +518,11 @@ async def test_a_failed_run_still_writes_its_timing_profile(tmp_path: Path, mock
     assert profile["status"] == "failed"
     assert profile["outcome"] == "error"
     assert profile["return_code"] != 0
-    assert profile["error"]
+    assert profile["error"] == f"ModelNotFoundError: Model not found: {model_name}"
+    assert profile["worker_log"] == str(runner.worker_log_path)
+    worker_log = runner.worker_log_path.read_text()
+    assert "Traceback (most recent call last):" in worker_log
+    assert profile["error"] in worker_log
     assert profile["phases"]["process"] > 0
     assert profile["phases"]["fit"] >= 0  # the phase that raised still reports how long it ran
     assert write_profile.call_count == 1
@@ -641,7 +649,7 @@ async def test_killed_worker_is_reported_as_killed(tmp_path: Path) -> None:
 
     assert "SIGKILL" in str(exc_info.value)
     assert "out-of-memory" in str(exc_info.value)
-    assert "harmless import warning" in str(exc_info.value)
+    assert "harmless import warning" not in str(exc_info.value)
     assert exc_info.value.return_code == -signal.SIGKILL
 
 
@@ -916,6 +924,7 @@ class TestRetries:
         assert profile["attempt"] == 2
         assert profile["max_rss_mb"] is None
         assert profile["metadata"] == {}
+        assert profile["error"] is None
 
     @pytest.mark.asyncio
     async def test_restart_visible_in_monitor(self, tmp_path: Path, mocker) -> None:

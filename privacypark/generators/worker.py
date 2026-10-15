@@ -111,6 +111,9 @@ def main(params_path: Path) -> None:
     timings.write(timings_path)  # the start time must survive a later SIGKILL (timeout, OOM)
     try:
         _generate(params, timings, timings_path)
+    except BaseException as exc:
+        timings.error = f"{type(exc).__name__}: {exc}"
+        raise
     finally:
         timings.max_rss_mb = max_rss_mb()
         timings.write(timings_path)

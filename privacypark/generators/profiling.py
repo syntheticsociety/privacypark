@@ -55,6 +55,7 @@ class WorkerTimings:
     phases: dict[str, float] = field(default_factory=dict)
     max_rss_mb: float | None = None
     metadata: dict[str, object] = field(default_factory=dict)  # actor-reported values, e.g. an effective delta
+    error: str | None = None
 
     def write(self, path: Path) -> None:
         path.write_text(json.dumps(asdict(self)), encoding="utf-8")
@@ -99,6 +100,7 @@ class RunProfile:
     process_id: int | None = None
     return_code: int | None = None
     error: str | None = None
+    worker_log: str | None = None
     max_rss_mb: float | None = None
     phases: dict[str, float] = field(default_factory=dict)
     metadata: dict[str, object] = field(default_factory=dict)

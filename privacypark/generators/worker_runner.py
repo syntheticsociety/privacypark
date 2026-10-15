@@ -24,7 +24,7 @@ from privacypark import utils
 from privacypark.core.exceptions import PrivacyParkError
 from privacypark.datatypes import Generator
 from privacypark.generators.columns import ensure_parquet_dtypes
-from privacypark.generators.profiling import WORKER_TIMINGS_NAME, RunOutcome, RunProfile
+from privacypark.generators.profiling import WORKER_TIMINGS_NAME, RunOutcome, RunProfile, WorkerTimings
 from privacypark.generators.registry import ProviderConfig
 from privacypark.generators.worker import PARENT_PID_ENV, WORKER_LOG_PREFIX, WorkerParams
 from privacypark.ui.runtime import INACTIVE_MONITOR, InactiveMonitor, RuntimeMonitor
@@ -125,7 +125,12 @@ async def terminate_process(process: asyncio.subprocess.Process) -> None:
 def _classify_failure(exc: BaseException) -> RunOutcome:
     if isinstance(exc, asyncio.CancelledError):
         return RunOutcome("cancelled", "cancelled", error="cancelled")
-    return RunOutcome("failed", getattr(exc, "outcome", "error"), getattr(exc, "return_code", None), str(exc)[:500])
+    return RunOutcome(
+        "failed",
+        getattr(exc, "outcome", "error"),
+        getattr(exc, "return_code", None),
+        str(exc) if isinstance(exc, GeneratorProcessError) else f"{type(exc).__name__}: {exc}",
+    )
 
 
 @dataclass(kw_only=True)
@@ -315,7 +320,16 @@ class WorkerRunner:
             if return_code < 0:
                 error_output = f"{_signal_reason(-return_code)}\nLast output from the worker:\n{error_output}"
             log.error("Generator process failed for %s: %s", self.generator_config.name, error_output)
-            raise GeneratorProcessError(error_output, return_code)
+            if return_code < 0:
+                raise GeneratorProcessError(_signal_reason(-return_code), return_code)
+            timings = WorkerTimings.read(output_path.with_name(WORKER_TIMINGS_NAME))
+            if timings is not None and timings.error is not None:
+                raise GeneratorProcessError(timings.error, return_code)
+            raise GeneratorProcessError(
+                f"The generator process exited with code {return_code} without any Python exception. "
+                f"See the worker log: {self.worker_log_path}",
+                return_code,
+            )
 
         self._reemit_worker_logs(stderr.marked)
         return await asyncio.to_thread(pd.read_parquet, output_path)
@@ -355,6 +369,7 @@ class WorkerRunner:
             pixi_env=self.provider_config.env_for(has_gpus=self.resource_pool.has_gpus),
             num_gpus=float(self.provider_config.num_gpus),
             num_cpus=float(self.provider_config.num_cpus),
+            worker_log=str(self.worker_log_path),
         )
         self.monitor.register_process(
             run_id=self.run_id, generator_name=profile.generator, repetition=self.rep, sample_name=self.sample_name
