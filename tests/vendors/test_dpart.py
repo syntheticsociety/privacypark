@@ -172,6 +172,24 @@ def test_dpsynthpop_keeps_constant_columns(columns: list[str]) -> None:
     assert {method.epsilon for method in model.methods.values()} == {0.5}
 
 
+@pytest.mark.parametrize("constant", [0, 2])
+def test_dpsynthpop_public_parent(constant) -> None:
+    data = pd.DataFrame({"a": [constant] * 64, "b": [0, 1] * 32})
+    actor = make_actor("dpart", "dpsynthpop", {"epsilon": 1.0, "visit_order": ["a", "b"]})
+    actor.set_bounds({"a": {"categories": list(range(4))}, "b": {"categories": [0, 1]}})
+    model = actor.fit_model(data)
+    # Force a valid parent code absent from training, without relying on random noise.
+    model.methods["a"].conditional_dist = np.array([0.0, 0.0, 0.0, 1.0])
+
+    generated = actor.generate(model, 8)
+
+    assert generated.shape == (8, 2)
+    assert generated["a"].eq(3).all()
+    assert generated["b"].isin([0, 1]).all()
+    encoder = model.methods["b"].X_encoder.encoders["a"]
+    np.testing.assert_array_equal(encoder.transform(data[["a"]]).ravel(), data["a"])
+
+
 def test_dpsynthpop_fits_a_categorical_first_column(caplog) -> None:
     # dpart's constant __ROOT__ feature gives the first fitted column an all-zero feature
     # matrix; diffprivlib used to derive data_norm = 0 from it and refuse to clip

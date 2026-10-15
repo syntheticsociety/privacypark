@@ -66,7 +66,15 @@ We use AIM and MST reference implementations but using mbi 2.0.0 (the library th
 
 ## dpart
 
-We use dpart 0.1.2, which provides implementations of PrivBayes, DPsynthpop, and an independent baseline. We patched PrivBayes since it used incorrect units to measure multual information between columns (nats, not bits) and calculate the noise needed to protect them, resulting in too little noise during dependency selection. We also patched its histograms to include every combination of publicly allowed categories, including those absent from a training sample. For DPsynthpop, we set the regression clipping limit from public category bounds instead of private data, and use histograms for constant columns that logistic regression cannot handle. For DPsynthpop, we have not patched its code yet, and it makes some choices based on private data.
+We use dpart 0.1.2 for PrivBayes, DPsynthpop, and its independent baseline. We made the following changes:
+
+- We corrected a units error that made PrivBayes add too little privacy noise.
+- We made dpart's histograms cover all categories listed in the public domain configuration.
+- DPsynthpop's logistic regression limits the size of each row's numeric inputs. We calculate that limit from the public domain categories instead of from private data.
+- Logistic regression needs at least two categories to train. For columns containing only one value, we instead generate values by sampling from category counts with privacy noise added (a noisy histogram).
+- DPsynthpop generates one column at a time and can use values it has already generated to fill in another column. For example, the public domain may list both ‘dogs’ and ‘cats’, while the training sample contains only ‘cats’. The DP mechanism can still cause it to generate ‘dogs’. Previously, a model using animal type to generate, say, age would fail when given ‘dogs’. We fixed this by giving its input encoder the full public list of categories.
+  
+We identified two potentialy privacy issues that remain: DPsynthpop checks the private sample to choose which columns get histograms, and its classifiers learn output categories from that sample. This is not beeing accounted for in the privacy budget.
 
 ## dpmm
 

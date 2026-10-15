@@ -75,13 +75,22 @@ def _mi_sensitivity_in_bits() -> Iterator[None]:
 
 @contextlib.contextmanager
 def _public_categories(sizes: Mapping[str, int]) -> Iterator[None]:
-    """PATCH: Include every public category in noisy histograms.
+    """PATCH: Include every public category in histograms and classifier inputs.
 
     Upstream encodes and counts only observed categories, revealing which categories occur in training.
     ``sizes`` gives each column's public category count (dpart has already encoded its categories as 0..k-1).
     """
     from dpart.methods import probability_tensor
+    from dpart.methods.utils.sklearn_encoder import SklearnEncoder
     from sklearn.preprocessing import OrdinalEncoder
+
+    upstream_inputs = SklearnEncoder.fit
+
+    def fit_inputs(self: Any, X: pd.DataFrame) -> None:
+        upstream_inputs(self, X)
+        for column in X:
+            if column in sizes:
+                self.encoders[column].set_params(categories=[np.arange(sizes[column], dtype=float)]).fit(X[[column]])
 
     class PublicBinEncoder(probability_tensor.BinEncoder):
         def fit(self, data: pd.Series) -> None:
@@ -104,10 +113,12 @@ def _public_categories(sizes: Mapping[str, int]) -> Iterator[None]:
     tensor = probability_tensor.ProbabilityTensor
     upstream = probability_tensor.BinEncoder, tensor.fit
     probability_tensor.BinEncoder, tensor.fit = PublicBinEncoder, fit
+    SklearnEncoder.fit = fit_inputs
     try:
         yield
     finally:
         probability_tensor.BinEncoder, tensor.fit = upstream
+        SklearnEncoder.fit = upstream_inputs
 
 
 class DPartModelProtocol(Protocol):
