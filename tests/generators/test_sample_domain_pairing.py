@@ -88,7 +88,9 @@ async def test_csv_preserves_labels(
 ) -> None:
     data_dir = tmp_path / "data"
     data_dir.mkdir()
-    (data_dir / "alpha.csv").write_text("x,state,code\n1,01,1\n2,02,\n3,01,2\n4,03,3\n5,02,1\n")
+    (data_dir / "alpha.csv").write_text(
+        "x,state,code\n1,01,1\n2,02,\n3,01,2\n4,03,3\n5,02,1\n6,None,1\n7,NaN,2\n8,N/A,3\n9,null,1\n10,n/a,2\n"
+    )
     (data_dir / "alpha.json").write_text('{"features": {"x": "continuous", "state": "nominal", "code": "nominal"}}')
     out = tmp_path / "out"
     cfg = WorkflowConfig(
@@ -112,11 +114,14 @@ async def test_csv_preserves_labels(
     await runner.run()
 
     summary = json.loads(runner.summary_path.read_text())
-    assert summary["state"] == {"categories": ["01", "02", "03"]}
+    labels = ["01", "02", "03", "None", "NaN", "N/A", "null", "n/a"]
+    assert summary["state"] == {"categories": labels}
     assert summary["code"] == {"categories": ["1", "2", "3"]}
-    sample = pd.read_csv(runner.sample_df_path, dtype=str)
-    assert set(sample["state"]) <= {"01", "02", "03"}
-    output = pd.read_csv(runner.output_path / "alpha.sample.synthetic.csv", dtype=str)
+    sample = pd.read_csv(runner.sample_df_path, dtype=str, keep_default_na=False, na_values=[""])
+    assert set(sample["state"]) <= set(labels)
+    output = pd.read_csv(
+        runner.output_path / "alpha.sample.synthetic.csv", dtype=str, keep_default_na=False, na_values=[""]
+    )
     pd.testing.assert_frame_equal(output[["state", "code"]], sample[["state", "code"]])
 
 

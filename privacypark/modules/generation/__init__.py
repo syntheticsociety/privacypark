@@ -65,7 +65,13 @@ class GenerationModule(AbstractModule):
             # round_trip preserves numeric precision when reading CSV files.
             # Read labels as text so "01" keeps its leading zero and "1" stays "1" even with missing values.
             labels = [column for column, feature in domain.features.items() if feature != FeatureType.continuous]
-            dataset = pd.read_csv(dataset_path, float_precision="round_trip", dtype=dict.fromkeys(labels, str))
+            dataset = pd.read_csv(
+                dataset_path,
+                float_precision="round_trip",
+                dtype=dict.fromkeys(labels, str),
+                keep_default_na=False,
+                na_values=[""],
+            )
             validate_sample(dataset, dataset_path, domain)
             domain.validate_bounds(dataset)
 

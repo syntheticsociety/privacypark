@@ -202,7 +202,7 @@ class SingleRunGenerator:
     async def _run(self) -> pd.DataFrame:
         domain = DomainConfig.from_json_string(self.domain_path.read_text())
         # Read and prepare input in worker threads so startup remains responsive to cancellation.
-        read_csv = functools.partial(pd.read_csv, float_precision="round_trip")
+        read_csv = functools.partial(pd.read_csv, float_precision="round_trip", keep_default_na=False, na_values=[""])
         summary = json.loads(await asyncio.to_thread(self.summary_path.read_text, encoding="utf-8"))
         fit_rows = await asyncio.to_thread(domain_rows, summary)
         # Keep text labels such as "01" unchanged when reading the sample.
