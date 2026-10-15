@@ -11,12 +11,12 @@ from hypothesis import strategies as st
 
 from privacypark.datatypes import DomainConfig
 from privacypark.generators.flow import domain_summary_path
-from privacypark.generators.preprocessing import domain_rows, domain_summary, transform_data
+from privacypark.generators.preprocessing import domain_summary, transform_data
 
 
 def encode(df: pd.DataFrame, domain_conf: DomainConfig, *args, **kwargs):
     """Fit on the dataset's domain rows and encode the dataset."""
-    return transform_data(df, domain_conf, *args, fit_on=domain_rows(domain_summary(df, domain_conf)), **kwargs)
+    return transform_data(df, domain_conf, *args, summary=domain_summary(df, domain_conf), **kwargs)
 
 
 def write_domain_summary(sample_path: Path, domain_path: Path) -> Path:

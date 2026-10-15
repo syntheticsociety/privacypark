@@ -12,6 +12,7 @@ from sklearn.exceptions import NotFittedError
 from privacypark.datatypes import DomainConfig
 from privacypark.generators.columns import ensure_numpy_dtypes, ensure_parquet_dtypes
 from privacypark.generators.preprocessing import (
+    domain_summary,
     inverse_transform_data,
     make_preprocessor_from_domain_config,
 )
@@ -21,22 +22,29 @@ from tests.generators.preprocessing.factories import DomainConfigFactory, encode
 
 class TestEdgeCases:
     @pytest.mark.parametrize(
-        ("values", "feature"),
-        [([], "continuous"), ([1, "two", 3.0, None, True], "nominal"), ([np.inf, -np.inf, 1e308], "continuous")],
-        ids=["empty", "mixed_labels", "infinite"],
+        ("values", "feature", "encoder", "message"),
+        [
+            ([], "continuous", "minmax", None),
+            ([1, "two", 3.0, None, True], "nominal", "minmax", None),
+            ([np.inf, -np.inf, 1e308], "continuous", "minmax", None),
+            ([2**52, 2**52 + 4], "continuous", "kbin", r"half-integer bin edges\. Configure features_bin_edges"),
+            ([-(2**52) - 4, -(2**52)], "continuous", "kbin", r"half-integer bin edges\. Configure features_bin_edges"),
+        ],
+        ids=["empty", "mixed_labels", "infinite", "large_positive_integers", "large_negative_integers"],
     )
-    def test_unusable_data_is_rejected(self, values: list, feature: str) -> None:
+    def test_unusable_data_is_rejected(self, values: list, feature: str, encoder: str, message: str | None) -> None:
         data = pd.DataFrame({"value": values})
         config = DomainConfigFactory.create({"value": feature})
 
-        with pytest.raises((ValueError, TypeError)):
-            encode(data, config, "OrdinalEncoder", "minmax")
+        with pytest.raises((ValueError, TypeError), match=message):
+            encode(data, config, "OrdinalEncoder", encoder)
 
     def test_transform_requires_fitting(self) -> None:
         config = DomainConfigFactory.create({"column": "nominal"})
-        processor = make_preprocessor_from_domain_config(config, "OrdinalEncoder", "minmax")
-
         test_data = pd.DataFrame({"column": ["a", "b", "c"]})
+        processor = make_preprocessor_from_domain_config(
+            config, "OrdinalEncoder", "minmax", summary=domain_summary(test_data, config)
+        )
 
         with pytest.raises((ValueError, NotFittedError)):
             processor.transform(test_data)
@@ -89,7 +97,8 @@ class TestPreprocessorCalls:
         mock_ordinal = mocker.patch("privacypark.generators.preprocessing.OrdinalEncoder")
 
         config = DomainConfigFactory.create({"cont": "continuous", "cat": "nominal"})
-        make_preprocessor_from_domain_config(config, "OrdinalEncoder", "minmax")
+        data = pd.DataFrame({"cont": [0], "cat": ["a"]})
+        make_preprocessor_from_domain_config(config, "OrdinalEncoder", "minmax", summary=domain_summary(data, config))
 
         mock_minmax.assert_called()
         mock_ordinal.assert_called()

@@ -110,8 +110,9 @@ def test_numeric_text_bounds_preserve_labels() -> None:
     full = pd.DataFrame({"x": ["2", "10", "3", None], "label": ["002", "010", "003", "002"]})
     config = DomainConfigFactory.create({"x": "continuous", "label": "nominal"})
 
-    rows = domain_rows(json.loads(json.dumps(domain_summary(full, config))))
-    encoded, processor = transform_data(full, config, "passthrough", "minmax", fit_on=rows)
+    summary = json.loads(json.dumps(domain_summary(full, config)))
+    rows = domain_rows(summary)
+    encoded, processor = transform_data(full, config, "passthrough", "minmax", summary=summary)
     decoded = inverse_transform_data(encoded, processor)
 
     assert rows["x"].tolist() == [2, 10, 2]
@@ -126,8 +127,9 @@ def test_json_preserves_numeric_text_bounds() -> None:
     config = DomainConfigFactory.create({"x": "continuous", "label": "nominal"})
     validate_sample(full, Path("numeric.csv"), config)
 
-    rows = domain_rows(json.loads(json.dumps(domain_summary(full, config))))
-    encoded, processor = transform_data(full, config, "passthrough", "minmax", fit_on=rows)
+    summary = json.loads(json.dumps(domain_summary(full, config)))
+    rows = domain_rows(summary)
+    encoded, processor = transform_data(full, config, "passthrough", "minmax", summary=summary)
 
     assert (rows["x"].min(), rows["x"].max()) == (9e19, 2e20)
     np.testing.assert_allclose(inverse_transform_data(encoded, processor)["x"], [1e20, 9e19, 2e20])
@@ -151,11 +153,13 @@ def test_encoding_does_not_depend_on_sample_size(
     continuous_encoder: ContinuousEncoderType,
 ) -> None:
     full, config = case
-    rows = domain_rows(json.loads(json.dumps(domain_summary(full, config), allow_nan=False)))
+    summary = json.loads(json.dumps(domain_summary(full, config), allow_nan=False))
     sample = full.iloc[:sample_rows, :]
 
-    full_encoded, full_encoder = transform_data(full, config, nominal_encoder, continuous_encoder, fit_on=rows)
-    sample_encoded, sample_encoder = transform_data(sample, config, nominal_encoder, continuous_encoder, fit_on=rows)
+    full_encoded, full_encoder = transform_data(full, config, nominal_encoder, continuous_encoder, summary=summary)
+    sample_encoded, sample_encoder = transform_data(
+        sample, config, nominal_encoder, continuous_encoder, summary=summary
+    )
 
     pd.testing.assert_frame_equal(sample_encoded, full_encoded.iloc[:sample_rows, :], check_dtype=False)
     pd.testing.assert_frame_equal(sample_encoder.transform(full), full_encoder.transform(full))

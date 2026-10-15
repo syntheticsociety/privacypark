@@ -239,7 +239,7 @@ async def test_constants_are_restored_after_generation(tmp_path: Path, mocker, m
 
     assert list(worker.call_args.args[0].columns) == [f"{continuous}__x", "nominal_as_ordinal_auto__label"]
     if continuous == "kbin":
-        assert worker.call_args.kwargs["domain"] == {"kbin__x": 32, "nominal_as_ordinal_auto__label": 2}
+        assert worker.call_args.kwargs["domain"] == {"kbin__x": 3, "nominal_as_ordinal_auto__label": 2}
     else:
         assert worker.call_args.kwargs["bounds"] == {
             "minmax__x": {"min": 0.0, "max": 1.0},
@@ -274,7 +274,7 @@ async def test_restore_empty_columns(tmp_path: Path, mocker, model: str) -> None
     assert [column.split("__")[1] for column in worker.call_args.args[0].columns] == ["x", "label"]
     if model.startswith("dpart:"):
         assert worker.call_args.kwargs["bounds"] == {
-            "kbin__x": {"categories": list(range(32))},
+            "kbin__x": {"categories": list(range(4))},
             "nominal_as_ordinal_auto__label": {"categories": [0, 1]},
         }
     output = pd.read_csv(runner.output_path / "sample.synthetic.csv")
@@ -315,7 +315,7 @@ async def test_single_column_input(tmp_path: Path, mocker, labels: list[str | No
     await runner.run()
 
     assert list(worker.call_args.args[0].columns) == ["kbin__x"]
-    assert worker.call_args.kwargs["bounds"] == {"kbin__x": {"categories": list(range(32))}}
+    assert worker.call_args.kwargs["bounds"] == {"kbin__x": {"categories": list(range(3))}}
     output = pd.read_csv(runner.output_path / "sample.synthetic.csv")
     assert output.columns.tolist() == ["label", "x"]
     assert output["label"].fillna("missing").tolist() == sample["label"].fillna("missing").tolist()
@@ -382,7 +382,7 @@ async def test_cached_encoded_result_retains_profile_metadata(tmp_path: Path, mo
         runner.provider_config.nominal_encoder,
         runner.provider_config.continuous_encoder,
         runner.effective_seed,
-        fit_on=full,
+        summary=json.loads(runner.summary_path.read_text()),
     )
     runner.output_path.mkdir(parents=True, exist_ok=True)
     encoded.to_parquet(runner.output_path / "sample.encoded.parquet")

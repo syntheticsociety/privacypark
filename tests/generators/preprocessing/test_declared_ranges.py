@@ -11,11 +11,11 @@ import pytest
 
 from privacypark.datatypes import DomainConfig
 from privacypark.generators.preprocessing import (
-    domain_rows,
     domain_summary,
     get_bounds_from_preprocessor,
     get_domain_from_preprocessor,
     inverse_transform_data,
+    population_types,
     transform_data,
 )
 
@@ -29,8 +29,7 @@ def _domain(**declared: Any) -> DomainConfig:
 
 
 def _encode(df: pd.DataFrame, domain: DomainConfig, continuous_encoder: str) -> tuple[pd.DataFrame, ColumnTransformer]:
-    rows = domain_rows(domain_summary(df, domain))
-    return transform_data(df, domain, "OrdinalEncoder", continuous_encoder, 7, fit_on=rows)
+    return transform_data(df, domain, "OrdinalEncoder", continuous_encoder, 7, summary=domain_summary(df, domain))
 
 
 DATA = pd.DataFrame({"x": [10.0, 20.0, 50.0], "label": ["a", "b", "a"]})
@@ -55,17 +54,41 @@ def test_minmax_uses_bounds() -> None:
     assert inverse_transform_data(encoded.assign(minmax__x=[0.0, 0.5, 1.0]), processor)["x"].tolist() == [0, 100, 200]
 
 
-def test_kbin_uses_edges() -> None:
-    domain = _domain(features_bin_edges={"x": [0, 15, 40, 100]})
-    encoded, processor = _encode(DATA, domain, "kbin")
+@pytest.mark.parametrize(
+    ("values", "declared", "bins", "edges"),
+    [
+        ([10, 20, 50], {"features_bin_edges": {"x": [0, 15, 40, 100]}}, 32, [0, 15, 40, 100]),
+        (list(range(10)), {}, 10, np.arange(-0.5, 10)),
+        (list(range(10)), {}, 32, np.arange(-0.5, 10)),
+        (list(range(-5, 5)), {}, 3, [-5.5, -2.5, 0.5, 4.5]),
+        ([1, 9], {"features_bounds": {"x": [0.2, 9.8]}}, 32, np.arange(0.5, 10)),
+        ([1, 1], {"features_bounds": {"x": [0.2, 1.8]}}, 32, [0.5, 1.5]),
+        ([0.0, 0.5, 1.0], {}, 2, [0, 0.5, 1]),
+        *[
+            (edges, {"features_bin_edges": {"x": edges}}, 32, edges)
+            for edges in ([2**52, 2**52 + 4], [-(2**52) - 4, -(2**52)])
+        ],
+    ],
+)
+def test_kbin_uses_edges(values, declared, bins, edges) -> None:
+    data = pd.DataFrame({"x": values, "label": "a"})
+    domain = _domain(preprocessing={"continuous_binning": bins}, **declared)
+    encoded, processor = _encode(data, domain, "kbin")
+    transformer = processor.named_transformers_["kbin"]
+    np.testing.assert_array_equal(transformer.bin_edges_[0], edges)
+    count = len(edges) - 1
+    assert get_domain_from_preprocessor(processor)["kbin__x"] == count
+    assert get_bounds_from_preprocessor(encoded, processor)["kbin__x"] == {"categories": list(range(count))}
 
-    decoded = inverse_transform_data(encoded, processor)
-
-    assert encoded["kbin__x"].tolist() == [0, 1, 2]
-    assert get_domain_from_preprocessor(processor)["kbin__x"] == 3
-    assert get_bounds_from_preprocessor(encoded, processor)["kbin__x"] == {"categories": [0, 1, 2]}
-    assert (decoded["x"].to_numpy() >= [0, 15, 40]).all()
-    assert (decoded["x"].to_numpy() <= [15, 40, 100]).all()
+    repeated = pd.concat([encoded] * 100, ignore_index=True)
+    decoded = inverse_transform_data(repeated, processor)
+    pd.testing.assert_frame_equal(processor.transform(decoded), repeated)
+    if not domain.features_bin_edges and domain_summary(data, domain)["x"]["integer"]:
+        rounded, _ = population_types(decoded, data.dtypes, domain_summary(data, domain))
+        pd.testing.assert_frame_equal(processor.transform(rounded), repeated)
+        assert rounded["x"].between(*domain.declared_bounds().get("x", (min(values), max(values)))).all()
+        if np.all(np.diff(edges) == 1):
+            np.testing.assert_array_equal(rounded["x"], np.tile(values, 100))
 
 
 def test_single_bin_preserves_variation() -> None:

@@ -153,15 +153,32 @@ class _TextPassthrough(FunctionTransformer):
         )
 
 
+def _integer_bin_edges(column: str, values: dict[str, Any], n_bins: int) -> list[float] | None:
+    """Partition an integer domain into at most n_bins nonempty, nearly equal groups."""
+    if not values["integer"] or values["min"] == values["max"]:
+        return None
+    lower, upper = int(np.ceil(values["min"])), int(np.floor(values["max"]))
+    if max(abs(lower), abs(upper)) >= 2**52:
+        raise ValueError(
+            f"Integer column {column!r} is too large for exact half-integer bin edges. Configure features_bin_edges."
+        )
+    size = upper - lower + 1
+    bins = min(n_bins, size)
+    return [lower + i * size // bins - 0.5 for i in range(bins + 1)]
+
+
 def make_preprocessor_from_domain_config(
     domain_conf: DomainConfig,
     nominal_encoder: NominalEncoderType,
     continuous_encoder: ContinuousEncoderType,
     seed: int | None = None,
+    *,
+    summary: dict[str, dict[str, Any]],
 ) -> ColumnTransformer:
     """Build the ColumnTransformer that prepares a dataset using a given domain configuration.
 
     ``seed`` makes the decoding of binned columns reproducible.
+    Integer columns in ``summary`` use half-integer bin edges unless explicit edges are configured.
     """
     transformers = []
 
@@ -192,10 +209,12 @@ def make_preprocessor_from_domain_config(
         if continuous_encoder == "minmax":
             transformers.append((Prefixes.MINMAX.value, MinMaxScaler(), continuous_cols))
         elif continuous_encoder == "kbin":
-            edges = [domain_conf.features_bin_edges.get(col) for col in continuous_cols]
-            encoder = _ReversibleKBinsDiscretizer(
-                domain_conf.preprocessing.continuous_binning, edges=edges, random_state=seed
-            )
+            bins = domain_conf.preprocessing.continuous_binning
+            edges = [
+                domain_conf.features_bin_edges.get(col) or _integer_bin_edges(col, summary[col], bins)
+                for col in continuous_cols
+            ]
+            encoder = _ReversibleKBinsDiscretizer(bins, edges=edges, random_state=seed)
             transformers.append((Prefixes.KBIN.value, encoder, continuous_cols))
         elif continuous_encoder == "passthrough":
             transformers.append((Prefixes.PASSTHROUGH_EXTRA.value, _BoundedPassthrough(), continuous_cols))
@@ -234,7 +253,7 @@ def domain_summary(dataset: pd.DataFrame, domain_conf: DomainConfig) -> dict[str
         if domain_conf.features.get(column) == FeatureType.continuous:
             observed = observed.astype(float)
             lower, upper = declared.get(column, (observed.min(), observed.max()))
-            decimals = _decimals(observed.to_numpy())
+            decimals = _decimals(observed.to_numpy()) if not observed.empty else None
             summary[column] = {"min": float(lower), "max": float(upper), "integer": decimals == 0, "decimals": decimals}
         else:
             summary[column] = {
@@ -289,17 +308,18 @@ def transform_data(
     continuous_encoder: ContinuousEncoderType,
     seed: int | None = None,
     *,
-    fit_on: pd.DataFrame,
+    summary: dict[str, dict[str, Any]],
 ) -> tuple[pd.DataFrame, ColumnTransformer]:
-    """Encode data and return it with the preprocessor fitted on ``fit_on``.
+    """Encode data and return it with the preprocessor fitted on the full domain.
 
-    Fit on the full dataset's ``domain_rows`` so encoding stays consistent across samples.
-    Data must already pass ``privacypark.modules.generation.validation``.
+    Fit using column bounds and categories from the population dataset.
     """
     domain_conf.validate_dataset(df)
 
-    preprocessor = make_preprocessor_from_domain_config(domain_conf, nominal_encoder, continuous_encoder, seed)
-    preprocessor.fit(fit_on)
+    preprocessor = make_preprocessor_from_domain_config(
+        domain_conf, nominal_encoder, continuous_encoder, seed, summary=summary
+    )
+    preprocessor.fit(domain_rows(summary))
     encoded: pd.DataFrame = preprocessor.transform(df)  # type: ignore[assignment]
 
     return encoded, preprocessor

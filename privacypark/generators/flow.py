@@ -216,7 +216,7 @@ class SingleRunGenerator:
             self.provider_config.nominal_encoder,
             self.provider_config.continuous_encoder,
             self.effective_seed,
-            fit_on=fit_rows,
+            summary=summary,
         )
         constant_values = await asyncio.to_thread(constant_columns, encoded_data, preprocessor, fit_rows, sample_df)
         encoded_columns = list(preprocessor.get_feature_names_out())

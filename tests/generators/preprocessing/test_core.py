@@ -19,7 +19,6 @@ from privacypark.datatypes import DomainConfig, NominalEncoderType
 from privacypark.datatypes.encoders import ContinuousEncoderType
 from privacypark.generators.columns import PREFIX_KINDS, Prefixes, identify_column_types
 from privacypark.generators.preprocessing import (
-    domain_rows,
     domain_summary,
     get_bounds_from_preprocessor,
     get_domain_from_preprocessor,
@@ -45,7 +44,9 @@ class TestPreprocessorCreation:
         self, feature: str, nominal_encoder: NominalEncoderType, expected_type: type
     ) -> None:
         config = DomainConfigFactory.create({"value": feature})
-        preprocessor = make_preprocessor_from_domain_config(config, nominal_encoder, "minmax")
+        preprocessor = make_preprocessor_from_domain_config(
+            config, nominal_encoder, "minmax", summary=domain_summary(pd.DataFrame({"value": [0, 1]}), config)
+        )
 
         assert len(preprocessor.transformers) == 1
         assert isinstance(preprocessor.transformers[0][1], expected_type)
@@ -336,7 +337,7 @@ class TestDataTransformation:
         ("feature_type", "continuous_encoder", "expected"),
         [
             ("nominal", "minmax", {"categories": [0, 1, 2]}),
-            ("continuous", "kbin", {"categories": list(range(32))}),
+            ("continuous", "kbin", {"categories": list(range(9))}),
             ("continuous", "minmax", {"min": 0.0, "max": 1.0}),
         ],
     )
@@ -348,7 +349,7 @@ class TestDataTransformation:
         sample = pd.DataFrame({"value": [5.0, 5.0]})
 
         transformed, processor = transform_data(
-            sample, config, "OrdinalEncoder", continuous_encoder, fit_on=domain_rows(domain_summary(full, config))
+            sample, config, "OrdinalEncoder", continuous_encoder, summary=domain_summary(full, config)
         )
 
         assert list(get_bounds_from_preprocessor(transformed, processor).values()) == [expected]
@@ -508,6 +509,8 @@ class TestPropertyBased:
             else:
                 observed = test_data[feature_column].dropna()
                 decoded = recovered[feature_column].dropna()
+                if domain_summary(test_data, config)[feature_column]["integer"]:
+                    decoded = decoded.round()
                 assert decoded.between(observed.min(), observed.max()).all()
 
     @pytest.mark.parametrize("nominal_encoder", ["OrdinalEncoder", "passthrough"])
