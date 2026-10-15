@@ -9,6 +9,7 @@ Note that we assume in this file that the data has been appropriately preprocess
 
 import itertools
 
+import jax
 from tqdm import tqdm
 
 from mbi import (
@@ -153,6 +154,8 @@ class AIM(Mechanism):
         model = estimation.MirrorDescent().estimate(
             data.domain, measurements, iters=self.max_iters, callback_fn=lambda *_: None
         )
+        # Release memory used by earlier estimates so it does not build up as AIM runs
+        jax.clear_caches()
 
         # Precompute domain sizes for all candidates
         domain_sizes = {cl: data.domain.size(cl) for cl in candidates}
@@ -209,12 +212,15 @@ class AIM(Mechanism):
             model = estimation.MirrorDescent().estimate(
                 data.domain, measurements, iters=self.max_iters, warm_start=potentials, callback_fn=lambda *_: None
             )
+            jax.clear_caches()
             w = model.project(cl).datavector()
             if np.linalg.norm(w - z, 1) <= sigma * np.sqrt(2 / np.pi) * n:
                 sigma /= 2
                 epsilon *= 2
 
-        return estimation.MirrorDescent().estimate(data.domain, measurements, iters=self.max_iters, warm_start=potentials)
+        model = estimation.MirrorDescent().estimate(data.domain, measurements, iters=self.max_iters, warm_start=potentials)
+        jax.clear_caches()
+        return model
 
 
 
