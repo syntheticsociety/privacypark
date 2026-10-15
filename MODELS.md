@@ -80,6 +80,8 @@ We used implementations of RAP and RAPSoftmax from [terranceliu/dp-query-release
 
 We use the RAP++ implementation from amazon-science/relaxed-adaptive-projection. We adapted it to use public categories and bounds and to generate the correct number of requested rows. We patched two calculations of DP noise: the noise used to select queries now accounts for how much their error scores can change when one record is replaced, and the noise added to their answers accounts for every query measured in that round. For the latter, we changed this after noticing that the implementation measures all previously selected queries again each round, whereas the paper reuses their earlier noisy answers.
 
+The original implementation could run out of memory while calculating too many random projections at once. We patched the code to batch random projections in groups of at most 256, and split the input into groups at at most 2,000 rows. Users can adjust the row and projection batch sizes through `max_number_rows` and `max_number_queries`.
+
 ## ctabgan
 
 `ctabgan:ctabganplus` uses [CTAB-GAN+](https://github.com/Team-TUD/CTAB-GAN-Plus) without DP. The original implementation splits training and prediction, but we instead train on the whole sample. We fixed small issues including compatibility with newer NumPy versions, increased the supported input width, and ensured that samples smaller than a batch are trained on. We stop attempting to generate data after 100100 unsuccessful attempts instead of retrying indefinitely.

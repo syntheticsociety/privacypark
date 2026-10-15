@@ -35,6 +35,7 @@ def test_defaults_follow_the_authors() -> None:
     model = RAPppModel()
 
     assert (model.num_generated_points, model.oversample, model.max_number_rows) == (1000, 40, 2000)
+    assert (model.num_random_projections, model.max_number_queries) == (200_000, 256)
     assert model.algorithm == "RAP++"
 
 
@@ -61,6 +62,19 @@ def test_algorithm_is_explicit(mocker, options, algorithm, phases) -> None:
     assert mechanism.call_args.kwargs["name"] == algorithm
     configurations, statistics = mechanism.call_args.args
     assert len(configurations) == len(statistics) == phases
+
+
+def test_batch_limits_reach_both_query_classes(mocker) -> None:
+    mechanism = mocker.patch("privacypark.vendors.rappp.RAPpp")
+    data = pd.DataFrame({"ordinal_auto__a": [0, 1], "minmax__x": [0.2, 0.8]})
+    bounds = {"ordinal_auto__a": {"categories": [0, 1]}, "minmax__x": {"min": 0, "max": 1}}
+
+    _, model = fitted(data, bounds, max_number_rows=7, max_number_queries=3)
+
+    _, query_classes = mechanism.call_args.args
+    assert [queries.max_number_rows for queries in query_classes] == [7, 7]
+    assert query_classes[1].max_number_queries == 3
+    assert (model.run_info["max_number_rows"], model.run_info["max_number_queries"]) == (7, 3)
 
 
 def test_unknown_algorithm_is_rejected() -> None:
