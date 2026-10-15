@@ -84,7 +84,7 @@ fastparquet = "*"
 default = {features = ["portable", "min-reqs", "py314"], solve-group = "default"}
 env-tests = {features = ["portable", "tests", "torch-cpu", "mkl", "min-reqs", "py314"], solve-group = "default"}
 env-dpart = {features = ["portable", "dpart", "min-reqs", "py310"], no-default-feature = true, solve-group = "dpart"}
-env-sdv = {features = ["portable", "sdv", "min-reqs", "py314"], no-default-feature = true, solve-group = "sdv"}
+env-sdv = {features = ["portable", "sdv", "torch-cpu", "mkl", "min-reqs", "py314"], no-default-feature = true, solve-group = "sdv"}
 env-synthcity = {features = ["cuda", "synthcity", "torch21-gpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "synthcity"}
 env-synthcity-cpu = {features = ["portable", "synthcity", "torch21-cpu", "mkl", "min-reqs", "py310"], no-default-feature = true, solve-group = "synthcity-cpu"}
 env-ctabgan = {features = ["cuda", "ctabgan", "torch-gpu", "min-reqs", "py312"], no-default-feature = true, solve-group = "ctabgan"}
@@ -92,7 +92,7 @@ env-tabpfn = {features = ["cuda", "torch-gpu", "tabpfn", "min-reqs", "py314"], n
 env-privatepgm = {features = ["cuda", "privatepgm", "privatepgm-jax-gpu", "min-reqs", "py311"], no-default-feature = true, solve-group = "privatepgm"}
 env-tablediffusion = {features = ["cuda", "tablediffusion", "tablediffusion-gpu", "min-reqs", "py310"], no-default-feature = true, solve-group = "tablediffusion"}
 env-tests-dpart = {features = ["portable", "dpart", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "dpart"}
-env-tests-sdv = {features = ["portable", "sdv", "min-reqs", "py314", "tests"], no-default-feature = true, solve-group = "sdv"}
+env-tests-sdv = {features = ["portable", "sdv", "torch-cpu", "mkl", "min-reqs", "py314", "tests"], no-default-feature = true, solve-group = "sdv"}
 env-tests-synthcity = {features = ["cuda", "synthcity", "torch21-gpu", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "synthcity"}
 env-tests-synthcity-cpu = {features = ["portable", "synthcity", "torch21-cpu", "mkl", "min-reqs", "py310", "tests"], no-default-feature = true, solve-group = "synthcity-cpu"}
 env-tests-ctabgan = {features = ["cuda", "ctabgan", "torch-gpu", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "ctabgan"}
