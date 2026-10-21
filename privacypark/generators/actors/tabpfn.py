@@ -47,6 +47,25 @@ def _pin_model_version() -> None:
 
     settings.tabpfn.model_version = ModelVersion(DEFAULT_TABPFN_MODEL_VERSION)
 
+def _finite_bar_sample(self: Any, logits: Any, t: float = 1.0) -> Any:
+    """Inverse-CDF sampling that cannot overflow when float32 bucket mass sums to < 1."""
+    import torch
+
+    cum = (logits / t).softmax(-1).cumsum(-1)
+    total = cum[..., -1:]
+    p = torch.rand(*cum.shape[:-1], 1, device=cum.device) * total
+    idx = torch.searchsorted(cum, p).clamp(max=cum.shape[-1] - 1)
+    lower = torch.cat([torch.zeros_like(total), cum[..., :-1]], -1).gather(-1, idx)
+    frac = ((p - lower) / (cum.gather(-1, idx) - lower)).nan_to_num(nan=0.5).clamp(0.0, 1.0)
+    borders = self.borders.to(cum.device)
+    return (borders[idx] + (borders[idx + 1] - borders[idx]) * frac).squeeze(-1).cpu()
+
+def _patch_bar_distribution_sampling() -> None:
+    """Work around tabpfn's BarDistribution.icdf returning inf (division by an underflowed bucket)."""
+    from tabpfn.architectures.shared.bar_distribution import FullSupportBarDistribution
+
+    FullSupportBarDistribution.sample = _finite_bar_sample
+
 
 @register_provider(
     "tabpfn",
@@ -63,6 +82,7 @@ class TabPFNActor(AbstractActor[TabPFNModelProtocol]):
     @staticmethod
     def _load_models() -> Mapping[str, type[Any]]:
         _pin_model_version()
+        _patch_bar_distribution_sampling()
         from tabpfn_extensions.unsupervised import TabPFNUnsupervisedModel
 
         return {"tabpfn_unsupervised": TabPFNUnsupervisedModel}
