@@ -60,6 +60,12 @@ We use SDV 1.34.3 with its `sdv.single_table` classes, including GaussianCopula,
 
 We use SynthCity 0.2.12. Its own encoder treats columns with more than ten distinct values as continuous, including ordinal codes. Its models that require PyTorch  reset the training seed to zero. We set `model_params.strict=false` to preserve duplicates: otherwise, SynthCity can hang while sampling and remove repeated rows that matter in small datasets with few, similar rows and columns.
 
+Three SynthCity models have known privacy bugs that we have not patched. We keep them available, but their results should not be read as carrying the configured DP guarantee:
+
+- `synthcity:aim` re-runs AIM on the private data for every sampling attempt, without composing the privacy cost of these repeated fits. `privatepgm:aim` and `dpmm:aim` do not have this issue.
+- `synthcity:privbayes` adds noise scaled for frequencies to raw counts, which is too little noise for the configured budget, and omits unobserved combinations from its noisy marginals, which reveals which combinations occur in the private data. `dpart:privbayes` and `dpmm:privbayes` do not have this issue.
+- `synthcity:pategan` trains its student discriminator directly on private rows, outside the teachers' privacy accounting, so its reported epsilon understates the actual privacy loss.
+
 ## privatepgm
 
 We use AIM and MST reference implementations but using mbi 2.0.0 (the library that fits their statistical models and generates synthetic rows). We upgraded mbi from 1.1.0 because its sampling logic could lose relationships between columns. We adapted both implementations to its new interface. We did another patch concerning MST’s treatment of rare categories: when it merges several categories into one bucket, that bucket contains noise from all of them. We corrected its weighting so the model does not give this noisier combined count too much influence.
@@ -96,7 +102,9 @@ The original implementation could run out of memory while calculating too many r
 
 ## tablediffusion
 
-We use [TableDiffusion](https://github.com/gianlucatruda/TableDiffusion) implementations of `tablediffusion`, `wgan`, and `pategan`. We fixed encoding of categorical variables so that category codes would not be treated as numerical values or included twice, fixed failures caused by overlapping column names, and added a temporary dummy category so diffusion can handle numerical-only datasets. We also patched its privacy accountant, which assumed a very narrow range of possible epsilon parameters, leading to overestimate privacy guarantees and prevent training at small budgets. All three models currently learn categories and bounds from private data.
+We use [TableDiffusion](https://github.com/gianlucatruda/TableDiffusion) implementations of `tablediffusion`, `wgan`, `pategan`, and `dpautogan`. We fixed encoding of categorical variables so that category codes would not be treated as numerical values or included twice, fixed failures caused by overlapping column names, and added a temporary dummy category so diffusion can handle numerical-only datasets. We also patched its privacy accountant, which assumed a very narrow range of possible epsilon parameters, leading to overestimate privacy guarantees and prevent training at small budgets. All four models currently learn categories and bounds from private data.
+
+`tablediffusion:dpautogan` has a known privacy accounting bug that we have not patched. It trains on fixed batches while its accountant assumes random sampling, and its autoencoder and discriminator stages each use the full delta budget. We keep it available, but its reported epsilon and delta understate the actual privacy loss.
 
 ## tabpfn
 
@@ -125,16 +133,12 @@ We use [TTVAE](https://github.com/coksvictoria/TTVAE) with its default parameter
 
 ## Disabled models
 
-We disabled a number of models for which we identified privacy or implementation issues.
+We disabled a number of models for which we identified implementation issues. Models with known privacy bugs remain available and are flagged in their provider's section above.
 
 | Model | Reason | Alternative |
 |---|---|---|
-| `synthcity:aim` | Repeated private fits during sampling without DP composition | `privatepgm:aim` |
-| `synthcity:privbayes` | Frequency noise on raw counts, absent combinations omitted | `dpart:privbayes` |
-| `synthcity:pategan` | Student trains on private rows outside teacher accounting | No verified replacement |
 | `synthcity:great` | Encoded values and 100-token limit distort generation | `begreat:great` |
-| `tablediffusion:dpautogan` | Fixed batches with random-sampling accounting, use full delta each stage | Diffusion/WGAN |
-| `tablediffusion:dpattentiongan` | Missing privacy engine | Diffusion |
+| `tablediffusion:dpattentiongan` | Fails when run, references a missing privacy engine | Diffusion |
 | `tablediffusion:dpattentionvae` | Fails immediately when ran, missing privacy engine | Diffusion |
 | `realtabformer:relational` | Not suitable, requires two tables | `realtabformer:tabular` |
 

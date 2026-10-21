@@ -23,7 +23,7 @@ See [How PrivacyPark runs each model](explanation_models.md) for further details
 | dpart | PrivBayes | dpart:privbayes | epsilon (model_params) |
 | dpart | DPSynthpop | dpart:dpsynthpop | epsilon (model_params) |
 | CTAB-GAN | CTAB-GAN+ | ctabgan:ctabganplus | - |
-| TableDiffusion | TableDiffusion, WGAN, PATEGAN | tablediffusion:tablediffusion, tablediffusion:wgan, tablediffusion:pategan | epsilon_target, delta (model_params) |
+| TableDiffusion | TableDiffusion, WGAN, PATEGAN, DPautoGAN | tablediffusion:tablediffusion, tablediffusion:wgan, tablediffusion:pategan, tablediffusion:dpautogan | epsilon_target, delta (model_params) |
 | TabPFN | TabPFN | tabpfn:tabpfn_unsupervised | - |
 | dpmm | AIM | dpmm:aim | epsilon, delta (model_params) |
 | dpmm | MST | dpmm:mst | epsilon, delta (model_params) |

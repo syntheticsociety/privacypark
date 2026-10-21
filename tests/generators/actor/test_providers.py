@@ -197,18 +197,7 @@ def test_rapsoftmax_uses_privacy_parameters(sample_dataframe: pd.DataFrame, mock
     algorithm.return_value.fit.assert_called_once_with(answers.to.return_value)
 
 
-@pytest.mark.parametrize("epsilon", [1.0, None])
-def test_dpautogan_disabled(epsilon: float | None, mocker: Mock) -> None:
-    actor = actor_class("tablediffusion")("dpautogan", model_params={"epsilon_target": epsilon})
-    load_models = mocker.patch.object(actor, "_load_models")
-
-    with pytest.raises(ValueError, match=r"dpautogan is disabled."):
-        model_instance(actor)
-
-    load_models.assert_not_called()
-
-
-@pytest.mark.parametrize("model_name", ["pategan", "wgan", "tablediffusion"])
+@pytest.mark.parametrize("model_name", ["dpautogan", "pategan", "wgan", "tablediffusion"])
 def test_tablediffusion_passes_privacy_parameters(
     model_name: str, sample_dataframe: pd.DataFrame, mocker: Mock, mock_tablediffusion_processor: Mock
 ) -> None:
@@ -227,7 +216,7 @@ def test_tablediffusion_passes_privacy_parameters(
     assert model.fit_kwargs["epsilon"] == 3.0
 
 
-@pytest.mark.parametrize("model_name", ["pategan", "wgan"])
+@pytest.mark.parametrize("model_name", ["dpautogan", "pategan", "wgan"])
 def test_tablediffusion_raw_array_generation_preserves_constant_columns(
     model_name: str, mocker: Mock, mock_tablediffusion_processor: Mock
 ) -> None:
@@ -268,7 +257,7 @@ def test_tablediffusion_tensor_samples_keep_training_columns(mocker: Mock, mock_
     pd.testing.assert_frame_equal(generated, expected)
 
 
-@pytest.mark.parametrize("model_name", ["pategan", "wgan"])
+@pytest.mark.parametrize("model_name", ["dpautogan", "pategan", "wgan"])
 @pytest.mark.parametrize("categorical_prefix", ["ordinal", "nominal_as_ordinal", "passthrough"])
 @pytest.mark.parametrize("missing_code", [False, True])
 def test_tablediffusion_raw_arrays_encode_categories_and_decode_highest_scores(
