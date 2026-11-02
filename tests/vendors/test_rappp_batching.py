@@ -5,14 +5,15 @@ import pytest
 
 
 pytest.importorskip("jax")
+pytest.importorskip("rappp", reason="rappp not installed; run the rappp vendor environment")
 
 import jax
 import jax.numpy as jnp
 
-from privacypark.vendors.rappp import RAPppModel
-from privacypark.vendors.rappp.dataloading.domain import Domain
-from privacypark.vendors.rappp.modules.marginal_queries import MarginalStatistics
-from privacypark.vendors.rappp.modules.random_features_linear import RandomFeaturesLinearQueryClass
+from rappp import RAPppModel
+from rappp.dataloading.domain import Domain
+from rappp.modules.marginal_queries import MarginalStatistics
+from rappp.modules.random_features_linear import RandomFeaturesLinearQueryClass
 
 
 def make_relaxed_dataset(rows):

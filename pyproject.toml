@@ -137,10 +137,10 @@ env-rap = {features = ["cuda", "torch-gpu", "rap", "min-reqs", "py314"], no-defa
 env-tests-rap = {features = ["cuda", "torch-gpu", "rap", "min-reqs", "py314", "tests"], no-default-feature = true, solve-group = "rap"}
 env-rap-cpu = {features = ["portable", "torch-cpu", "mkl", "rap", "min-reqs", "py314"], no-default-feature = true, solve-group = "rap-cpu"}
 env-tests-rap-cpu = {features = ["portable", "torch-cpu", "mkl", "rap", "min-reqs", "py314", "tests"], no-default-feature = true, solve-group = "rap-cpu"}
-env-rappp = {features = ["cuda", "rappp", "jax-gpu", "min-reqs", "py312"], no-default-feature = true, solve-group = "rappp"}
-env-tests-rappp = {features = ["cuda", "rappp", "jax-gpu", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "rappp"}
-env-rappp-cpu = {features = ["portable", "rappp", "jax-cpu", "min-reqs", "py312"], no-default-feature = true, solve-group = "rappp-cpu"}
-env-tests-rappp-cpu = {features = ["portable", "rappp", "jax-cpu", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "rappp-cpu"}
+env-rappp = {features = ["cuda", "rappp-cuda", "min-reqs", "py312"], no-default-feature = true, solve-group = "rappp"}
+env-tests-rappp = {features = ["cuda", "rappp-cuda", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "rappp"}
+env-rappp-cpu = {features = ["portable", "rappp", "min-reqs", "py312"], no-default-feature = true, solve-group = "rappp-cpu"}
+env-tests-rappp-cpu = {features = ["portable", "rappp", "min-reqs", "py312", "tests"], no-default-feature = true, solve-group = "rappp-cpu"}
 
 [tool.pixi.feature.py314.dependencies]
 python = "3.14.*"
@@ -189,13 +189,6 @@ pytorch = {version = "==2.1.0", channel="pytorch"}
 
 [tool.pixi.feature.torch21-cpu.dependencies]
 pytorch-cpu = "2.1.*"
-
-# JAX for RAP++
-[tool.pixi.feature.jax-gpu.pypi-dependencies]
-jax = {version = "==0.6.2", extras = ["cuda12"]}
-
-[tool.pixi.feature.jax-cpu.pypi-dependencies]
-jax = "==0.6.2"
 
 [tool.pixi.feature.privatepgm-jax-gpu.pypi-dependencies]
 jax = {version = ">=0.9,<0.10", extras = ["cuda12"]}
@@ -353,12 +346,11 @@ scikit-learn = "*"
 tqdm = "*"
 fastparquet = "*"
 
-[tool.pixi.feature.rappp.dependencies]
-numpy = "*"
-scipy = "*"
-pandas = "*"
-tqdm = "*"
-fastparquet = "*"
+[tool.pixi.feature.rappp.pypi-dependencies]
+rappp = {git = "ssh://git@github.com/synthetic-society/RAPpp.git", rev = "1c9bcc01baca136b7810b78c4b330c6fa5402005"}
+
+[tool.pixi.feature.rappp-cuda.pypi-dependencies]
+rappp = {git = "ssh://git@github.com/synthetic-society/RAPpp.git", rev = "1c9bcc01baca136b7810b78c4b330c6fa5402005", extras = ["cuda12"]}
 
 [tool.ruff]
 line-length = 120

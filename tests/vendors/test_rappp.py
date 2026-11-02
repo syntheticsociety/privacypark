@@ -30,7 +30,7 @@ def test_categories_and_ranges_come_from_the_bounds() -> None:
 
 
 def test_defaults_follow_the_authors() -> None:
-    from privacypark.vendors.rappp import RAPppModel
+    from rappp import RAPppModel
 
     model = RAPppModel()
 
@@ -40,8 +40,8 @@ def test_defaults_follow_the_authors() -> None:
 
 
 def test_a_relaxed_row_becomes_forty_rows_in_proportion() -> None:
-    from privacypark.vendors.rappp.dataloading.dataloading_util import get_upsampled_dataset_from_relaxed
-    from privacypark.vendors.rappp.dataloading.domain import Domain
+    from rappp.dataloading.dataloading_util import get_upsampled_dataset_from_relaxed
+    from rappp.dataloading.domain import Domain
 
     relaxed = np.array([[0.25, 0.75, 0.5]])
 
@@ -53,7 +53,7 @@ def test_a_relaxed_row_becomes_forty_rows_in_proportion() -> None:
 
 @pytest.mark.parametrize(("options", "algorithm", "phases"), [({}, "RAP++", 2), ({"algorithm": "RAP"}, "RAP", 1)])
 def test_algorithm_is_explicit(mocker, options, algorithm, phases) -> None:
-    mechanism = mocker.patch("privacypark.vendors.rappp.RAPpp")
+    mechanism = mocker.patch("rappp.RAPpp")
     data = pd.DataFrame({"ordinal_auto__a": [0, 1, 2] * 10, "ordinal_auto__b": [0, 1] * 15})
     bounds = {"ordinal_auto__a": {"categories": [0, 1, 2]}, "ordinal_auto__b": {"categories": [0, 1]}}
 
@@ -65,7 +65,7 @@ def test_algorithm_is_explicit(mocker, options, algorithm, phases) -> None:
 
 
 def test_batch_limits_reach_both_query_classes(mocker) -> None:
-    mechanism = mocker.patch("privacypark.vendors.rappp.RAPpp")
+    mechanism = mocker.patch("rappp.RAPpp")
     data = pd.DataFrame({"ordinal_auto__a": [0, 1], "minmax__x": [0.2, 0.8]})
     bounds = {"ordinal_auto__a": {"categories": [0, 1]}, "minmax__x": {"min": 0, "max": 1}}
 
@@ -78,7 +78,7 @@ def test_batch_limits_reach_both_query_classes(mocker) -> None:
 
 
 def test_unknown_algorithm_is_rejected() -> None:
-    from privacypark.vendors.rappp import RAPppModel
+    from rappp import RAPppModel
 
     with pytest.raises(ValueError, match="algorithm must be"):
         RAPppModel(algorithm="rap")
@@ -96,16 +96,16 @@ def test_threshold_queries_are_conditioned_on_the_target() -> None:
 
 @pytest.mark.parametrize(("columns", "sizes"), [(["x", "a"], [1, 3]), (["a", "b"], [3, 2])])
 def test_threshold_queries_require_continuous_columns_and_targets(columns, sizes) -> None:
-    from privacypark.vendors.rappp.dataloading.domain import Domain
-    from privacypark.vendors.rappp.modules.random_features_linear import RandomFeaturesLinear
+    from rappp.dataloading.domain import Domain
+    from rappp.modules.random_features_linear import RandomFeaturesLinear
 
     with pytest.raises(ValueError, match="categorical target"):
         RandomFeaturesLinear(Domain(columns, sizes, None), num_random_projections=10)
 
 
 def test_threshold_queries_default_to_binary_columns() -> None:
-    from privacypark.vendors.rappp.dataloading.domain import Domain
-    from privacypark.vendors.rappp.modules.random_features_linear import RandomFeaturesLinear
+    from rappp.dataloading.domain import Domain
+    from rappp.modules.random_features_linear import RandomFeaturesLinear
 
     queries = RandomFeaturesLinear(Domain(["x", "a", "b"], [1, 3, 2], None), num_random_projections=10)
 
@@ -114,8 +114,8 @@ def test_threshold_queries_default_to_binary_columns() -> None:
 
 
 def test_k_counts_only_the_columns_that_are_not_targets() -> None:
-    from privacypark.vendors.rappp.dataloading.domain import Domain
-    from privacypark.vendors.rappp.modules.marginal_queries import MarginalStatistics
+    from rappp.dataloading.domain import Domain
+    from rappp.modules.marginal_queries import MarginalStatistics
 
     statistics = MarginalStatistics(Domain(["a", "t"], [3, 2], ["t"]), k=2)
 
@@ -123,8 +123,8 @@ def test_k_counts_only_the_columns_that_are_not_targets() -> None:
 
 
 def test_unconditional_marginals_include_target_columns() -> None:
-    from privacypark.vendors.rappp.dataloading.domain import Domain
-    from privacypark.vendors.rappp.modules.marginal_queries import MarginalStatistics
+    from rappp.dataloading.domain import Domain
+    from rappp.modules.marginal_queries import MarginalStatistics
 
     statistics = MarginalStatistics(Domain(["a", "t"], [3, 2], ["t"]), k=2, conditional=False)
 

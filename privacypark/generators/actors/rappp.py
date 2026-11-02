@@ -49,7 +49,7 @@ class RAPppActor(BoundsMixin, AbstractActor[RAPppModelProtocol]):
 
     @classmethod
     def _load_models(cls) -> Mapping[str, type[Any]]:
-        from privacypark.vendors.rappp import RAPppModel
+        from rappp import RAPppModel
 
         return {"rappp": RAPppModel}
 

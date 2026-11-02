@@ -6,12 +6,13 @@ import pytest
 
 
 pytest.importorskip("jax")
+pytest.importorskip("rappp", reason="rappp not installed; run the rappp vendor environment")
 
-from privacypark.vendors.rappp.dataloading.dataset import Dataset
-from privacypark.vendors.rappp.dataloading.domain import Domain
-from privacypark.vendors.rappp.mechanisms.rap_pp import RAPpp, RAPppConfiguration
-from privacypark.vendors.rappp.modules.marginal_queries import MarginalQueryClass
-from privacypark.vendors.rappp.privacy_budget_tracking import privacy_util
+from rappp.dataloading.dataset import Dataset
+from rappp.dataloading.domain import Domain
+from rappp.mechanisms.rap_pp import RAPpp, RAPppConfiguration
+from rappp.modules.marginal_queries import MarginalQueryClass
+from rappp.privacy_budget_tracking import privacy_util
 
 
 @pytest.mark.parametrize("top_q", [1, 2])
