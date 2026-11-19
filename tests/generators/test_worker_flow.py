@@ -960,6 +960,27 @@ class TestRetries:
 
         assert write_profile.call_count == 2
 
+    @pytest.mark.parametrize("legacy_profile", [False, True])
+    async def test_restart_respects_persisted_attempt_budget(self, tmp_path: Path, mocker, legacy_profile: bool) -> None:
+        timeout = GeneratorProcessError("timeout", -signal.SIGKILL, outcome="timeout")
+        runner = _runner(tmp_path)
+        with pytest.raises(GeneratorProcessError, match="timeout"):
+            await self._generate(runner, mocker, timeout)
+
+        if legacy_profile:
+            (runner.profile_path.parent / "sample.attempt-1.chk").unlink()
+        previous = runner.profile_path.read_bytes()
+        restarted = _runner(tmp_path)
+        start = mocker.spy(restarted, "_run_attempt")
+        with pytest.raises(worker_runner.AttemptsExhaustedError, match="All 1 worker attempts"):
+            await self._generate(restarted, mocker)
+        start.assert_not_called()
+        assert runner.profile_path.read_bytes() == previous
+
+        run, _ = await self._generate(_runner(tmp_path, attempts=2), mocker, pd.DataFrame({"x": [2]}))
+        assert run.attempts == 1
+        assert json.loads(runner.profile_path.read_text())["attempt"] == 2
+
     async def test_cancellation_during_retry_delay_records_no_stale_worker_data(self, tmp_path: Path, mocker) -> None:
         monitor = RuntimeMonitor()
         runner = _runner(tmp_path, attempts=2, monitor=monitor)

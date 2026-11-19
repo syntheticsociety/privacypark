@@ -67,7 +67,7 @@ class Settings:
     log_dir: str | None = None
     # Seconds a generator may run for once it starts, before it is stopped. null lets it run on
     timeout: int | None = field(default=3600, validator=optional(gt(0)))
-    # Retry attempts for a generator (we retry workers if killed or timed out)
+    # Total worker attempts per generator, repetition and sample, including workflow restarts
     attempts: int = field(default=3, validator=ge(1))
 
 
