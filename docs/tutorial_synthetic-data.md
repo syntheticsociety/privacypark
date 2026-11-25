@@ -1,66 +1,66 @@
 # Generate your first synthetic dataset
 _This tutorial has been generated using GPT-6.2 and verified by Jorrit_
 
-In this tutorial we will use PrivacyPark to generate six fictional café orders from a four-row CSV. After we adjust the configuration to generate an additional twelve fictional café orders. 
+We’ll use PrivacyPark to generate six fictional clinic visits from a four-row CSV and inspect the generated visits.
 
-Follow the [installation instructions](installation.md), then run the commands below from the root of the PrivacyPark repository in the same terminal.
+Follow the [installation instructions](guide_installation.md), then run the commands below from the root of the PrivacyPark repository in the same terminal.
 
 ## Create the input CSV
 
-Make a fresh directory for this walkthrough and write four fictional orders into it.
+Make a fresh directory for this walkthrough and write four fictional clinic visits into it.
 
 ```bash
 mkdir -p workspace
 tutorial_dir=$(mktemp -d workspace/generation-tutorial.XXXXXXXX)
-cat > "$tutorial_dir/orders.csv" <<'CSV'
-drink,size
-tea,small
-tea,small
-coffee,large
-coffee,large
+cat > "$tutorial_dir/visits.csv" <<'CSV'
+visit_reason,age_years
+asthma follow-up,47
+asthma follow-up,68
+blood pressure review,59
+blood pressure review,73
 CSV
-cat "$tutorial_dir/orders.csv"
+cat "$tutorial_dir/visits.csv"
 ```
 
-The terminal shows the header and the four orders you just wrote. Notice that tea appears only in `small` and coffee only in `large`.
+The terminal shows the header and the four visits you just wrote. Notice which ages appear with each visit reason.
 
 ## Describe the columns
 
-Create the domain file. Both columns contain labels, so we’ll mark them as `nominal`.
+Create the domain file. `visit_reason` is a category label, so we’ll mark it as `nominal`. `age_years` is numeric, so we’ll mark it as `continuous` in PrivacyPark’s domain file. Write the ages as whole numbers in the CSV, as shown above.
 
 ```bash
-cat > "$tutorial_dir/orders-domain.json" <<'JSON'
+cat > "$tutorial_dir/visits-domain.json" <<'JSON'
 {
   "features": {
-    "drink": "nominal",
-    "size": "nominal"
+    "visit_reason": "nominal",
+    "age_years": "continuous"
   }
 }
 JSON
 ls "$tutorial_dir"
 ```
 
-You should see `orders-domain.json` and `orders.csv`. The two names under `features` match the CSV header.
+You should see `visits-domain.json` and `visits.csv`. The two names under `features` match the CSV header.
 
-## Generate six orders
+## Generate six visits
 
-Create a workflow that uses all four input rows and runs the built-in independent histograms generator once on CPU. We’ll call this generator `cafe`.
+Create a workflow that uses all four input rows and runs the built-in independent histograms generator once on CPU. We’ll call this generator `independent`.
 
 ```bash
 cat > "$tutorial_dir/workflow.yaml" <<'YAML'
 settings:
   num_cpus: 1
   num_gpus: 0
-  seed: 42
+  seed: 2
   modules:
     - modules.generation
 
 dataset:
-  filename: ${workdir:}/orders.csv
-  domain: ${workdir:}/orders-domain.json
+  filename: ${workdir:}/visits.csv
+  domain: ${workdir:}/visits-domain.json
 
 generators:
-  cafe:
+  independent:
     model: builtin:indhist
 
 modules:
@@ -77,19 +77,19 @@ pixi run --frozen privacypark "$tutorial_dir/workflow.yaml" --no-rich-ui
 When the command finishes, open the generated CSV.
 
 ```bash
-cat "$tutorial_dir/generation-6/rep=0/model=cafe/orders.sample.synthetic.csv"
+cat "$tutorial_dir/generation-6/rep=0/model=independent/visits.sample.synthetic.csv"
 ```
 
 You should see six rows below the header.
 
 ```csv
-drink,size
-coffee,small
-tea,small
-tea,small
-coffee,large
-coffee,small
-tea,large
+visit_reason,age_years
+asthma follow-up,73
+asthma follow-up,47
+blood pressure review,68
+blood pressure review,73
+asthma follow-up,59
+asthma follow-up,73
 ```
 
-Look at the first order. The input only had large coffees, but the generator can make a small coffee because it samples `drink` and `size` independently.
+Look at the first visit. The generator paired an asthma follow-up with age 73 by sampling `visit_reason` and `age_years` independently. That combination is absent from the source, and the ages in the generated CSV are still whole numbers.
