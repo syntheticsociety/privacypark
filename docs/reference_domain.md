@@ -27,7 +27,7 @@ Example:
 **Type:** mapping from column names to category lists, or `null`<br>
 **Default:** `{}`
 
-Specifies the categories for categorical features. For ordinal categories are described from 'low' to 'high'. If a nominal feature is not specified, the categories observed in the dataset are used. If an ordinal feature is not specified, the lexicographic order of categories is used. See also: [`missing_ordinal_categories`](#missing_ordinal_categories) and [`missing_ordinal_categories_in_data`](#missing_ordinal_categories_in_data).
+Lists the labels for each categorical column. For an ordinal column, the list defines their order from lowest to highest. A missing or empty ordinal list is an error by default. A missing or empty nominal list uses the labels observed in the dataset. See [ordinal and nominal validation](#ordinal-and-nominal).
 
 Example:
 ```json
@@ -81,37 +81,30 @@ Example:
 ```json
 {
   "preprocessing": {
-    "missing_ordinal_categories": "error",
-    "missing_ordinal_categories_in_data": "warn",
+    "ordinal": {"category_definition": "error", "unobserved_categories": "warn"},
+    "nominal": {"category_definition": "warn", "unobserved_categories": "warn"},
     "continuous_binning": 16
   }
 }
 ```
 
-### missing_ordinal_categories
+### ordinal and nominal
 
-**Type:** `warn`, `error`, or `ignore`<br>
+The `ordinal` and `nominal` objects configure validation of their respective column types. Both accept the following fields.
+
+#### category_definition
+
+**Type:** `error`, `warn`, or `ignore`<br>
+**Default:** `error` for ordinal, `warn` for nominal
+
+Sets the level of warning when values are sampled that are not defined in the domain file. `error` stops processing, `warn` logs a warning, and `ignore` suppresses the warning. For ordinal columns, this action also applies when the list is missing or empty. If set to `warn` or `ignore` for ordinal, the encoder uses lexicographic order.
+
+#### unobserved_categories
+
+**Type:** `error`, `warn`, or `ignore`<br>
 **Default:** `warn`
 
-Controls what happens when a column is marked ordinal, but the corresponding `features_categories` is not defined. `error` stops the processing, `warn` produces a warning in the log. 
-
-
-### missing_ordinal_categories_in_data
-
-**Type:** `warn`, `error`, or `ignore`<br>
-**Default:** `error`
-
-Controls  happens when for a ordinal or nominal feature:
-- a value is observed which was not defined in `features_categories`,
-- a category was defined in `features_categories`, yet is not observed.
-
-
-| Condition | error (default) | warn | ignore |
-|---|---|---|---|
-| observed, undefined | Raise an error | Warn | Continue silently |
-| unobserved, defined | Warn | Warn | Continue silently |
-
-
+Sets the level of warning when a category is absent from a sample. `error` stops processing, `warn` logs a warning, and `ignore` suppresses the warning. 
 ### continuous_binning
 
 **Type:** integer ≥ `2`<br>

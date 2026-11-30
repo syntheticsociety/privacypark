@@ -38,11 +38,20 @@ def _validate_binning(_instance, _attribute, value: int) -> None:
 
 
 @define
+class CategoryPolicy:
+    category_definition: Action = Action.error
+    unobserved_categories: Action = Action.warn
+
+
+@define
+class NominalCategoryPolicy(CategoryPolicy):
+    category_definition: Action = Action.warn
+
+
+@define
 class PreprocessingConfig:
-    # Warn by default: without a declared order, the encoder falls back to sorted order,
-    # which is rarely the intended one
-    missing_ordinal_categories: Action = Action.warn
-    missing_ordinal_categories_in_data: Action = Action.error
+    ordinal: CategoryPolicy = Factory(CategoryPolicy)
+    nominal: NominalCategoryPolicy = Factory(NominalCategoryPolicy)
     continuous_binning: int = field(default=32, validator=_validate_binning)
 
 
@@ -116,32 +125,14 @@ def validate_ordinal_categories(instance: DomainConfig, _, value) -> None:
     ]
     if missing_ordinal_cats:
         msg = (
-            f"Missing category ordering for ordinal features: {missing_ordinal_cats}. They "
-            "will be encoded in lexicographic order. Give each an ordered list in "
-            "'features_categories', or set to nominal otherwise."
+            f"Missing category ordering for ordinal features: {missing_ordinal_cats}. "
+            "Supply an ordered list in 'features_categories'."
         )
-        if instance.preprocessing.missing_ordinal_categories == Action.error:
+        action = instance.preprocessing.ordinal.category_definition
+        if action == Action.error:
             raise ValueError(msg)
-        if instance.preprocessing.missing_ordinal_categories == Action.warn:
-            log.warning(msg)
-
-
-def _category_mismatch_message(column: str, categories: list, observed: set) -> str:
-    undeclared = sorted(observed - set(categories), key=str)
-    absent = [category for category in categories if category not in observed]
-    parts = [f"The ordinal categories for feature '{column}' do not match the values in the data."]
-    if undeclared:
-        parts.append(
-            f"Not declared in the configuration: {undeclared}. These encode to an unknown code that "
-            "some generators refuse; add them to 'features_categories'."
-        )
-    if absent:
-        parts.append(
-            f"Declared but absent from this data: {absent}. That is expected when 'sample_count' draws "
-            "a subset; set 'preprocessing.missing_ordinal_categories_in_data' to 'warn' or 'ignore' "
-            "to allow it."
-        )
-    return " ".join(parts)
+        if action == Action.warn:
+            log.warning("%s Using lexicographic order.", msg)
 
 
 @define
@@ -225,19 +216,27 @@ class DomainConfig:
             raise ValueError(msg)
 
         self.validate_bounds(df)
+        errors = []
         for col, categories in self.features_categories.items():
-            # We do not use .unique() here, it misses values that sklearn's encoders would treat as unknown
-            unique_values = set(df[col].dropna().tolist())
-            if set(categories) == unique_values:
+            feature = FeatureType(self.features[col])
+            if not categories or feature == FeatureType.continuous:
                 continue
-
-            action = self.preprocessing.missing_ordinal_categories_in_data
-            if not unique_values - set(categories) and action == Action.error:
-                # Every observed value declared, so the encoder handles this
-                action = Action.warn
-
-            msg = _category_mismatch_message(col, categories, unique_values)
-            if action == Action.error:
-                raise ValueError(msg)
-            if action == Action.warn:
-                log.warning(msg)
+            policy = self.preprocessing.ordinal if feature == FeatureType.ordinal else self.preprocessing.nominal
+            observed = set(df[col].dropna().tolist())
+            undeclared = sorted(observed.difference(categories), key=str)
+            absent = [category for category in categories if category not in observed]
+            issues = []
+            if undeclared:
+                issues.append(
+                    (policy.category_definition, f"Not declared in the configuration: {undeclared}.")
+                )
+            if absent:
+                issues.append((policy.unobserved_categories, f"Declared but absent from this data: {absent}."))
+            for action, detail in issues:
+                message = f"{feature.value} feature '{col}': {detail}"
+                if action == Action.error:
+                    errors.append(message)
+                elif action == Action.warn:
+                    log.warning(message)
+        if errors:
+            raise ValueError("\n".join(errors))
