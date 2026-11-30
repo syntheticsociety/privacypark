@@ -28,7 +28,7 @@ settings:
 
 ### num_cpus
 
-**Type:** integer ≥ `0`, or `null`<br>
+**Type:** integer ≥ `1`, or `null`<br>
 **Default:** `null`
 
 Set the number of CPU scheduling slot pool that the worker processes use. If null, the number of available threads is autodetected. If autodetection fails, 1 is used as fallback.

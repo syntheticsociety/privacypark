@@ -58,7 +58,7 @@ def _expand_glob(value: str | list[str]) -> list[Path]:
 
 @define
 class Settings:
-    num_cpus: int | None = field(default=None, validator=optional(ge(0)))
+    num_cpus: int | None = field(default=None, validator=optional(ge(1)))
     num_gpus: int | None = field(default=None, validator=optional(ge(0)))  # None detects CUDA devices, 0 disables them
     # numpy.random.seed only accepts 0 <= seed < 2**32
     seed: int | None = field(default=None, validator=optional([ge(0), lt(2**32)]))

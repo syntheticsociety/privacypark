@@ -20,6 +20,13 @@ def test_valid_seed(seed: int | None) -> None:
     assert cfg.settings.seed == seed
 
 
+def test_cpu_pool_minimum() -> None:
+    with pytest.raises(ValueError, match="num_cpus"):
+        structure_workflow_config({"settings": {"num_cpus": 0}})
+    assert structure_workflow_config({"settings": {"num_cpus": 1}}).settings.num_cpus == 1
+    assert structure_workflow_config({}).settings.num_cpus is None
+
+
 def test_timeout_defaults() -> None:
     assert structure_workflow_config({}).settings.timeout == 3600
     assert structure_workflow_config({"settings": {"timeout": None}}).settings.timeout is None
