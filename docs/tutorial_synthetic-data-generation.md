@@ -77,7 +77,7 @@ modules:
     reps: 1
     sample_count: null
     synth_count: 6
-    output_path: ${config_dir:}/generation-6
+    output_dir: ./generation-6
 YAML
 
 ```

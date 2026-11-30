@@ -45,7 +45,7 @@ async def test_create_samples_keys_domain_by_dataset_stem(tmp_path: Path) -> Non
     dataset, data_dir = _make_dataset(tmp_path)
     cfg = WorkflowConfig(
         dataset=dataset,
-        modules=Modules(generation=GenerationModule(output_path=str(tmp_path / "out"), reps=1)),
+        modules=Modules(generation=GenerationModule(output_dir=str(tmp_path / "out"), reps=1)),
     )
     module = GenerationModuleRunner(cfg, ui=None)
 
@@ -67,7 +67,7 @@ async def test_samples_save_full_domain(tmp_path: Path) -> None:
     )
     cfg = WorkflowConfig(
         dataset=Dataset(filename=str(data_dir / "*.csv"), domain=str(data_dir / "*.json")),
-        modules=Modules(generation=GenerationModule(output_path=str(tmp_path / "out"), reps=1, sample_count=3)),
+        modules=Modules(generation=GenerationModule(output_dir=str(tmp_path / "out"), reps=1, sample_count=3)),
     )
 
     await GenerationModuleRunner(cfg, ui=None).create_samples(repetition=0)
@@ -95,7 +95,7 @@ async def test_csv_preserves_labels(
     out = tmp_path / "out"
     cfg = WorkflowConfig(
         dataset=Dataset(filename=str(data_dir / "*.csv"), domain=str(data_dir / "*.json")),
-        modules=Modules(generation=GenerationModule(output_path=str(out), reps=1, sample_count=sample_count)),
+        modules=Modules(generation=GenerationModule(output_dir=str(out), reps=1, sample_count=sample_count)),
     )
     await GenerationModuleRunner(cfg, ui=None).create_samples(repetition=0)
     runner = SingleRunGenerator(
@@ -135,7 +135,7 @@ async def test_repetitions_share_dataset_domains(
     output_dir = tmp_path / "out"
     cfg = WorkflowConfig(
         dataset=dataset,
-        modules=Modules(generation=GenerationModule(output_path=str(output_dir), reps=2, sample_count=sample_count)),
+        modules=Modules(generation=GenerationModule(output_dir=str(output_dir), reps=2, sample_count=sample_count)),
         generators={name: Generator(model=f"builtin:{name}", name=name) for name in ("head", "resample")},
     )
     make_summary = mocker.patch("privacypark.modules.generation.domain_summary", wraps=domain_summary)
@@ -169,7 +169,7 @@ async def test_create_samples_is_idempotent_after_partial_failure(tmp_path: Path
     dataset, _ = _make_dataset(tmp_path)
     cfg = WorkflowConfig(
         dataset=dataset,
-        modules=Modules(generation=GenerationModule(output_path=str(tmp_path / "out"), reps=1)),
+        modules=Modules(generation=GenerationModule(output_dir=str(tmp_path / "out"), reps=1)),
     )
     module = GenerationModuleRunner(cfg, ui=None)
 
@@ -191,7 +191,7 @@ async def test_single_column_dataset_is_rejected_before_any_work(tmp_path: Path)
     out = tmp_path / "out"
     cfg = WorkflowConfig(
         dataset=Dataset(filename=str(data_dir / "*.csv"), domain=str(data_dir / "*.json")),
-        modules=Modules(generation=GenerationModule(output_path=str(out), reps=1)),
+        modules=Modules(generation=GenerationModule(output_dir=str(out), reps=1)),
     )
 
     with pytest.raises(SingleColumnDatasetError, match="needs at least two"):
@@ -219,7 +219,7 @@ def test_finding_samples_raises_when_one_has_no_domain(tmp_path: Path) -> None:
     (out / "rep=0" / "orphan.sample.csv").write_text("x\n1\n")  # no orphan.sample.csv.json
 
     cfg = WorkflowConfig(
-        modules=Modules(generation=GenerationModule(output_path=str(out), reps=1)),
+        modules=Modules(generation=GenerationModule(output_dir=str(out), reps=1)),
         generators={"g": Generator(model="mod:Cls", name="g")},
     )
     flow = GeneratorFlow("module.generation", cfg, ui=None)
@@ -237,7 +237,7 @@ async def test_run_starts_nothing_when_a_domain_is_missing(tmp_path: Path, mocke
     (out / "rep=0" / "orphan.sample.csv").write_text("x\n1\n")  # sorts after alpha, has no domain
 
     cfg = WorkflowConfig(
-        modules=Modules(generation=GenerationModule(output_path=str(out), reps=1)),
+        modules=Modules(generation=GenerationModule(output_dir=str(out), reps=1)),
         generators={"g": Generator(model="builtin:head", name="g")},
     )
     flow = GeneratorFlow("module.generation", cfg, ui=None)
@@ -257,7 +257,7 @@ async def test_a_bad_fit_parameter_stops_the_run_before_anything_starts(tmp_path
     (out / "rep=0" / "alpha.sample.csv").write_text("x\n1\n")
     (out / "rep=0" / "alpha.sample.csv.json").write_text("{}")
     cfg = WorkflowConfig(
-        modules=Modules(generation=GenerationModule(output_path=str(out), reps=1)),
+        modules=Modules(generation=GenerationModule(output_dir=str(out), reps=1)),
         generators={
             "typo": Generator(model="dpart:privbayes", fit_params={"nonsense": 1}, name="typo"),
             "ok": Generator(model="builtin:head", name="ok"),
@@ -281,7 +281,7 @@ async def test_run_isolates_generator_failures(tmp_path: Path, caplog) -> None:
     (out / "rep=0" / "alpha.sample.csv").write_text("x\n1\n")
     (out / "rep=0" / "alpha.sample.csv.json").write_text("{}")
     cfg = WorkflowConfig(
-        modules=Modules(generation=GenerationModule(output_path=str(out), reps=1)),
+        modules=Modules(generation=GenerationModule(output_dir=str(out), reps=1)),
         generators={
             "boom": Generator(model="builtin:head", name="boom"),
             "ok": Generator(model="builtin:head", name="ok"),
@@ -314,7 +314,7 @@ async def test_flow_connects_monitor_to_resources_and_worker_lifecycle(tmp_path:
     rep_folder.mkdir()
     (rep_folder / "alpha.sample.csv").write_text("x\n1\n2\n")
     (rep_folder / "alpha.sample.csv.json").write_text("{}")
-    cfg = WorkflowConfig(modules=Modules(generation=GenerationModule(output_path=str(tmp_path), reps=1)))
+    cfg = WorkflowConfig(modules=Modules(generation=GenerationModule(output_dir=str(tmp_path), reps=1)))
     cfg.settings.num_cpus = 1
     cfg.settings.num_gpus = 0
     monitor = RuntimeMonitor()
@@ -392,7 +392,7 @@ def test_generator_flow_auto_detects_gpus_when_setting_is_omitted(tmp_path: Path
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     mocker.patch("privacypark.generators.flow.available_gpu_count", return_value=3)
     cfg = WorkflowConfig(
-        modules=Modules(generation=GenerationModule(output_path=str(tmp_path / "out"))),
+        modules=Modules(generation=GenerationModule(output_dir=str(tmp_path / "out"))),
     )
 
     flow = GeneratorFlow("module.generation", cfg, ui=None)

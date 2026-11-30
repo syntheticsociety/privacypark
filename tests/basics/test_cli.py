@@ -19,7 +19,7 @@ def recorded_workflow(tmp_path: Path) -> tuple[Path, Path]:
     # No active modules: a successful CLI run can finish without spawning workers.
     config = {
         "settings": {"seed": 7},
-        "modules": {"generation": {"output_path": str(tmp_path / "out")}},
+        "modules": {"generation": {"output_dir": str(tmp_path / "out")}},
     }
     check_workflow_manifest(structure_workflow_config(config))
     config["settings"]["seed"] = 8
@@ -112,14 +112,36 @@ def test_config_directory_resolver(tmp_path) -> None:
     directory = tmp_path / "config"
     directory.mkdir()
     config = directory / "workflow.yaml"
-    config.write_text("modules:\n  generation:\n    output_path: ${config_dir:}/out\n")
+    config.write_text("modules:\n  generation:\n    output_dir: ${config_dir:}/out\n")
 
     subprocess.run(
-        [sys.executable, "-m", "privacypark", str(config), "--no-rich-ui"],
+        [sys.executable, "-m", "privacypark", str(config.relative_to(tmp_path)), "--no-rich-ui"],
         cwd=tmp_path,
         check=True,
     )
     assert (directory / "out" / MANIFEST_NAME).is_file()
+
+
+@pytest.mark.parametrize(
+    ("generation", "settings", "out", "logs"),
+    [
+        ({}, {}, "generation", "logs"),
+        ({"output_dir": "results"}, {"log_dir": "run-logs"}, "results", "run-logs"),
+    ],
+)
+def test_workflow_directories(tmp_path, generation, settings, out, logs) -> None:
+    directory = tmp_path / "config"
+    directory.mkdir()
+    config = directory / "workflow.yaml"
+    config.write_text(json.dumps({"modules": {"generation": generation}, "settings": settings}))
+    subprocess.run(
+        [sys.executable, "-m", "privacypark", str(config.relative_to(tmp_path)), "--no-rich-ui"],
+        cwd=tmp_path,
+        check=True,
+    )
+    assert (directory / out / MANIFEST_NAME).is_file()
+    assert list((directory / logs).glob("*.log"))
+    assert list(tmp_path.iterdir()) == [directory]
 
 
 def test_interrupted_confirmation(mocker, capsys, tmp_path: Path) -> None:

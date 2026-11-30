@@ -46,7 +46,7 @@ class GenerationModule(AbstractModule):
 
         self.dataset_paths = cfg.dataset.filename
         self.domain_paths = cfg.dataset.domain
-        self.output_path = Path(cfg.modules.generation.output_path)
+        self.output_path = Path(cfg.modules.generation.output_dir)
         self.sample_count = cfg.modules.generation.sample_count
         self.reps = cfg.modules.generation.reps
         self.models = sorted({generator.model for generator in cfg.generators.values()})

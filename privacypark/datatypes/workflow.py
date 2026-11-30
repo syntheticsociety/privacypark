@@ -56,6 +56,12 @@ def _expand_glob(value: str | list[str]) -> list[Path]:
     return sorted(matches)
 
 
+def _directory(value: str, *, key: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{key} expected a directory path string, got {type(value).__name__}")
+    return value
+
+
 @define
 class Settings:
     num_cpus: int | None = field(default=None, validator=optional(ge(1)))
@@ -64,7 +70,7 @@ class Settings:
     seed: int | None = field(default=None, validator=optional([ge(0), lt(2**32)]))
     deterministic: bool = False  # opt-in GPU determinism for torch/cuDNN (slower)
     modules: list[str] = field(factory=list, converter=_module_names)
-    log_dir: str | None = None
+    log_dir: str = field(default="./logs/", converter=partial(_directory, key="log_dir"))
     # Seconds a generator may run for once it starts, before it is stopped. null lets it run on
     timeout: int | None = field(default=3600, validator=optional(gt(0)))
     # Total worker attempts per generator, repetition and sample, including workflow restarts
@@ -119,7 +125,7 @@ converter.register_structure_hook(Generator, make_dict_structure_fn(Generator, c
 
 @define
 class GenerationModule:
-    output_path: str = "./generation/"
+    output_dir: str = field(default="./generation/", converter=partial(_directory, key="output_dir"))
     reps: int = field(default=1, validator=ge(1))  # with ge(0), the workflow would succeed without any generation
     synth_count: int | None = field(default=None, validator=optional(ge(0)))
     sample_count: int | None = field(default=None, validator=optional(ge(0)))

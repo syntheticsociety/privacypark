@@ -70,7 +70,7 @@ def _environment_versions() -> dict[str, str]:
 def manifest_paths(cfg: WorkflowConfig) -> list[Path]:
     """Return the manifest file for each configured module that writes checkpoints."""
     modules = converter.unstructure(cfg)["modules"]
-    return [Path(module["output_path"]) / MANIFEST_NAME for module in modules.values() if module]
+    return [Path(module["output_dir"]) / MANIFEST_NAME for module in modules.values() if module]
 
 
 def _differences(recorded: Any, current: Any, path: str = "") -> list[str]:

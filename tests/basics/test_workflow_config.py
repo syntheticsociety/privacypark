@@ -27,6 +27,16 @@ def test_cpu_pool_minimum() -> None:
     assert structure_workflow_config({}).settings.num_cpus is None
 
 
+@pytest.mark.parametrize(("value", "key"), [
+    ({"settings": {"log_dir": None}}, "log_dir"),
+    ({"modules": {"generation": {"output_dir": None}}}, "output_dir"),
+    ({"modules": {"generation": {"output_path": "out"}}}, "output_path"),
+])
+def test_invalid_workflow_directory(value, key) -> None:
+    with pytest.raises(ValueError, match=key):
+        structure_workflow_config(value)
+
+
 def test_timeout_defaults() -> None:
     assert structure_workflow_config({}).settings.timeout == 3600
     assert structure_workflow_config({"settings": {"timeout": None}}).settings.timeout is None
@@ -140,7 +150,7 @@ class TestGeneratorNames:
             {
                 "settings": {"seed": 1, "num_gpus": 0},
                 "generators": {name: {"model": "builtin:indhist"}},
-                "modules": {"generation": {"output_path": "out"}},
+                "modules": {"generation": {"output_dir": "out"}},
             }
         )
 
@@ -159,6 +169,6 @@ class TestGeneratorNames:
                 {
                     "settings": {"seed": 1, "num_gpus": 0},
                     "generators": {"hist": {"model": "builtin:indhist", "name": "other"}},
-                    "modules": {"generation": {"output_path": "out"}},
+                    "modules": {"generation": {"output_dir": "out"}},
                 }
             )

@@ -175,7 +175,7 @@ def _workflow(tmp_path: Path, rows: str, *, sample_count: int | None) -> Workflo
     return WorkflowConfig(
         dataset=Dataset(filename=str(data_dir / "*.csv"), domain=str(data_dir / "*.json")),
         modules=Modules(
-            generation=GenerationModule(output_path=str(tmp_path / "out"), reps=1, sample_count=sample_count)
+            generation=GenerationModule(output_dir=str(tmp_path / "out"), reps=1, sample_count=sample_count)
         ),
         generators={"g": Generator(model="dpart:privbayes", name="g")},
     )
@@ -219,7 +219,7 @@ def test_a_run_without_generators_is_refused_before_anything_is_written(tmp_path
             "settings": {"seed": 1, "num_gpus": 0, "modules": ["modules.generation"]},
             "dataset": {"filename": str(tmp_path / "acs.csv"), "domain": str(tmp_path / "acs.json")},
             "generators": {},
-            "modules": {"generation": {"output_path": str(tmp_path / "evaluation")}},
+            "modules": {"generation": {"output_dir": str(tmp_path / "evaluation")}},
         }
     )
 

@@ -1028,7 +1028,7 @@ def test_generator_timeout_overrides_workflow_timeout(tmp_path: Path) -> None:
     (out / "rep=0").mkdir(parents=True)
     (out / "rep=0" / "alpha.sample.csv").write_text("x\n1\n")
     (out / "rep=0" / "alpha.sample.csv.json").write_text("{}")
-    cfg = WorkflowConfig(modules=Modules(generation=GenerationModule(output_path=str(out), reps=1)))
+    cfg = WorkflowConfig(modules=Modules(generation=GenerationModule(output_dir=str(out), reps=1)))
     flow = GeneratorFlow("module.generation", cfg, ui=None)
     generator = Generator(model="builtin:head", name="g", timeout=5)
 
@@ -1164,7 +1164,7 @@ def test_a_repetition_with_no_samples_is_reported(tmp_path: Path) -> None:
         {
             "settings": {"seed": 1, "num_gpus": 0, "num_cpus": 1},
             "generators": {"hist": {"model": "builtin:indhist"}},
-            "modules": {"generation": {"output_path": str(tmp_path / "out"), "reps": 1}},
+            "modules": {"generation": {"output_dir": str(tmp_path / "out"), "reps": 1}},
         }
     )
     (tmp_path / "out" / "rep=0").mkdir(parents=True)

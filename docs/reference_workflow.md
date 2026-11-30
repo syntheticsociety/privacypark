@@ -63,10 +63,10 @@ Modules that will be executed, in order. Include `generation` or `modules.genera
 
 ### log_dir
 
-**Type:** directory path (string), or `null`<br>
-**Default:** `null`
+**Type:** directory path (string)<br>
+**Default:** `./logs/`
 
-The directory used for logs. If `null`, the defaults to `${config_dir:}/logs/`. For each invocation of privacypark a log file will be created.
+Directory for workflow logs. Relative paths resolve from the directory containing the workflow file.
 
 ### timeout
 
@@ -183,18 +183,18 @@ Example:
 ```yaml
 modules:
   generation:
-    output_path: ${config_dir:}/generation/
+    output_dir: ./generation/
     reps: 1
     synth_count: null
     sample_count: null
 ```
 
-#### output_path
+#### output_dir
 
 **Type:** directory path (string)<br>
 **Default:** `./generation/`
 
-Directory used for the generation files.
+Directory for generation files. Relative paths resolve from the directory containing the workflow file.
 
 #### reps
 
