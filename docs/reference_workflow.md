@@ -125,7 +125,7 @@ generators:
       n_critic: 0
     gen_params:
       gen_batch: 32
-    num_gpus: 0.4
+    gpu_share: 0.4
     timeout: 300
 ```
 
@@ -157,12 +157,12 @@ Set the model specific parameters at fit time. See the respective models for opt
 
 Set the model specific parameters at gen time. See the respective models for options.
 
-### num_gpus
+### gpu_share
 
 **Type:** float from `0` to `1` inclusive, or `null`<br>
 **Default:** `null`
 
-Overwrites the GPU-share that the generator uses. If null, the provider's dfault share for that model is used.
+Overwrites the GPU-share that the generator uses. If null, the provider's default share for that model is used.
 
 ### timeout
 

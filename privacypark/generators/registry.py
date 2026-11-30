@@ -98,12 +98,12 @@ class GeneratorRegistry:
     @classmethod
     def resolve_config(cls, generator: Generator) -> tuple[ProviderConfig, str]:
         config, model = cls.resolve_provider(generator.model)
-        if generator.num_gpus is None:
+        if generator.gpu_share is None:
             return config, model
-        if generator.num_gpus > 0 and config.num_gpus == 0:
+        if generator.gpu_share > 0 and config.num_gpus == 0:
             provider = generator.model.split(":", 1)[0]
-            raise CPUOnlyProviderError(generator.name or generator.model, provider, generator.num_gpus)
-        return replace(config, num_gpus=float(generator.num_gpus)), model
+            raise CPUOnlyProviderError(generator.name or generator.model, provider, generator.gpu_share)
+        return replace(config, num_gpus=float(generator.gpu_share)), model
 
     @classmethod
     def iter_pixi_envs(cls, generators: Iterable[Generator], *, has_gpus: bool) -> list[str]:

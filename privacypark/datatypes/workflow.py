@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from attrs import Factory, define, field, fields
-from attrs.validators import ge, gt, lt, optional
+from attrs.validators import ge, gt, le, lt, optional
 from cattrs.gen import make_dict_structure_fn, override
 
 from .converters import converter, structure
@@ -107,8 +107,8 @@ class Generator:
     model_params: dict[str, Any] = Factory(dict)
     gen_params: dict[str, Any] = Factory(dict)
     fit_params: dict[str, Any] = Factory(dict)
-    # Overrides the provider's GPU  allocation
-    num_gpus: float | None = field(default=None, validator=optional(ge(0)))
+    # Fraction of one GPU requested by each worker.
+    gpu_share: float | None = field(default=None, validator=optional([ge(0), le(1)]))
     timeout: int | None = field(default=None, validator=optional(gt(0)))
     name: str | None = None  # set by the orchestrator from the key under 'generators:'
 

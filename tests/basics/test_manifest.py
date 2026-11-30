@@ -78,7 +78,7 @@ def test_preprocessing_mismatch(tmp_path: Path, mocker, version, force) -> None:
         ({}, {"generators.h": {"model": "builtin:head"}}, r"generators\.h: added"),
         (
             {"generators.g": {"model": "rap:rap"}},
-            {"generators.g": {"model": "rap:rap", "num_gpus": 0}},
+            {"generators.g": {"model": "rap:rap", "gpu_share": 0}},
             r"generators\.g\.cpu_only: False -> True",
         ),
     ],
@@ -103,7 +103,7 @@ def test_resume_mismatch(tmp_path: Path, before, after, difference) -> None:
         ("settings.attempts", 1),
         ("settings.timeout", 60),
         ("modules.generation", {"reps": 3}),
-        ("generators.g", {"model": "rap:rap", "num_gpus": 0.25}),
+        ("generators.g", {"model": "rap:rap", "gpu_share": 0.25}),
         ("generators.g", {"model": "rap:rap", "timeout": 60}),
     ],
     ids=["cpus", "gpus", "logs", "modules", "attempts", "timeout", "reps", "gpu-share", "generator-timeout"],

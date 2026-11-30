@@ -111,16 +111,24 @@ class TestGeneratorGpuOverride:
     def _config(**generator) -> object:
         return structure_workflow_config({"generators": {"g": {"model": "builtin:resample", **generator}}})
 
-    @pytest.mark.parametrize("num_gpus", [0, 0.5, 1, None])
-    def test_valid_gpu_override(self, num_gpus: float | None) -> None:
-        assert self._config(num_gpus=num_gpus).generators["g"].num_gpus == num_gpus
+    @pytest.mark.parametrize("gpu_share", [0, 0.5, 1, None])
+    def test_valid_gpu_override(self, gpu_share: float | None) -> None:
+        assert self._config(gpu_share=gpu_share).generators["g"].gpu_share == gpu_share
 
     def test_default_gpu_override(self) -> None:
-        assert self._config().generators["g"].num_gpus is None
+        assert self._config().generators["g"].gpu_share is None
 
     def test_negative_gpu_override(self) -> None:
-        with pytest.raises(ValueError, match=r"'num_gpus' must be"):
-            self._config(num_gpus=-1)
+        with pytest.raises(ValueError, match=r"'gpu_share' must be"):
+            self._config(gpu_share=-1)
+
+    def test_generator_rejects_num_gpus(self) -> None:
+        with pytest.raises(ValueError, match="num_gpus"):
+            self._config(num_gpus=0.25)
+
+    def test_share_above_one(self) -> None:
+        with pytest.raises(ValueError, match="gpu_share"):
+            self._config(gpu_share=1.5)
 
 
 class TestGeneratorNames:

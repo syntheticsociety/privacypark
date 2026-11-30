@@ -160,20 +160,20 @@ def test_hardware_environments() -> None:
     ids=["default", "cpu", "gpu"],
 )
 def test_gpu_override(override, share, environment) -> None:
-    config, _ = GeneratorRegistry.resolve_config(Generator(model="synthcity:ctgan", num_gpus=override))
+    config, _ = GeneratorRegistry.resolve_config(Generator(model="synthcity:ctgan", gpu_share=override))
     assert config.num_gpus == share
     assert config.env_for(has_gpus=True) == environment
 
 
 def test_cpu_only_override() -> None:
-    with pytest.raises(CPUOnlyProviderError, match=r"'bench' sets num_gpus=1.*'dpart' is CPU-only"):
-        GeneratorRegistry.resolve_config(Generator(model="dpart:privbayes", name="bench", num_gpus=1))
+    with pytest.raises(CPUOnlyProviderError, match=r"'bench' sets gpu_share=1.*'dpart' is CPU-only"):
+        GeneratorRegistry.resolve_config(Generator(model="dpart:privbayes", name="bench", gpu_share=1))
 
 
 def test_mixed_environments() -> None:
     generators = [
-        Generator(model="synthcity:ctgan", name="ctgan-gpu", num_gpus=1),
-        Generator(model="synthcity:ctgan", name="ctgan-cpu", num_gpus=0),
+        Generator(model="synthcity:ctgan", name="ctgan-gpu", gpu_share=1),
+        Generator(model="synthcity:ctgan", name="ctgan-cpu", gpu_share=0),
     ]
     assert GeneratorRegistry.iter_pixi_envs(generators, has_gpus=True) == ["env-synthcity", "env-synthcity-cpu"]
 
