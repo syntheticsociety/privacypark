@@ -1,17 +1,16 @@
 # Generate your first synthetic dataset
-_This tutorial has been generated using GPT-6.2 and verified by Jorrit_
 
-We’ll use PrivacyPark to generate six fictional clinic visits from a four-row CSV and inspect the generated visits.
+We will create a fictional dataset of medical visits, use PrivacyPark to a synthetic dataset and inspect the synthetic dataset.
 
-Follow the [installation instructions](guide_installation.md), then run the commands below from the root of the PrivacyPark repository in the same terminal.
+First, install PrivacyPark by following the [installation instructions](guide_installation.md). Then open a terminal and follow the instructions in this terminal.
 
 ## Create the input CSV
 
-Make a fresh directory for this walkthrough and write four fictional clinic visits into it.
+Create a fresh directory and place in it a csv file with four fictional medical visits.
 
 ```bash
 mkdir -p workspace
-tutorial_dir=$(mktemp -d workspace/generation-tutorial.XXXXXXXX)
+tutorial_dir=$(mktemp -d workspace/generation-tutorial.XXX)
 cat > "$tutorial_dir/visits.csv" <<'CSV'
 visit_reason,age_years
 asthma follow-up,47
@@ -19,14 +18,19 @@ asthma follow-up,68
 blood pressure review,59
 blood pressure review,73
 CSV
+```
+
+Inspect the created dataset.
+
+```bash
 cat "$tutorial_dir/visits.csv"
 ```
 
-The terminal shows the header and the four visits you just wrote. Notice which ages appear with each visit reason.
+The terminal shows the column names, and the four fictional medical visits. Notice that we have two different types of features: `visit_reason` is nominal and `age_years` is continuous. PrivacyPark does not infer feature-types, but rather requires us to describe the dataset.
 
-## Describe the columns
+## Describe the dataset
 
-Create the domain file. `visit_reason` is a category label, so we’ll mark it as `nominal`. `age_years` is numeric, so we’ll mark it as `continuous` in PrivacyPark’s domain file. Write the ages as whole numbers in the CSV, as shown above.
+Create a domain file that describes the dataset. The domain file should at minimum define `features`; a mapping from the column name to the feature type. 
 
 ```bash
 cat > "$tutorial_dir/visits-domain.json" <<'JSON'
@@ -37,10 +41,15 @@ cat > "$tutorial_dir/visits-domain.json" <<'JSON'
   }
 }
 JSON
-ls "$tutorial_dir"
 ```
 
-You should see `visits-domain.json` and `visits.csv`. The two names under `features` match the CSV header.
+See the [domain file reference](reference_workflow) for the full specification.
+
+Now that we have created the domain file, we should see both `visits-domain.json` and `visits.csv` in our tutorial directory. Run `ls` to verify this.
+
+```bash
+ls "$tutorial_dir"
+```
 
 ## Generate six visits
 
@@ -71,8 +80,14 @@ modules:
     output_path: ${workdir:}/generation-6
 YAML
 
+```
+
+Run PrivacyPark to generate the synthetic dataset. This should take a few seconds.
+
+```bash
 pixi run --frozen privacypark "$tutorial_dir/workflow.yaml" --no-rich-ui
 ```
+
 
 When the command finishes, open the generated CSV.
 
@@ -80,7 +95,7 @@ When the command finishes, open the generated CSV.
 cat "$tutorial_dir/generation-6/rep=0/model=independent/visits.sample.synthetic.csv"
 ```
 
-You should see six rows below the header.
+You should see the following output.
 
 ```csv
 visit_reason,age_years
@@ -91,5 +106,3 @@ blood pressure review,73
 asthma follow-up,59
 asthma follow-up,73
 ```
-
-Look at the first visit. The generator paired an asthma follow-up with age 73 by sampling `visit_reason` and `age_years` independently. That combination is absent from the source, and the ages in the generated CSV are still whole numbers.
