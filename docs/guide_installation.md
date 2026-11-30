@@ -3,6 +3,11 @@
 This guide shows you how to install privacypark.
 
 
+## System requirements
+- **Supported systems:** The CPU environments support Linux x86-64 and ARM64. CUDA environments require Linux
+  x86-64 and a CUDA 13-compatible driver.
+- **Environment compatibility:** Provider environments target a range of Python versions (3.10–3.14). The default and test environments use Python 3.14.
+
 ## Prerequisites
 Before installing PrivacyPark, ensure you have:
 
