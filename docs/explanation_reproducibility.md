@@ -1,4 +1,4 @@
-# Reproducibility
+# Reproducibility in PrivacyPark
 
 PrivacyPark makes a best-effort attempt at ensuring reproducibility, but this is difficult.
 Setting `settings.seed` derives each run's seed from the workflow seed, repetition, generator name, and sample file so that two runs of the same workflow output the same synthetic files while repetitions stay independent.

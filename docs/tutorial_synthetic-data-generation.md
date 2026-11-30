@@ -43,7 +43,7 @@ cat > "$tutorial_dir/visits-domain.json" <<'JSON'
 JSON
 ```
 
-See the [domain file reference](reference_workflow) for the full specification.
+See the [domain file reference](reference_domain.md) for the full specification.
 
 Now that we have created the domain file, we should see both `visits-domain.json` and `visits.csv` in our tutorial directory. Run `ls` to verify this.
 
@@ -51,7 +51,7 @@ Now that we have created the domain file, we should see both `visits-domain.json
 ls "$tutorial_dir"
 ```
 
-## Generate six visits
+## Generate the synthetic data
 
 Create a workflow that uses all four input rows and runs the built-in independent histograms generator once on CPU. We’ll call this generator `independent`.
 

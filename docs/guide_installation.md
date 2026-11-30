@@ -1,7 +1,6 @@
-# Installation
+# Installation guide
 
-This guide shows you how to install privacypark.
-
+This guide shows you how to install privacypark. 
 
 ## System requirements
 - **Supported systems:** The CPU environments support Linux x86-64 and ARM64. CUDA environments require Linux
@@ -15,7 +14,7 @@ Before installing PrivacyPark, ensure you have:
 - Git
 - For GPU support: a CUDA driver (13+) on Linux x86-64
 
-### Development Installation
+## Installation
 
 ```bash
 git clone https://github.com/synthetic-society/privacypark.git

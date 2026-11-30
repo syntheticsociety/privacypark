@@ -1,6 +1,6 @@
 # The generation module
 
-The generation module is responsible for creating synthetic datasets. See (Generate your first synthetic dataset)[tutorial_synthetic-data-generation.md] for a tutorial.
+The generation module is responsible for creating synthetic datasets. See [Generate your first synthetic dataset](tutorial_synthetic-data-generation.md) for a tutorial.
 
 ## Output Layout
 
