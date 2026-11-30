@@ -106,7 +106,7 @@ path(s) to the dataset files in CSV format. Paths may be absolute or may use glo
 **Type:** path or glob pattern (string), or a list of these<br>
 **Required:** One matching domain file per dataset.
 
-path(s) to the dataset domain files in json format. See ==TODO: Domain JSON reference== for the syntax. Paths may be absolute or may use glob. ${workdir:} expands to the directory of the config file.
+path(s) to the dataset domain files in json format. See [domain file reference](reference_domain.md) for the syntax. Paths may be absolute or may use glob. ${workdir:} expands to the directory of the config file.
 
 ## generators
 **Type:** nonempty, single folder name as string<br>
