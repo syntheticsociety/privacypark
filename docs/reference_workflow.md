@@ -192,7 +192,7 @@ modules:
 #### output_path
 
 **Type:** directory path (string)<br>
-**Default:** `./evaluation/`
+**Default:** `./generation/`
 
 Directory used for the generation files.
 

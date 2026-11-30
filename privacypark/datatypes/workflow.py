@@ -119,7 +119,7 @@ converter.register_structure_hook(Generator, make_dict_structure_fn(Generator, c
 
 @define
 class GenerationModule:
-    output_path: str = "./evaluation/"
+    output_path: str = "./generation/"
     reps: int = field(default=1, validator=ge(1))  # with ge(0), the workflow would succeed without any generation
     synth_count: int | None = field(default=None, validator=optional(ge(0)))
     sample_count: int | None = field(default=None, validator=optional(ge(0)))
