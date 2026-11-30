@@ -66,7 +66,7 @@ Modules that will be executed, in order. Include `generation` or `modules.genera
 **Type:** directory path (string), or `null`<br>
 **Default:** `null`
 
-The directory used for logs. If `null`, the defaults to `${workdir:}/logs/`. For each invocation of privacypark a log file will be created.
+The directory used for logs. If `null`, the defaults to `${config_dir:}/logs/`. For each invocation of privacypark a log file will be created.
 
 ### timeout
 
@@ -90,8 +90,8 @@ Total worker attempts per generator, repetition and sample. The number of attemp
 Example:
 ```yaml
 dataset:
-  filename: ${workdir:}/data/dataset.csv
-  domain: ${workdir:}/data/dataset_domain.json
+  filename: ${config_dir:}/data/dataset.csv
+  domain: ${config_dir:}/data/dataset_domain.json
 ```
 
 ### filename
@@ -99,14 +99,14 @@ dataset:
 **Type:** path or glob pattern (string), or a list of these<br>
 **Required:** At least one matching dataset for generation.
 
-path(s) to the dataset files in CSV format. Paths may be absolute or may use glob. ${workdir:} expands to the location of the config file.
+path(s) to the dataset files in CSV format. Paths may be absolute or may use glob. ${config_dir:} expands to the location of the config file.
 
 ### domain
 
 **Type:** path or glob pattern (string), or a list of these<br>
 **Required:** One matching domain file per dataset.
 
-path(s) to the dataset domain files in json format. See [domain file reference](reference_domain.md) for the syntax. Paths may be absolute or may use glob. ${workdir:} expands to the directory of the config file.
+path(s) to the dataset domain files in json format. See [domain file reference](reference_domain.md) for the syntax. Paths may be absolute or may use glob. ${config_dir:} expands to the directory of the config file.
 
 ## generators
 **Type:** nonempty, single folder name as string<br>
@@ -183,7 +183,7 @@ Example:
 ```yaml
 modules:
   generation:
-    output_path: ${workdir:}/generation/
+    output_path: ${config_dir:}/generation/
     reps: 1
     synth_count: null
     sample_count: null

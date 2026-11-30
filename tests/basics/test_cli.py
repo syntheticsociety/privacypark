@@ -108,6 +108,20 @@ def test_unrecorded_checkpoints(recorded_workflow) -> None:
     assert not manifest_path.exists()
 
 
+def test_config_directory_resolver(tmp_path) -> None:
+    directory = tmp_path / "config"
+    directory.mkdir()
+    config = directory / "workflow.yaml"
+    config.write_text("modules:\n  generation:\n    output_path: ${config_dir:}/out\n")
+
+    subprocess.run(
+        [sys.executable, "-m", "privacypark", str(config), "--no-rich-ui"],
+        cwd=tmp_path,
+        check=True,
+    )
+    assert (directory / "out" / MANIFEST_NAME).is_file()
+
+
 def test_interrupted_confirmation(mocker, capsys, tmp_path: Path) -> None:
     mocker.patch("builtins.input", side_effect=KeyboardInterrupt)
     error = CheckpointConfigMismatchError(tmp_path / MANIFEST_NAME, ["settings.seed: 7 -> 8"])

@@ -65,8 +65,8 @@ settings:
     - modules.generation
 
 dataset:
-  filename: ${workdir:}/visits.csv
-  domain: ${workdir:}/visits-domain.json
+  filename: ${config_dir:}/visits.csv
+  domain: ${config_dir:}/visits-domain.json
 
 generators:
   independent:
@@ -77,7 +77,7 @@ modules:
     reps: 1
     sample_count: null
     synth_count: 6
-    output_path: ${workdir:}/generation-6
+    output_path: ${config_dir:}/generation-6
 YAML
 
 ```
