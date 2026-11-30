@@ -1,6 +1,6 @@
 # Catalogue of providers and generators
 
-See [MODELS.md](MODELS.md) for further details on all supported model and privacy parameters.
+See [How PrivacyPark runs each model](explanation_models.md) for further details on all supported model and privacy parameters.
 
 | Provider | Generator | Naming | Privacy Parameters |
 |----------|-----------|--------|-------------------|
