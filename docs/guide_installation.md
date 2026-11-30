@@ -1,5 +1,15 @@
 # Installation
 
+This guide shows you how to install privacypark.
+
+
+## Prerequisites
+Before installing PrivacyPark, ensure you have:
+
+- [pixi](https://pixi.prefix.dev/latest/) package manager
+- Git
+- For GPU support: a CUDA driver (13+) on Linux x86-64
+
 ### Development Installation
 
 ```bash
