@@ -22,7 +22,7 @@ def _config(tmp_path: Path, **overrides):
         "settings": {"seed": 7, "num_cpus": 2, "modules": ["generation"]},
         "dataset": {"filename": str(tmp_path / "df.csv"), "domain": str(tmp_path / "df.json")},
         "generators": {"g": {"model": "builtin:resample"}},
-        "modules": {"generation": {"output_path": str(tmp_path / "out"), "reps": 1}},
+        "modules": {"generation": {"output_dir": str(tmp_path / "out"), "reps": 1}},
     }
     for dotted, value in overrides.items():
         section, key = dotted.split(".", 1)
@@ -78,7 +78,7 @@ def test_preprocessing_mismatch(tmp_path: Path, mocker, version, force) -> None:
         ({}, {"generators.h": {"model": "builtin:head"}}, r"generators\.h: added"),
         (
             {"generators.g": {"model": "rap:rap"}},
-            {"generators.g": {"model": "rap:rap", "num_gpus": 0}},
+            {"generators.g": {"model": "rap:rap", "gpu_share": 0}},
             r"generators\.g\.cpu_only: False -> True",
         ),
     ],
@@ -103,7 +103,7 @@ def test_resume_mismatch(tmp_path: Path, before, after, difference) -> None:
         ("settings.attempts", 1),
         ("settings.timeout", 60),
         ("modules.generation", {"reps": 3}),
-        ("generators.g", {"model": "rap:rap", "num_gpus": 0.25}),
+        ("generators.g", {"model": "rap:rap", "gpu_share": 0.25}),
         ("generators.g", {"model": "rap:rap", "timeout": 60}),
     ],
     ids=["cpus", "gpus", "logs", "modules", "attempts", "timeout", "reps", "gpu-share", "generator-timeout"],
@@ -111,12 +111,25 @@ def test_resume_mismatch(tmp_path: Path, before, after, difference) -> None:
 def test_operational_resume(tmp_path: Path, key, value) -> None:
     before = {"generators.g": {"model": "rap:rap"}}
     if key == "modules.generation":
-        value = {"output_path": str(tmp_path / "out"), **value}
+        value = {"output_dir": str(tmp_path / "out"), **value}
     check_workflow_manifest(_config(tmp_path, **before))
     path = tmp_path / "out" / MANIFEST_NAME
     original = path.read_bytes()
     check_workflow_manifest(_config(tmp_path, **{**before, key: value}))
     assert path.read_bytes() == original
+
+
+def test_resume_rejects_old_output_path(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    check_workflow_manifest(cfg)
+    path = tmp_path / "out" / MANIFEST_NAME
+    recorded = json.loads(path.read_text())
+    generation = recorded["modules"]["generation"]
+    generation.pop("output_dir")
+    generation["output_path"] = "./out"
+    path.write_text(json.dumps(recorded))
+    with pytest.raises(CheckpointConfigMismatchError, match="output_path"):
+        check_workflow_manifest(cfg)
 
 
 def test_force_resume(tmp_path: Path, caplog) -> None:

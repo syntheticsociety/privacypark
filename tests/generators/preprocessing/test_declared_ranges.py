@@ -154,7 +154,7 @@ async def test_sampling_rejects_out_of_bounds_data(tmp_path: Path) -> None:
     )
     cfg = WorkflowConfig(
         dataset=Dataset(filename=str(tmp_path / "alpha.csv"), domain=str(tmp_path / "alpha.json")),
-        modules=Modules(generation=GenerationModule(output_path=str(tmp_path / "out"), sample_count=1)),
+        modules=Modules(generation=GenerationModule(output_dir=str(tmp_path / "out"), sample_count=1)),
     )
 
     with pytest.raises(ValueError, match="outside its configured range"):

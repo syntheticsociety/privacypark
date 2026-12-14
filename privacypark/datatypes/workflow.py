@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from attrs import Factory, define, field, fields
-from attrs.validators import ge, gt, lt, optional
+from attrs.validators import ge, gt, le, lt, optional
 from cattrs.gen import make_dict_structure_fn, override
 
 from .converters import converter, structure
@@ -56,18 +56,24 @@ def _expand_glob(value: str | list[str]) -> list[Path]:
     return sorted(matches)
 
 
+def _directory(value: str, *, key: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{key} expected a directory path string, got {type(value).__name__}")
+    return value
+
+
 @define
 class Settings:
-    num_cpus: int | None = field(default=None, validator=optional(ge(0)))
+    num_cpus: int | None = field(default=None, validator=optional(ge(1)))
     num_gpus: int | None = field(default=None, validator=optional(ge(0)))  # None detects CUDA devices, 0 disables them
     # numpy.random.seed only accepts 0 <= seed < 2**32
     seed: int | None = field(default=None, validator=optional([ge(0), lt(2**32)]))
     deterministic: bool = False  # opt-in GPU determinism for torch/cuDNN (slower)
     modules: list[str] = field(factory=list, converter=_module_names)
-    log_dir: str | None = None
+    log_dir: str = field(default="./logs/", converter=partial(_directory, key="log_dir"))
     # Seconds a generator may run for once it starts, before it is stopped. null lets it run on
     timeout: int | None = field(default=3600, validator=optional(gt(0)))
-    # Retry attempts for a generator (we retry workers if killed or timed out)
+    # Total worker attempts per generator, repetition and sample, including workflow restarts
     attempts: int = field(default=3, validator=ge(1))
 
 
@@ -107,8 +113,8 @@ class Generator:
     model_params: dict[str, Any] = Factory(dict)
     gen_params: dict[str, Any] = Factory(dict)
     fit_params: dict[str, Any] = Factory(dict)
-    # Overrides the provider's GPU  allocation
-    num_gpus: float | None = field(default=None, validator=optional(ge(0)))
+    # Fraction of one GPU requested by each worker.
+    gpu_share: float | None = field(default=None, validator=optional([ge(0), le(1)]))
     timeout: int | None = field(default=None, validator=optional(gt(0)))
     name: str | None = None  # set by the orchestrator from the key under 'generators:'
 
@@ -119,7 +125,7 @@ converter.register_structure_hook(Generator, make_dict_structure_fn(Generator, c
 
 @define
 class GenerationModule:
-    output_path: str = "./evaluation/"
+    output_dir: str = field(default="./generation/", converter=partial(_directory, key="output_dir"))
     reps: int = field(default=1, validator=ge(1))  # with ge(0), the workflow would succeed without any generation
     synth_count: int | None = field(default=None, validator=optional(ge(0)))
     sample_count: int | None = field(default=None, validator=optional(ge(0)))

@@ -66,7 +66,7 @@ def test_requires_a_privacy_budget(model_params, mocker):
 
 @pytest.mark.parametrize(
     ("model_name", "excluded"),
-    [("tablediffusion", "quantiles"), ("wgan", "ranges"), ("pategan", "ranges")],
+    [("tablediffusion", "quantiles"), ("wgan", "ranges"), ("pategan", "ranges"), ("dpautogan", "ranges")],
 )
 def test_privacy_status(model_name, excluded, mocker, caplog):
     actor = TableDiffusionActor(model_name)

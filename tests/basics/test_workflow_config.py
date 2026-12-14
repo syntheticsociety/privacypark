@@ -20,6 +20,23 @@ def test_valid_seed(seed: int | None) -> None:
     assert cfg.settings.seed == seed
 
 
+def test_cpu_pool_minimum() -> None:
+    with pytest.raises(ValueError, match="num_cpus"):
+        structure_workflow_config({"settings": {"num_cpus": 0}})
+    assert structure_workflow_config({"settings": {"num_cpus": 1}}).settings.num_cpus == 1
+    assert structure_workflow_config({}).settings.num_cpus is None
+
+
+@pytest.mark.parametrize(("value", "key"), [
+    ({"settings": {"log_dir": None}}, "log_dir"),
+    ({"modules": {"generation": {"output_dir": None}}}, "output_dir"),
+    ({"modules": {"generation": {"output_path": "out"}}}, "output_path"),
+])
+def test_invalid_workflow_directory(value, key) -> None:
+    with pytest.raises(ValueError, match=key):
+        structure_workflow_config(value)
+
+
 def test_timeout_defaults() -> None:
     assert structure_workflow_config({}).settings.timeout == 3600
     assert structure_workflow_config({"settings": {"timeout": None}}).settings.timeout is None
@@ -104,16 +121,24 @@ class TestGeneratorGpuOverride:
     def _config(**generator) -> object:
         return structure_workflow_config({"generators": {"g": {"model": "builtin:resample", **generator}}})
 
-    @pytest.mark.parametrize("num_gpus", [0, 0.5, 1, None])
-    def test_valid_gpu_override(self, num_gpus: float | None) -> None:
-        assert self._config(num_gpus=num_gpus).generators["g"].num_gpus == num_gpus
+    @pytest.mark.parametrize("gpu_share", [0, 0.5, 1, None])
+    def test_valid_gpu_override(self, gpu_share: float | None) -> None:
+        assert self._config(gpu_share=gpu_share).generators["g"].gpu_share == gpu_share
 
     def test_default_gpu_override(self) -> None:
-        assert self._config().generators["g"].num_gpus is None
+        assert self._config().generators["g"].gpu_share is None
 
     def test_negative_gpu_override(self) -> None:
-        with pytest.raises(ValueError, match=r"'num_gpus' must be"):
-            self._config(num_gpus=-1)
+        with pytest.raises(ValueError, match=r"'gpu_share' must be"):
+            self._config(gpu_share=-1)
+
+    def test_generator_rejects_num_gpus(self) -> None:
+        with pytest.raises(ValueError, match="num_gpus"):
+            self._config(num_gpus=0.25)
+
+    def test_share_above_one(self) -> None:
+        with pytest.raises(ValueError, match="gpu_share"):
+            self._config(gpu_share=1.5)
 
 
 class TestGeneratorNames:
@@ -125,7 +150,7 @@ class TestGeneratorNames:
             {
                 "settings": {"seed": 1, "num_gpus": 0},
                 "generators": {name: {"model": "builtin:indhist"}},
-                "modules": {"generation": {"output_path": "out"}},
+                "modules": {"generation": {"output_dir": "out"}},
             }
         )
 
@@ -144,6 +169,6 @@ class TestGeneratorNames:
                 {
                     "settings": {"seed": 1, "num_gpus": 0},
                     "generators": {"hist": {"model": "builtin:indhist", "name": "other"}},
-                    "modules": {"generation": {"output_path": "out"}},
+                    "modules": {"generation": {"output_dir": "out"}},
                 }
             )

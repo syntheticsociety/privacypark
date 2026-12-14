@@ -68,7 +68,7 @@ class TestDataTransformation:
             {
                 "features": {"manual": "ordinal", "automatic": "ordinal"},
                 "features_categories": {"manual": ["low", "high"]},
-                "preprocessing": {"missing_ordinal_categories_in_data": "ignore"},
+                "preprocessing": {"ordinal": {"category_definition": "ignore", "unobserved_categories": "ignore"}},
             }
         )
 
@@ -82,7 +82,7 @@ class TestDataTransformation:
             {
                 "features": {"size": "ordinal"},
                 "features_categories": {"size": ["small", "medium", "large"]},
-                "preprocessing": {"missing_ordinal_categories_in_data": "warn"},
+                "preprocessing": {"ordinal": {"category_definition": "warn"}},
             }
         )
         data = pd.DataFrame({"size": ["small", "huge", "large"]})
@@ -103,8 +103,7 @@ class TestDataTransformation:
                 "features": {"category": "ordinal"},
                 "features_categories": {"category": ["alpha", "beta", "gamma", "delta"]},
                 "preprocessing": {
-                    "missing_ordinal_categories": "ignore",
-                    "missing_ordinal_categories_in_data": "ignore",
+                    "ordinal": {"unobserved_categories": "ignore"},
                 },
             }
         )
@@ -443,7 +442,7 @@ class TestPropertyBased:
                         "value é": "continuous",
                     },
                     "features_categories": {"size": ["small", "medium", "large"]},
-                    "preprocessing": {"missing_ordinal_categories_in_data": "ignore"},
+                    "preprocessing": {"ordinal": {"category_definition": "ignore", "unobserved_categories": "ignore"}},
                 }
             ),
         )
@@ -571,60 +570,91 @@ class TestDomainConfigValidation:
                 {
                     "features": {"size": "ordinal"},
                     "features_categories": {"size": []},
-                    "preprocessing": {"missing_ordinal_categories": "error"},
+                    "preprocessing": {"ordinal": {"category_definition": "error"}},
                 }
             )
 
-    @pytest.mark.parametrize(("action", "warns"), [(None, True), ("ignore", False)])
-    def test_an_ordinal_without_an_order_warns_by_default(self, action, warns, caplog) -> None:
-        domain: dict = {"features": {"severity": "ordinal"}}
-        if action:
-            domain["preprocessing"] = {"missing_ordinal_categories": action}
-
-        with caplog.at_level(logging.WARNING):
-            DomainConfig.from_dict(domain)
-
+    @pytest.mark.parametrize(("action", "warns"), [("warn", True), ("ignore", False)])
+    def test_missing_order_can_fall_back_to_sorted_labels(self, action, warns, caplog) -> None:
+        config = DomainConfig.from_dict({
+            "features": {"severity": "ordinal"},
+            "preprocessing": {"ordinal": {"category_definition": action}},
+        })
+        data = pd.DataFrame({"severity": ["z", "a"]})
+        encoded, _ = encode(data, config, "OrdinalEncoder", "minmax")
+        assert encoded.iloc[:, 0].tolist() == [1, 0]
         assert ("Missing category ordering" in caplog.text) is warns
 
-    def test_an_ordinal_without_an_order_can_be_made_an_error(self) -> None:
+    def test_missing_order_is_an_error_by_default(self) -> None:
         with pytest.raises(ValueError, match="Missing category ordering"):
-            DomainConfig.from_dict(
-                {"features": {"severity": "ordinal"}, "preprocessing": {"missing_ordinal_categories": "error"}}
-            )
+            DomainConfig.from_dict({"features": {"severity": "ordinal"}})
+
+    @pytest.mark.parametrize("declaration", [{}, {"x": []}])
+    def test_missing_nominal_categories_are_inferred(self, declaration, caplog) -> None:
+        config = DomainConfig.from_dict({"features": {"x": "nominal"}, "features_categories": declaration})
+        frame = pd.DataFrame({"x": ["b", "a", None]})
+        config.validate_dataset(frame)
+        assert domain_summary(frame, config)["x"]["categories"] == ["b", "a"]
+        assert not caplog.records
 
 
 class TestCategoryMismatch:
-    @staticmethod
-    def _domain(action: str = "error") -> DomainConfig:
-        return DomainConfig.from_dict(
-            {
-                "features": {"severity": "ordinal"},
-                "features_categories": {"severity": ["mild", "moderate", "severe", "critical"]},
-                "preprocessing": {"missing_ordinal_categories_in_data": action},
-            }
+    @pytest.mark.parametrize("preprocessing", [{}, {"nominal": {}}, {"nominal": {"unobserved_categories": "error"}}])
+    def test_nominal_definition_warns_by_default(self, preprocessing, caplog) -> None:
+        config = DomainConfig.from_dict({
+            "features": {"x": "nominal"},
+            "features_categories": {"x": ["a"]},
+            "preprocessing": preprocessing,
+        })
+        config.validate_dataset(pd.DataFrame({"x": ["a", "b"]}))
+        assert "Not declared in the configuration: ['b']" in caplog.text
+
+    @pytest.mark.parametrize("feature", ["ordinal", "nominal"])
+    @pytest.mark.parametrize("definition", ["error", "warn", "ignore"])
+    @pytest.mark.parametrize("unobserved", ["error", "warn", "ignore"])
+    def test_independent_actions(self, feature, definition, unobserved, caplog) -> None:
+        config = DomainConfig.from_dict({
+            "features": {"x": feature},
+            "features_categories": {"x": ["poor", "fair", "good"]},
+            "preprocessing": {feature: {"category_definition": definition, "unobserved_categories": unobserved}},
+        })
+        frame = pd.DataFrame({"x": ["poor", "good", "excellent", None]})
+        error = ""
+        if "error" in (definition, unobserved):
+            with pytest.raises(ValueError) as caught:
+                config.validate_dataset(frame)
+            error = str(caught.value)
+        else:
+            config.validate_dataset(frame)
+        for label, action in [("excellent", definition), ("fair", unobserved)]:
+            assert (label in error) is (action == "error")
+            assert (label in caplog.text) is (action == "warn")
+
+    def test_settings_apply_only_to_the_selected_feature_type(self, caplog) -> None:
+        config = DomainConfig.from_dict({
+            "features": {"rank": "ordinal", "label": "nominal"},
+            "features_categories": {"rank": ["low", "high"], "label": ["a", "b"]},
+            "preprocessing": {"nominal": {"category_definition": "ignore", "unobserved_categories": "ignore"}},
+        })
+        with pytest.raises(ValueError, match="ordinal feature 'rank'") as caught:
+            config.validate_dataset(pd.DataFrame({"rank": ["low", "other"], "label": ["a", "c"]}))
+        assert "nominal" not in str(caught.value)
+        assert "ordinal feature 'rank'" in caplog.text
+        assert "nominal" not in caplog.text
+
+    @pytest.mark.parametrize("feature", ["ordinal", "nominal"])
+    def test_defaults_for_an_unobserved_label_and_missing_value(self, feature, caplog) -> None:
+        config = DomainConfig.from_dict(
+            {"features": {"x": feature}, "features_categories": {"x": ["a", "b"]}}
         )
-
-    def test_an_undeclared_value_fails_and_says_to_add_it(self) -> None:
-        with pytest.raises(ValueError, match="Not declared") as caught:
-            self._domain().validate_dataset(pd.DataFrame({"severity": ["mild", "fatal"]}))
-
-        message = str(caught.value)
-        assert "Not declared in the configuration: ['fatal']" in message
-        assert "add them to 'features_categories'" in message
-        assert "Declared but absent from this data" in message  # both directions in one report
-
-    def test_a_declared_category_absent_from_a_sample_warns_rather_than_failing(self, caplog) -> None:
-        with caplog.at_level(logging.WARNING):
-            self._domain().validate_dataset(pd.DataFrame({"severity": ["mild", "moderate"]}))
-
-        assert "Declared but absent from this data: ['severe', 'critical']" in caplog.text
+        config.validate_dataset(pd.DataFrame({"x": ["a", None]}))
+        assert "Declared but absent from this data: ['b']" in caplog.text
         assert "Not declared in the configuration" not in caplog.text
 
-    def test_that_direction_can_still_be_silenced(self, caplog) -> None:
-        with caplog.at_level(logging.WARNING):
-            self._domain(action="ignore").validate_dataset(pd.DataFrame({"severity": ["mild", "moderate"]}))
-
-        assert not caplog.text
+    @pytest.mark.parametrize("key", ["missing_ordinal_categories", "missing_ordinal_categories_in_data"])
+    def test_rejects_old_category_settings(self, key) -> None:
+        with pytest.raises(ValueError, match=key):
+            DomainConfig.from_dict({"features": {"x": "nominal"}, "preprocessing": {key: "warn"}})
 
 
 def test_domain_includes_absent_ordinal_categories() -> None:

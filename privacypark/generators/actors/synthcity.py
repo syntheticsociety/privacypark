@@ -16,14 +16,8 @@ from privacypark.utils.random import derive_seed
 
 PRIVACY_PARAMS = ("epsilon", "delta", "dp_epsilon", "dp_delta")
 
-# Disable plugins with known privacy or generation bugs
+# Disable plugins with known generation bugs
 DISABLED_MODELS = {
-    "aim": "synthcity re-runs AIM on the private data for every sampling attempt. "
-    "Use privatepgm:aim or dpmm:aim instead.",
-    "privbayes": "synthcity applies noise scaled for frequencies to raw counts and omits unobserved combinations "
-    "from its noisy marginals. Use dpart:privbayes or dpmm:privbayes instead.",
-    "pategan": "synthcity trains the student discriminator directly on private rows, outside the teacher "
-    "privacy accounting.",
     "great": "synthcity passes encoded values to be-great and limits generation to 100 tokens, which can "
     "truncate wide rows and prevent sampling. Use begreat:great instead.",
 }

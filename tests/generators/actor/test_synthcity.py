@@ -11,7 +11,7 @@ from privacypark.utils import random as pp_random
 from .helpers import MockModel, model_instance
 
 
-@pytest.mark.parametrize("model_name", ["aim", "privbayes", "pategan", "great"])
+@pytest.mark.parametrize("model_name", ["great"])
 def test_disabled_models_raise(model_name: str) -> None:
     with pytest.raises(ValueError, match=f"synthcity:{model_name} is disabled"):
         SynthCityActor(model_name).build_model(pd.DataFrame())

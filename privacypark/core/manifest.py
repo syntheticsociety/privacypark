@@ -22,7 +22,7 @@ log = logging.getLogger(__name__)
 MANIFEST_NAME = "workflow.manifest.json"
 _PREPROCESSING_VERSION = 1  # Bump when making breaking changes on preprocessing
 _IGNORED_SETTINGS = frozenset({"num_cpus", "num_gpus", "log_dir", "modules", "timeout", "attempts"})
-_IGNORED_GENERATOR_FIELDS = frozenset({"num_gpus", "timeout"})
+_IGNORED_GENERATOR_FIELDS = frozenset({"gpu_share", "timeout"})
 _IGNORED_MODULE_FIELDS = frozenset({"reps"})
 
 
@@ -70,7 +70,7 @@ def _environment_versions() -> dict[str, str]:
 def manifest_paths(cfg: WorkflowConfig) -> list[Path]:
     """Return the manifest file for each configured module that writes checkpoints."""
     modules = converter.unstructure(cfg)["modules"]
-    return [Path(module["output_path"]) / MANIFEST_NAME for module in modules.values() if module]
+    return [Path(module["output_dir"]) / MANIFEST_NAME for module in modules.values() if module]
 
 
 def _differences(recorded: Any, current: Any, path: str = "") -> list[str]:

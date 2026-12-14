@@ -63,6 +63,10 @@ class GeneratorProcessError(PrivacyParkError, RuntimeError):
         return self.outcome in {"timeout", "killed", "abort"}
 
 
+class AttemptsExhaustedError(PrivacyParkError, RuntimeError):
+    """The persisted worker attempt budget has been spent."""
+
+
 #: Seconds to wait before a retry, with jitter, so workers that peaked together don't do so again
 RETRY_DELAY = 30.0
 
@@ -391,7 +395,7 @@ class WorkerRunner:
             profile = self._held or profile
             failure = _classify_failure(exc)
             assert failure.error is not None
-            if profile.status in {"running", "succeeded"}:
+            if profile.status in {"running", "succeeded"} and not isinstance(exc, AttemptsExhaustedError):
                 profile.finish(self.profile_path, None, None, failure)
             self.monitor.mark_process_failed(run_id=self.run_id, error=failure.error, return_code=failure.return_code)
             raise
@@ -426,6 +430,7 @@ class WorkerRunner:
         """Write the worker's input and run it, keeping the held resources across all execution attempts."""
         profile = self._held
         assert profile is not None
+        first_attempt = self._next_attempt()
         with TemporaryDirectory(prefix="privacypark-generator-") as temp_dir:
             scratch_dir = Path(temp_dir)
             params_path, output_path, seed = await self._write_input(data, scratch_dir, bounds=bounds, domain=domain)
@@ -437,13 +442,39 @@ class WorkerRunner:
             profile.cuda_visible_devices = env["CUDA_VISIBLE_DEVICES"]
             profile.threads = int(threads) if (threads := env.get("OMP_NUM_THREADS")) else None
             return await self._run_with_retries(
-                profile, command=command, env=env, gpu_id=gpu_id, scratch_dir=scratch_dir, output_path=output_path
+                profile,
+                first_attempt=first_attempt,
+                command=command,
+                env=env,
+                gpu_id=gpu_id,
+                scratch_dir=scratch_dir,
+                output_path=output_path,
             )
+
+    def _attempt_marker(self, attempt: int) -> Path:
+        return self.profile_path.with_name(f"{self.sample_name}.attempt-{attempt}.chk")
+
+    def _next_attempt(self) -> int:
+        # Import completed failures from workflows predating the durable attempt markers.
+        if not self._attempt_marker(1).exists() and self.profile_path.exists():
+            previous = json.loads(self.profile_path.read_text(encoding="utf-8"))
+            if previous.get("run_id") == self.run_id and previous.get("status") == "failed" and (
+                previous.get("return_code") is not None or "process" in previous.get("phases", {})
+            ):
+                # Create marker 1 last so interrupted migrations can be repeated.
+                for used in range(previous.get("attempt", 1), 0, -1):
+                    self._attempt_marker(used).touch(exist_ok=True)
+
+        for attempt in range(1, self.attempts + 1):
+            if not self._attempt_marker(attempt).exists():
+                return attempt
+        raise AttemptsExhaustedError(f"[{self.run_id}] All {self.attempts} worker attempts have been used")
 
     async def _run_with_retries(
         self,
         profile: RunProfile,
         *,
+        first_attempt: int,
         command: list[str],
         env: dict[str, str],
         gpu_id: int | None,
@@ -452,7 +483,7 @@ class WorkerRunner:
     ) -> pd.DataFrame:
         """Run the worker, retrying if it fails."""
         delay = 0.0
-        for attempt in range(1, self.attempts + 1):
+        for attempt in range(first_attempt, self.attempts + 1):
             if attempt > 1:
                 profile = profile.next_attempt(attempt)
                 self._held = profile
@@ -464,10 +495,17 @@ class WorkerRunner:
                     for stale in (output_path, scratch_dir / WORKER_TIMINGS_NAME):
                         stale.unlink(missing_ok=True)
                     await asyncio.sleep(delay)
+                try:
+                    self._attempt_marker(attempt).touch(exist_ok=False)
+                except FileExistsError as exc:
+                    outcome = None  # The owner of this attempt writes its profile.
+                    raise AttemptsExhaustedError(f"[{self.run_id}] Attempt {attempt} already claimed") from exc
                 spawned_at = time.time()
                 return await self._run_attempt(
                     profile, command=command, env=env, gpu_id=gpu_id, scratch_dir=scratch_dir, output_path=output_path
                 )
+            except AttemptsExhaustedError:
+                raise
             except BaseException as exc:
                 outcome = _classify_failure(exc)
                 if not isinstance(exc, GeneratorProcessError) or attempt >= self.attempts or not exc.transient:
@@ -482,8 +520,9 @@ class WorkerRunner:
                     delay,
                 )
             finally:
-                profile.finish(self.profile_path, scratch_dir, spawned_at, outcome)
-        raise ValueError("Worker attempts must be at least 1")
+                if outcome is not None:
+                    profile.finish(self.profile_path, scratch_dir, spawned_at, outcome)
+        raise AssertionError("Retry loop ended without a result")
 
     async def _run_attempt(
         self,

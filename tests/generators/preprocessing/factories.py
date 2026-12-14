@@ -76,7 +76,8 @@ def preprocessing_cases(draw: st.DrawFn) -> tuple[pd.DataFrame, DomainConfig]:
             "features_categories": categories,
             "preprocessing": {
                 "continuous_binning": draw(st.integers(2, 32)),
-                "missing_ordinal_categories_in_data": "ignore",
+                "ordinal": {"unobserved_categories": "ignore"},
+                "nominal": {"unobserved_categories": "ignore"},
             },
         }
     )

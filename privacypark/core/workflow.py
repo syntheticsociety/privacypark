@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from attrs import evolve
 from rich.logging import RichHandler
 
 from privacypark import utils
@@ -124,7 +125,11 @@ async def run_workflow(
     confirm_override: Callable[[CheckpointConfigMismatchError], bool] | None = None,
 ) -> None:
     """Run a PrivacyPark workflow defined in a YAML configuration file."""
-    log_dir = Path(cfg.settings.log_dir).resolve() if cfg.settings.log_dir else (config_path.parent / "logs").resolve()
+    config_dir = config_path.parent.resolve()
+    log_dir = (config_dir / cfg.settings.log_dir).resolve()
+    if generation := cfg.modules.generation:
+        output_dir = (config_dir / generation.output_dir).resolve()
+        cfg = evolve(cfg, modules=evolve(cfg.modules, generation=evolve(generation, output_dir=str(output_dir))))
 
     # Resolve manifest mismatches before starting the UI or any modules.
     check_workflow_manifest(cfg, force=force, confirm_override=confirm_override)

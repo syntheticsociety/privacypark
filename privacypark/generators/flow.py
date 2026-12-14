@@ -279,7 +279,7 @@ class GeneratorFlow(AbstractModule):
 
         self.reps = module.reps
         self.synth_count = module.synth_count
-        self.output_path = Path(module.output_path)
+        self.output_path = Path(module.output_dir)
         num_cpus = cfg.settings.num_cpus if cfg.settings.num_cpus is not None else max(1, os.cpu_count() or 1)
         num_gpus = cfg.settings.num_gpus if cfg.settings.num_gpus is not None else available_gpu_count()
         self.monitor = ui.monitor if ui is not None and ui.monitor is not None else INACTIVE_MONITOR

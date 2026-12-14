@@ -52,7 +52,7 @@ def test_workflow(tmp_path: Path, rich_ui: bool, fails: bool) -> None:
                 "settings": {"seed": 7, "num_cpus": 1, "num_gpus": 0, "modules": ["generation"]},
                 "dataset": {"filename": str(tmp_path / "data.csv"), "domain": str(tmp_path / "domain.json")},
                 "generators": {"g": {"model": "builtin:missing" if fails else "builtin:resample"}},
-                "modules": {"generation": {"output_path": str(tmp_path / "out"), "synth_count": 2}},
+                "modules": {"generation": {"output_dir": str(tmp_path / "out"), "synth_count": 2}},
             }
         )
     )

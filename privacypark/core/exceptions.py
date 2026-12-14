@@ -70,8 +70,8 @@ class CPUOnlyProviderError(PrivacyParkError, ValueError):
 
     def __init__(self, generator: str, provider: str, requested: float) -> None:
         super().__init__(
-            f"Generator '{generator}' sets num_gpus={requested:g}, but provider '{provider}' is CPU-only "
-            f"and cannot use a GPU. Remove 'num_gpus' or set it to 0."
+            f"Generator '{generator}' sets gpu_share={requested:g}, but provider '{provider}' is CPU-only "
+            f"and cannot use a GPU. Remove 'gpu_share' or set it to 0."
         )
 
 

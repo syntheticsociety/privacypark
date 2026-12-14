@@ -88,7 +88,7 @@ def main(
         sys.exit(f"error: workflow configuration file does not exist: {config}")
 
     # Add custom resolver for config parent folder path
-    OmegaConf.register_new_resolver("workdir", lambda: config.parent, replace=True)
+    OmegaConf.register_new_resolver("config_dir", lambda: config.parent.resolve(), replace=True)
 
     # Load workflow configuration
     dictionary_config = OmegaConf.to_container(OmegaConf.load(config), resolve=True)
