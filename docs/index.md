@@ -7,6 +7,7 @@
 - [Installation](guide_installation.md)
 - [Generate your first synthetic dataset](tutorial_synthetic-data-generation.md)
 - [Catalogue of providers and generators](reference_provider_catalogue.md)
+- [Python API reference](api/index.md)
 
 ## Features
 
