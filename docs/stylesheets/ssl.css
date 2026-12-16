@@ -1,0 +1,119 @@
+@font-face {
+  font-family: "MD System";
+  src: url("../assets/fonts/md-system-regular.woff2") format("woff2");
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "MD System";
+  src: url("../assets/fonts/md-system-italic.woff2") format("woff2");
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "MD System";
+  src: url("../assets/fonts/md-system-semibold.woff2") format("woff2");
+  font-weight: 600;
+  font-display: swap;
+}
+
+:root {
+  --md-text-font: "MD System";
+  --md-code-font: "JetBrains Mono";
+  --md-primary-fg-color: #6b448d;
+  --md-primary-fg-color--light: #d3aff6;
+  --md-primary-fg-color--dark: #4f2a79;
+  --md-accent-fg-color: var(--md-primary-fg-color);
+  --md-accent-fg-color--transparent: #f6f1fc;
+  --md-typeset-mark-color: #fed467;
+  --ssl-divider: #e6e6e6;
+  --md-typeset-table-color: var(--ssl-divider);
+}
+
+::selection,
+.md-typeset mark {
+  background-color: var(--md-typeset-mark-color);
+  color: #1c1c1c;
+}
+
+.md-typeset :is(h1, h2, h3),
+.md-nav__item .md-nav__link--active {
+  font-weight: 600;
+}
+
+/* Keep the mark beside the title when the mobile menu appears. */
+.md-header__button[for="__drawer"] {
+  order: -1;
+}
+
+.md-header__button.md-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.ssl-site-name {
+  font-size: 0.9rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+/* The logo link now contains the site name. Keep the scrolling page title. */
+.md-header__topic:first-child {
+  display: none;
+}
+
+@media screen and (max-width: 30em) {
+  .md-header__topic {
+    display: none;
+  }
+}
+
+.md-typeset a:is(:hover, :focus-visible) {
+  color: var(--md-primary-fg-color--dark);
+  text-decoration-color: var(--md-primary-fg-color--light);
+}
+
+.md-header--shadow {
+  box-shadow: 0 1px 0 var(--ssl-divider);
+}
+
+.md-typeset hr,
+.md-footer {
+  border-color: var(--ssl-divider);
+}
+
+[dir] .md-typeset blockquote {
+  border-inline-start: 2px solid var(--md-primary-fg-color--light);
+}
+
+.md-footer-meta {
+  background-color: #f9f9f9;
+}
+
+.md-copyright {
+  flex: 1;
+  padding-block: 0.7rem;
+}
+
+.md-copyright__highlight {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  min-height: 2.2rem;
+}
+
+.ssl-footer-logo {
+  flex: 0 0 4.5rem;
+  aspect-ratio: 193 / 77;
+  background: url("../assets/images/logo-ssl.svg") center / contain no-repeat;
+}
+
+/* Leave room for Zensical's floating table of contents. */
+@media screen and (max-width: 59.984375em) {
+  .md-copyright {
+    padding-inline-end: 2.6rem;
+    text-wrap: balance;
+  }
+}

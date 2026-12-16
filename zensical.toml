@@ -1,0 +1,73 @@
+[project]
+site_name = "PrivacyPark"
+repo_url = "https://github.com/synthetic-society/privacypark"
+edit_uri = ""
+extra_css = [
+  "https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,700;1,400;1,700&display=swap",
+  "stylesheets/ssl.css",
+]
+extra_javascript = ["javascripts/search-highlights.js"]
+copyright = """
+<a class="ssl-footer-logo" href="https://syntheticsociety.oii.ox.ac.uk/" aria-label="Synthetic Society Lab homepage"></a>
+<span>
+  A project of the <a href="https://syntheticsociety.oii.ox.ac.uk/">Synthetic Society Lab</a>,
+  <a href="https://www.oii.ox.ac.uk/">Oxford Internet Institute</a>
+</span>
+"""
+
+nav = [
+  { "Home" = "index.md" },
+  { "Tutorials" = [
+    { "Generate your first synthetic dataset" = "tutorial_synthetic-data-generation.md" },
+  ] },
+  { "How-to guides" = [
+    { "Installation" = "guide_installation.md" },
+    { "How to run TabPFN" = "guide_how_to_run_TabPFN.md" },
+    { "Troubleshooting" = "guide_troubleshooting.md" },
+  ] },
+  { "Reference" = [
+    { "Workflow configuration" = "reference_workflow.md" },
+    { "Domain file" = "reference_domain.md" },
+    { "Generation module" = "reference_generation_module.md" },
+    { "Provider catalogue" = "reference_provider_catalogue.md" },
+  ] },
+  { "Explanation" = [
+    { "How PrivacyPark runs each model" = "explanation_models.md" },
+    { "Reproducibility in PrivacyPark" = "explanation_reproducibility.md" },
+  ] },
+  { "API reference" = ["api/index.md"] },
+]
+
+[project.theme]
+custom_dir = "overrides"
+font = false
+logo = "assets/images/logo-small.svg"
+favicon = "assets/images/logo-small.svg"
+features = ["navigation.indexes", "search.highlight"]
+
+[project.extra]
+generator = false
+
+[project.plugins.search]
+
+[project.plugins.api-autonav]
+modules = ["privacypark", "scripts"]
+nav_section_title = "API reference"
+api_root_uri = "api"
+exclude_private = false
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["."]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+# Analyse source without importing providers from their separate Pixi environments.
+allow_inspection = false
+filters = ["!^_", "!^log$"]
+show_if_no_docstring = true
+merge_init_into_class = true
+separate_signature = true
+show_signature_annotations = true
+signature_crossrefs = true
+show_symbol_type_heading = true
+show_symbol_type_toc = true
+summary = { modules = true }
