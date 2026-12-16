@@ -1,6 +1,7 @@
 [project]
 site_name = "PrivacyPark"
-repo_url = "https://github.com/synthetic-society/privacypark"
+site_url = "https://syntheticsociety.github.io/privacypark/"
+repo_url = "https://github.com/syntheticsociety/privacypark"
 edit_uri = ""
 extra_css = [
   "https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,400;0,700;1,400;1,700&display=swap",

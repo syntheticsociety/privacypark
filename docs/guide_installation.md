@@ -19,7 +19,7 @@ Before installing PrivacyPark, ensure you have:
 ## Installation
 
 ```bash
-git clone https://github.com/synthetic-society/privacypark.git
+git clone https://github.com/syntheticsociety/privacypark.git
 cd privacypark
 pixi install --frozen
 ```

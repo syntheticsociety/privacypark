@@ -53,6 +53,6 @@ privacypark is released under the Apache License 2.0. See LICENSES/Apache-2.0.tx
 
 ## Support
 
-- Check the [GitHub Issues](https://github.com/synthetic-society/privacypark/issues) for existing problems or report a
+- Check the [GitHub Issues](https://github.com/syntheticsociety/privacypark/issues) for existing problems or report a
   new one
 - Contact luc.rocher@oii.ox.ac.uk for assistance
