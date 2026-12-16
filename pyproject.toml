@@ -347,10 +347,10 @@ tqdm = "*"
 fastparquet = "*"
 
 [tool.pixi.feature.rappp.pypi-dependencies]
-rappp = {git = "ssh://git@github.com/synthetic-society/RAPpp.git", rev = "1c9bcc01baca136b7810b78c4b330c6fa5402005"}
+rappp = {git = "https://github.com/synthetic-society/RAPpp.git", rev = "1c9bcc01baca136b7810b78c4b330c6fa5402005"}
 
 [tool.pixi.feature.rappp-cuda.pypi-dependencies]
-rappp = {git = "ssh://git@github.com/synthetic-society/RAPpp.git", rev = "1c9bcc01baca136b7810b78c4b330c6fa5402005", extras = ["cuda12"]}
+rappp = {git = "https://github.com/synthetic-society/RAPpp.git", rev = "1c9bcc01baca136b7810b78c4b330c6fa5402005", extras = ["cuda12"]}
 
 [tool.ruff]
 line-length = 120
