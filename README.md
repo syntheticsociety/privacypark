@@ -13,8 +13,8 @@
 
 ## Getting started
 
-Follow (Generate your first synthetic dataset)[docs/tutorial_synthetic-data-generation.md] to get started with PrivacyPark.
-For a list of available providers and generators see the (Catalogue of providers and generators)[docs/reference_provider_catalogue.md].
+Follow [Generate your first synthetic dataset](docs/tutorial_synthetic-data-generation.md) to get started with PrivacyPark.
+For a list of available providers and generators see the [Catalogue of providers and generators](docs/reference_provider_catalogue.md).
 
 
 ## Architecture
