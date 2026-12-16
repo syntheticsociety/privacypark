@@ -11,7 +11,7 @@ The domain describes the dataset and the preprocessing configuration that will b
 
 Defines the type of each feature.
 
-Example:
+Here is an example:
 ```json
 {
   "features": {
@@ -29,7 +29,7 @@ Example:
 
 Lists the labels for each categorical column. For an ordinal column, the list defines their order from lowest to highest. A missing or empty ordinal list is an error by default. A missing or empty nominal list uses the labels observed in the dataset. See [ordinal and nominal validation](#ordinal-and-nominal).
 
-Example:
+Here is an example:
 ```json
 {
   "features_categories": {
@@ -45,7 +45,7 @@ Example:
 
 Specifies the inclusive finite minimum and maximum for continuous features. If for a continuous feature neither bounds nor bin edges are supplied, the observed minimum and maximum values are used as bounds.
 
-Example:
+Here is an example:
 ```json
 {
   "features_bounds": {
@@ -61,7 +61,7 @@ Example:
 
 Specifies the boundaries used when a generator groups a continuous feature into bins. Edges must be finite and strictly increasing. When both `features_bounds` and `features_bin_edges` are supplied, the minimum and maximum must be consistent across entries. Takes precedence over `continuous_binning`.
 
-Example:
+Here is an example:
 ```json
 {
   "features_bin_edges": {
@@ -77,7 +77,7 @@ Example:
 
 Defines the preprocessing behaviour.
 
-Example:
+Here is an example:
 ```json
 {
   "preprocessing": {

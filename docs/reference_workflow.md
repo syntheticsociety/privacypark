@@ -12,7 +12,7 @@ The workflow configuration describes the modules that will be run, and their res
 
 `settings` sets parameters that are true throughout the execution.
 
-Example:
+Here is an example:
 ```yaml
 settings:
   num_cpus: 4
@@ -87,7 +87,7 @@ Total worker attempts per generator, repetition and sample. The number of attemp
 `dataset` sets parameters concerning with the location of dataset and domain files. For multiple datasets, the filenames and domain files are matched based on order.
 
 
-Example:
+Here is an example:
 ```yaml
 dataset:
   filename: ${config_dir:}/data/dataset.csv
@@ -114,7 +114,7 @@ path(s) to the dataset domain files in json format. See [domain file reference](
 
 `generators` contains generator configuration.
 
-Example:
+Here is an example:
 ```yaml
 generators:
   tabular-baseline:
@@ -179,7 +179,7 @@ Per worker timeout in seconds. Overwrites the settings.timeout on a per-generato
 
 **Required:** A mapping when `settings.modules` selects generation. An empty mapping (`{}`) can be assigned to use the default values.
 
-Example:
+Here is an example:
 ```yaml
 modules:
   generation:
