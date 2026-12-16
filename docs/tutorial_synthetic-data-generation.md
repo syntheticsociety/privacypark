@@ -1,12 +1,12 @@
 # Generate your first synthetic dataset
 
-We will create a fictional dataset of medical visits, use PrivacyPark to a synthetic dataset and inspect the synthetic dataset.
+We will create a fictional dataset of medical visits, use PrivacyPark to generate a synthetic dataset, and inspect the outputs.
 
 First, install PrivacyPark by following the [installation instructions](guide_installation.md). Then open a terminal and follow the instructions in this terminal.
 
 ## Create the input CSV
 
-Create a fresh directory and place in it a csv file with four fictional medical visits.
+Create a fresh directory with a CSV file containing four fictional medical visits.
 
 ```bash
 mkdir -p workspace
@@ -30,7 +30,7 @@ The terminal shows the column names, and the four fictional medical visits. Noti
 
 ## Describe the dataset
 
-Create a domain file that describes the dataset. The domain file should at minimum define `features`; a mapping from the column name to the feature type. 
+Create a domain file that describes the dataset. At minimum, the domain file needs a `features` mapping column names to feature types.
 
 ```bash
 cat > "$tutorial_dir/visits-domain.json" <<'JSON'

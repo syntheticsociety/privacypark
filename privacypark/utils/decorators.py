@@ -123,11 +123,10 @@ def checkpoint(
         relative_path: Path template for checkpoints, relative to self.output_path
         no_reload: If True, doesn't reload data even if checkpoint exists (returns None)
 
-    TODO: replace no_reload with no_return or similar
-
     Returns:
         Decorator for the method to checkpoint
     """
+    # TODO: replace no_reload with no_return or similar
 
     def decorate(fn: Callable[P, Awaitable[T]]) -> Callable[..., Any]:
         if next(iter(inspect.signature(fn).parameters), None) not in ("self", "cls"):

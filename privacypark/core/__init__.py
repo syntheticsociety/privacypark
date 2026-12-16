@@ -1,1 +1,1 @@
-# Core functionality for privacypark
+"""Workflow execution, manifests and exceptions."""

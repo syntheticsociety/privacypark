@@ -34,7 +34,7 @@ def bind_params(hook: Callable[..., Any], params: Mapping[str, Any] | None, sect
 
     Keyword-only arguments list the supported parameters and their defaults. A method with
     ``**kwargs`` accepts any parameter so it can pass values to the underlying library.
-    Misspelled or unsupported names raise :class:`UnknownParameterError` when the actor is
+    Misspelled or unsupported names raise `UnknownParameterError` when the actor is
     created, before a worker starts.
     """
     params = dict(params or {})
@@ -88,8 +88,8 @@ class DomainMixin:
 class AbstractActor(Generic[ModelT]):
     """Base class for synthetic data generators.
 
-    Subclasses customise behaviour by overriding :meth:`prepare_data`,
-    :meth:`build_model`, :meth:`seed_model`, :meth:`fit`, and :meth:`generate`. The keyword-only
+    Subclasses customise behaviour by overriding `prepare_data`,
+    `build_model`, `seed_model`, `fit`, and `generate`. The keyword-only
     arguments of ``build_model``, ``fit``, and ``generate`` declare which keys the actor accepts
     from ``model_params``, ``fit_params``, and ``gen_params``. A ``**kwargs`` argument allows
     any keys and passes them to the underlying library. Unknown keys are rejected when the actor

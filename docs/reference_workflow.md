@@ -1,10 +1,11 @@
 # Workflow configuration file reference
 
-The workflow configuration describes the modules that will be run, and their respective parameters. The configuration follows the yaml standard, and supports the following four top-level fields:
- - `settings`,
- - `dataset`,
- - `generators`, and
- - `modules`.
+The workflow configuration describes the modules that will be run, and their parameters. It uses YAML and supports four top-level fields.
+
+- `settings`
+- `dataset`
+- `generators`
+- `modules`
 
 **Default** gives the value used when a field is omitted. Fields are optional unless marked **Required**.
 
@@ -38,14 +39,14 @@ Set the number of CPU scheduling slot pool that the worker processes use. If nul
 **Type:** integer ≥ `0`, or `null`<br>
 **Default:** `null`
 
-Set the size of the CUDA device pool that the worker processes use. If null, the number of available CUDA devices is autodetected. Use 0 to explicitely disable.
+Set the size of the CUDA device pool that the worker processes use. If null, the number of available CUDA devices is autodetected. Use 0 to disable GPU scheduling.
 
 ### seed
 
 **Type:** integer from `0` through `2^{32} - 1`, or `null`<br>
 **Default:** `null`
 
-`seed` provides a base seed. The actual used seed is based on thebase seed, repetition number, dataset filename stem, and, when applicable, the generation configuration. Sets Python, NumPy, and PyTorch RNGs where available. If null, the RNGs remain unseeded.
+`seed` provides a base seed. The run seed is based on the base seed, repetition number, dataset filename stem, and, when applicable, the generation configuration. Sets Python, NumPy, and PyTorch RNGs where available. If null, the RNGs remain unseeded.
 
 ### deterministic
 
@@ -134,7 +135,7 @@ generators:
 **Type:** string in `provider:model` format<br>
 **Required:** Yes, for each named generator.
 
-Defines the synthetic generator model. See ==TODO: synthetic data generators overview== for an overview.
+Defines the synthetic generator model. See the [catalogue of providers and generators](reference_provider_catalogue.md) for valid model names.
 
 ### model_params
 

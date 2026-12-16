@@ -1,6 +1,6 @@
 # Catalogue of providers and generators
 
-See [How PrivacyPark runs each model](explanation_models.md) for further details on all supported model and privacy parameters.
+See [How PrivacyPark runs each model](explanation_models.md) for further details on supported models and privacy parameters.
 
 | Provider | Generator | Naming | Privacy Parameters |
 |----------|-----------|--------|-------------------|
@@ -13,10 +13,10 @@ See [How PrivacyPark runs each model](explanation_models.md) for further details
 | SDV | GaussianCopula | sdv:GaussianCopulaSynthesizer | - |
 | SDV | TVAE | sdv:TVAESynthesizer | - |
 | SDV | CopulaGAN | sdv:CopulaGANSynthesizer | - |
-| SDV | (any other model) | sdv:<model> | - |
+| SDV | (any other model) | `sdv:<model>` | - |
 | synthcity | CTGAN | synthcity:ctgan | - |
 | synthcity | RTVAE | synthcity:rtvae | - |
-| synthcity | (other enabled plugins) | synthcity:<model> | Plugin specific |
+| synthcity | (other enabled plugins) | `synthcity:<model>` | Plugin specific |
 | PrivatePGM | AIM | privatepgm:aim | epsilon, delta (model_params) |
 | PrivatePGM | MST | privatepgm:mst | epsilon, delta (model_params) |
 | dpart | Independent | dpart:independent | epsilon (model_params) |
@@ -29,7 +29,7 @@ See [How PrivacyPark runs each model](explanation_models.md) for further details
 | dpmm | MST | dpmm:mst | epsilon, delta (model_params) |
 | dpmm | PrivBayes | dpmm:privbayes | epsilon, delta (model_params) |
 | RAP++ | RAP++ | rappp:rappp | epsilon (fit_params) |
-| Synthyverse | arf, cdtd, ctgan, smote, synthpop, tabcascade, tabddpm, tabdiff, tabsyn, tvae, univariate, xgbddpm, xgbdiffusion | synthyverse:<model> | - |
+| Synthyverse | arf, cdtd, ctgan, smote, synthpop, tabcascade, tabddpm, tabdiff, tabsyn, tvae, univariate, xgbddpm, xgbdiffusion | `synthyverse:<model>` | - |
 | MOSTLY AI | TabularARGN | mostlyai:argn | differential_privacy (model_params) |
 | MOSTLY AI | LanguageModel | mostlyai:lm | differential_privacy (model_params) |
 | be-great | GReaT | begreat:great | - |
